@@ -1,0 +1,92 @@
+# Event Viewer local query spike • 2026-12-12
+
+Event Viewer comes first by owner decision. G1 through G3 passed locally for the command-line collector. The [G4 native GUI beta and validation report](G4.md) records the framework decision, release binary, regression results and remaining external gates. No public release.
+
+## G3 result • 2026-12-12
+
+See [live and export runbook](G3.md). The current debug build passed formatting, strict Clippy, all six tests including the local DST test, test-live.ps1, test-exports.ps1 and the full test-g2.ps1 regression suite. All exited 0. The manual Security subscription returned access denied and exit 1 as expected. A one-second idle Application subscription exited 0 without rows. The remaining sections describe earlier snapshots.
+
+## Evidence
+
+Windows build 26300, non-admin token (Administrator role false), VS 2022 Build Tools MSVC 14.44.35207 and SDK 10.0.26100.0. The initial PATH check missed the installed linker. Rust was absent from PATH. A checksum-checked rustup bootstrap installed stable 1.100.1 x64 MSVC under temporary storage without permanent PATH changes. Tests used cargo +stable with this version and an external target directory. The pinned rustup auto-install path remains untested.
+
+The draft manifest had invalid multiline inline-table syntax for this edition. Compilation required correcting EvtNext slots, query flags and the null XML context. Cargo.lock resolves windows 0.61.3 (Foundation/EventLog), roxmltree 0.21.3 for XML with DTD disabled by default and serde_json 1.0.157 for escaped JSON Lines. All three compiled and ran. No license or advisory audit yet. GUI dependencies deferred.
+
+## Repeat from project root
+
+With rustup on PATH and MSVC installed, use the pinned toolchain. The last two commands also work with the supplied local debug build in PowerShell 7.
+
+```powershell
+cargo fmt --all --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+cargo build --locked
+.\target\debug\event-viewer-poc.exe Application 10
+.\scripts\compare.ps1
+```
+
+Formatting, strict lint after removing two redundant casts, one unit test (zero, missing, XML escaping and absent System), debug build and comparison exited 0. Application 0 exited 1 as expected. The script matched 50/50 Application and 50/50 System rows in order by channel, record ID, event ID, numeric level, provider and UTC ticks. It bounds Get-WinEvent by the first returned ID to tolerate arrivals. This cannot prove newest-record freshness or protect against rollover. No event payloads saved. Treat provider metadata as potentially sensitive.
+
+## Historical G1 limits
+
+Only Application and System, newest 1–1000 across all time, default 10. One handle per event on the query thread, one second per EvtNext, 4 MiB XML ceiling. No overall deadline. Errors stop the stream with nonzero status, so discard partial output. No XML or messages in output. No separate clean-account or VM test, protected-channel denial, EVTX fixture, cancellation, paging, live subscription, export, stress or release validation. Next validate immutable fixtures, denied access and cancellation before GUI selection.
+
+## G2 initial checks • local CLI
+
+The debug executable now accepts channel names or --file followed by an absolute fixed-drive EVTX path. The Windows FileSystem feature checks drive type. UNC, device paths and reparse components are rejected. Path checks cannot prevent concurrent replacement. Use trusted local directories.
+
+```powershell
+$exe = '.\target\debug\event-viewer-poc.exe'
+& $exe --list
+& $exe Application 25 --provider VSS --id 8224 --level 4 --minutes 1440
+& $exe System 10 --pages
+& $exe --file $absoluteEvtxPath 10 --xml
+.\scripts\test-engine.ps1
+```
+
+Enter advances the same query. Nonblank input or EOF cancels at a page boundary. Page size is 1–1000 and the query stops at 50,000 rows. Read stderr for completion state. Time defaults to unrestricted, with optional rolling minutes. Provider names containing quotes are rejected. XML can expose sensitive data.
+
+Verified with PowerShell 7 and the G1 toolchain. Format, strict Clippy, unit test, build, compare.ps1 and test-engine.ps1 passed. Both live samples again matched 50/50. All 1,274 channel names matched wevtutil el. Security returned access denied and a missing channel returned channel not found, both exit 1 with zero rows. UNC input exited 1. A 1440-minute query returned ten rows, without a boundary comparison.
+
+The engine test requires eight recent Application VSS 8224 records for the same coverage. It temporarily exports those records under the user temp directory and removes the copy in finally. No original channel changes. Eight IDs matched Get-WinEvent in order with combined filters, three exclusion tests returned zero, XML was present, two three-row pages matched before cancellation and SHA-256 stayed unchanged. This local fixture is private and varies between runs.
+
+## G2 final CLI validation • 2026-12-12
+
+Use PowerShell 7.5+ (tested 7.7). Run from the project root. The test suite includes compare.ps1 and test-engine.ps1. The VSS fixture assumes eight matching events with distinct times. Channel names and message availability vary across machines. The suite creates private temporary EVTX files and removes them in finally blocks.
+
+```powershell
+cargo fmt --all --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo build --locked
+cargo test --locked
+# Only on hosts configured for Israel Standard Time
+cargo test --locked -- --include-ignored
+.\scripts\test-g2.ps1
+
+$exe = '.\target\debug\event-viewer-poc.exe'
+& $exe --status Security
+& $exe Application 20 --from 2026-12-01T00:00:00Z --to 2026-12-13T00:00:00Z --local
+& $exe Application 20 --message --text 'volume shadow' --cancel-stdin
+& $exe System 50 --page-text 'warning'
+```
+
+### Results
+
+All commands in the verification suite exited 0. Four Rust tests passed including the explicitly enabled DST test. Added chrono 0.4.46 with clock support for timestamp parsing and Windows local conversion. The windows Security binding feature exposes the EVT_VARIANT layout. No token changes.
+
+| Requirement | Evidence |
+|---|---|
+| EV-01, EV-11 | 1,274 names matched wevtutil. Six status probes matched Get-WinEvent -ListLog -Force including readable Application/System, denied Security, missing, disabled and enabled empty. Disabled describes configuration only. A disabled channel may retain history. |
+| EV-02 | Eight exported VSS records read in order, SHA-256 unchanged. Both readers rejected a 128-byte zero-filled EVTX. The malformed file also retained its hash. CLI uses an explicit path. |
+| EV-03, EV-09 | Four rows matched the exact half-open fixture window including the lower boundary and excluding the upper. ID, level and provider inclusion and exclusion passed. UTC precision tested at 100 ns. Windows local offsets matched both sides of March and October 2026 Israel DST transitions. |
+| EV-04 | Two sequential pages matched six reference IDs. Active scan cancelled at 251 records after progress at 250. Three-record cap and 1 ms deadline each reported distinct partial stops. Fresh Application and System processes then matched 50/50 each on six metadata fields. Each process owns a single query and stdout stream. No concurrent shared view exists. |
+| EV-05 | Get-WinEvent message and timestamp comparison passed for 100 Application and 100 System records including nine null Application messages with reason and XML. XML record IDs checked on fixture. These samples overlap the metadata checks. |
+| EV-06 | Case-insensitive XML scan found eight VSS events, page search three, precise window page three, absent literal zero. Formatted message search matched eight. |
+
+### Runtime contract and limitations
+
+- Use --list for names and --status NAME for one enabled/access probe. Permissions follow the caller. Query errors exit nonzero. Discard partial stdout on failure.
+- --from is inclusive and --to exclusive. Use RFC 3339 UTC ending in Z. Native filtering uses whole-second outer bounds and Rust rechecks precise instants. --local adds a numeric offset and preserves utc. Ordinary queries still default to all dates.
+- --page-text searches the first page of a fresh query. --text scans until enough matches or a limit. Both use Unicode lowercase literal substrings of raw XML including markup. Add --message to include local publisher strings. Failed formatting returns null, message_error and original XML even without --xml. Treat stdout as sensitive. No archived publisher DLL loading. Missing messages reduce coverage.
+- Read the final stderr summary even on exit 0. Only exhausted indicates end of query. Page limit, scan limit, cancelled and deadline are partial. Scanned counts include coarse time candidates. Progress appears every 250 records. Use --scan-limit 1–50000 and --timeout-ms 1–30000, defaulting to their maxima. --cancel-stdin consumes any byte or EOF, so type q and Enter in a terminal. It cannot share stdin with --pages. Deadlines include page waits and are cooperative between calls. They cannot interrupt blocked Windows calls or console I/O.
+- A short 5,000-record no-match scan sampled 113 handles at 500, 2,500 and 4,750 rows. Working set ranged from 8,523,776 to 8,916,992 bytes. XML size boundaries were unit-tested. This leaves the two-hour soak, real oversized records, other locales, clean VM and broader corrupt files unverified. No GUI file picker, interactive cached selection, multi-query UI race test, live feed or export was implemented.

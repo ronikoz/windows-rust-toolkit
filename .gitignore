@@ -1,0 +1,13 @@
+/target/
+/bench/target/
+__pycache__/
+*.evtx
+*.etl
+*.csv
+*.jsonl
+*.exe
+*.pdb
+*.tmp
+.env
+.env.*
+/Windows-Rust-Toolkit-Blueprint/
