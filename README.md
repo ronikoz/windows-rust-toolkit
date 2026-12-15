@@ -15,7 +15,7 @@ We want to answer three questions quickly. What happened? What evidence did Wind
 - **Keep the tools independent.** The GUI works without the CLI. Neither needs a resident agent, driver, database or cloud account.
 - **Earn the dependencies.** The native Win32 interface remains our default. A new interface has to prove its value on memory, accessibility and everyday investigation tasks.
 
-**Windows 11 x64 · Local beta · Company approval pending.** Start with the [security review](docs/SECURITY-REVIEW.md) and [reporting policy](SECURITY.md). The repository contains source and tests. Resource Monitor is planned.
+**Windows 11 x64 · Unsigned evaluation build · Company approval pending.** Start with the [current validation and signing handoff](docs/G4C.md), [initial security review](docs/SECURITY-REVIEW.md) and [reporting policy](SECURITY.md). The repository contains source and tests. Resource Monitor is planned.
 
 ## What you can do
 
@@ -33,6 +33,7 @@ Install [Rust via rustup](https://rustup.rs/) and Visual Studio Build Tools with
 From the repository root in PowerShell, run
 
 ```powershell
+$env:RUSTFLAGS = '-C target-feature=+crt-static -C link-arg=/Brepro'
 cargo build --release --locked
 .\target\release\event-viewer.exe
 ```
@@ -63,7 +64,7 @@ Get-WinEvent -LogName Application -MaxEvents 10 |
 & $ev Application 25 --export (Join-Path $env:TEMP 'events.jsonl') --confirm-export
 ```
 
-The CLI writes event rows to stdout and progress and completion status to stderr. Check both the exit code and the final status. A page limit, deadline or cancelled scan can leave results incomplete. New arrivals can change the newest ten events between reads.
+The CLI writes event rows to stdout and progress to stderr. For historical queries, exit 0 means the requested page or query completed, 2 means partial stdout after cancellation, a deadline or a scan limit, and 1 means failure including a discarded export. A page limit can leave more events available. Request raw XML explicitly with `--xml`. Missing messages return `message_error` without adding XML. New arrivals can change the newest ten events between reads.
 
 ## Privacy and limits
 

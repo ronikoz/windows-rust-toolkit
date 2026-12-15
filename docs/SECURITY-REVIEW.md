@@ -1,5 +1,7 @@
 # Windows Rust Toolkit security review
 
+**Historical baseline.** The [G4c follow-up](G4C.md) supersedes the original dependency results, XML fallback behavior, export implementation and build validation. Retain this report for the original decision record.
+
 **15 December 2026 · Company approval pending.** Recommend a controlled evaluation of the native GUI and CLI on a test workstation with synthetic or approved logs. Exclude the preview, benchmark binaries and test harnesses from deployment. This review records engineering evidence. Only the company's authorized reviewer can accept residual risk.
 
 ## Scope and method

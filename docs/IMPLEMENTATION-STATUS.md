@@ -1,4 +1,4 @@
-Current development follows the [roadmap](ROADMAP.md) and [G4b GPUI evaluation](G4B.md). Win32 remains the local beta.
+2026-12-15 · [G4c native readiness results, commands and limits](G4C.md) supersede earlier reports for dependency status, export publication, CLI completion codes and XML fallback. Win32 remains the local beta. Company approval pending.
 
 2026-12-15 · Preview follow-up on Rust 1.100.1, PowerShell 7.7.0 and comtypes 1.5.0. Locked release build and three runs of `scripts/compare-gpui.ps1 -Bin $bin -CheckPreview` passed, including the unrounded 60 MiB limit. [Observations and limits](G4B.md#follow-up-checks--2026-12-15). Preview formatting, Clippy with warnings denied and all six tests including Get-WinEvent (500 Application and 500 System) exited 0. Tests and Clippy reused the previous release cache with opt-level 2, 32 codegen units, LTO disabled and unwind. The UI and memory checks used the final optimized executable. Native executable hash unchanged.
 

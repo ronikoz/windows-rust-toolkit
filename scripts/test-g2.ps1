@@ -27,7 +27,7 @@ foreach($name in 'Application','System'){
         if($r.record_id -ne $e.RecordId -or $r.message -cne $e.Message -or ([datetimeoffset]$r.local).Ticks -ne $e.TimeCreated.Ticks -or ([datetimeoffset]$r.local).UtcTicks -ne $e.TimeCreated.ToUniversalTime().Ticks){throw "$name message or local time mismatch at $i"}
         if($null -eq $r.message){
             $missing++
-            if(!$r.message_error -or !$r.xml){throw 'missing fallback'}
+            if(!$r.message_error -or $r.PSObject.Properties['xml']){throw 'message error or XML opt-in mismatch'}
         }
     }
     "$name 100 matched including $missing unavailable"
@@ -62,7 +62,7 @@ foreach($case in @('--scan-limit 3','--timeout-ms 1','--cancel-stdin')){
         $stderr=$p.StandardError.ReadToEndAsync()
         if(!$p.WaitForExit(3000)){throw 'stop timeout'}
         $reason=switch -Wildcard ($case){'--scan*'{'scan limit\) scanned=3 '};'--timeout*'{'deadline'};default{'cancelled'}}
-        if($p.ExitCode -or $stdout.Result -or $stderr.Result -notmatch $reason){throw "wrong stop reason $case"}
+        if($p.ExitCode -ne 2 -or $stdout.Result -or $stderr.Result -notmatch $reason){throw "wrong stop reason $case"}
         $stderr.Result.Trim()
     }finally{
         if(!$p.HasExited){$p.Kill()}

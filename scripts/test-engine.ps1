@@ -8,7 +8,7 @@ function Test-Archive([string]$Path){
     $reference=@(Get-WinEvent -Path $Path)
     if($reference.Count -lt 6){throw 'need six events'}
     $rows=@('','q' | & $Exe --file $Path 3 --pages | ConvertFrom-Json)
-    if($LASTEXITCODE -or $rows.Count -ne 6 -or ($rows.record_id -join ',') -ne ($reference[0..5].RecordId -join ',')){throw 'paging failed'}
+    if($LASTEXITCODE -ne 2 -or $rows.Count -ne 6 -or ($rows.record_id -join ',') -ne ($reference[0..5].RecordId -join ',')){throw 'paging failed'}
     $first=$reference[0]
     $start=$reference[5].TimeCreated.ToUniversalTime()
     $end=$reference[1].TimeCreated.ToUniversalTime()

@@ -1,9 +1,5 @@
 use super::*;
-use std::{
-    fs::{self, File},
-    io::BufWriter,
-    path::PathBuf,
-};
+use std::{fs::File, io::BufWriter, path::PathBuf};
 const FIELDS: [&str; 13] = [
     "schema",
     "scope",
@@ -32,21 +28,22 @@ fn cell(s: &str) -> String {
 }
 pub struct Export {
     dest: PathBuf,
-    temp: PathBuf,
+    _parents: Vec<File>,
     writer: Option<BufWriter<File>>,
     csv: bool,
 }
 impl Drop for Export {
     fn drop(&mut self) {
-        self.writer.take();
-        if let Err(e) = fs::remove_file(&self.temp) {
-            eprintln!("temporary export cleanup failed: {e}")
+        if let Some(writer) = self.writer.take() {
+            if let Err(e) = local::output::discard(writer.get_ref()) {
+                eprintln!("temporary export cleanup failed: {e}")
+            }
         }
     }
 }
 impl Export {
     pub fn new(name: &str) -> Result<Self> {
-        local::file_check(name, true)?;
+        let parents = local::file_check(name, true)?;
         let dest = PathBuf::from(name);
         let csv = match dest.extension().and_then(|s| s.to_str()) {
             Some("csv") => true,
@@ -56,12 +53,12 @@ impl Export {
         let temp = dest.with_file_name(format!(
             ".evt-{}-{}.tmp",
             std::process::id(),
-            Utc::now().timestamp_micros()
+            time::OffsetDateTime::now_utc().unix_timestamp_nanos()
         ));
-        let file = File::create_new(&temp)?;
+        let file = local::output::create(&temp)?;
         let mut export = Self {
             dest,
-            temp,
+            _parents: parents,
             writer: Some(BufWriter::new(file)),
             csv,
         };
@@ -91,18 +88,34 @@ impl Export {
         Ok(())
     }
     pub fn finish(mut self, stop: impl Fn() -> Option<&'static str>) -> Result<()> {
-        let mut writer = self.writer.take().unwrap();
+        let writer = self.writer.as_mut().unwrap();
         writer.flush()?;
         writer.get_ref().sync_all()?;
-        drop(writer);
         if let Some(reason) = stop() {
             return Err(reason.into());
         }
-        // Atomic no-clobber publication on a local filesystem supporting hard links.
-        // Drop removes the temporary name after publication or on any error.
-        fs::hard_link(&self.temp, &self.dest)?;
+        local::output::publish(writer.get_ref(), &self.dest)?;
+        self.writer.take();
         Ok(())
     }
+}
+#[test]
+fn destination_appearing_during_export_is_preserved() {
+    use std::fs;
+    let folder = std::env::temp_dir().join(format!(
+        "evt-test-{}-{}",
+        std::process::id(),
+        time::OffsetDateTime::now_utc().unix_timestamp_nanos()
+    ));
+    fs::create_dir(&folder).unwrap();
+    let dest = folder.join("result.jsonl");
+    let export = Export::new(dest.to_str().unwrap()).unwrap();
+    assert!(fs::rename(&folder, folder.with_extension("moved")).is_err());
+    File::create_new(&dest).unwrap().write_all(b"keep").unwrap();
+    assert!(export.finish(|| None).is_err());
+    assert_eq!(fs::read(&dest).unwrap(), b"keep");
+    fs::remove_file(dest).unwrap();
+    fs::remove_dir(folder).unwrap();
 }
 #[test]
 fn spreadsheet() {

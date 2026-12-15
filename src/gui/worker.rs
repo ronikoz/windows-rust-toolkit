@@ -106,7 +106,7 @@ impl Task {
             {
                 return Ok(true);
             }
-            row["local"] = dt.with_timezone(&chrono::Local).to_rfc3339().into();
+            row["local"] = event::local_timestamp(dt)?.into();
             row["source_kind"] = kind.into();
             if !xml.is_empty() {
                 row["xml"] = xml.into()

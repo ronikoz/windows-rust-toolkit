@@ -8,7 +8,6 @@ mod local;
 mod win;
 #[path = "gui/worker.rs"]
 mod worker;
-use chrono::Utc;
 use event::{summary, utc, Result};
 use serde_json::Value;
 use std::{
@@ -69,6 +68,9 @@ fn cell(row: &Value, col: usize, local: bool) -> String {
 unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
     match m {
         WM_CREATE => {
+            if SetTimer(h, 1, 15, None) == 0 {
+                return -1;
+            }
             controls(h);
             0
         }
@@ -222,7 +224,7 @@ unsafe fn selected(h: HWND) -> usize {
 }
 unsafe fn details(h: HWND) {
     let index = selected(h);
-    STATE.with(|state| {
+    let info = STATE.with(|state| {
         if let Ok(s) = state.try_borrow() {
             let info = if let Some((r, _)) = s.frozen.as_ref().unwrap_or(&s.rows).get(index) {
                 let msg = r["message"]
@@ -242,9 +244,13 @@ unsafe fn details(h: HWND) {
                 "Select a row to inspect its message and XML.".into()
             };
             // Some publisher strings include a trailing NUL before our XML.
-            set(ctl(h, DETAIL), &info.replace('\0', "␀"));
+            return Some(info);
         }
+        None
     });
+    if let Some(info) = info {
+        set(ctl(h, DETAIL), &info.replace('\0', "␀"));
+    }
 }
 unsafe fn refresh(h: HWND, reset: bool) {
     let list = ctl(h, LIST);
@@ -386,10 +392,9 @@ unsafe fn controls(h: HWND) {
     SendMessageW(ctl(h, DETAIL), EM_SETLIMITTEXT, 8 * 1024 * 1024, 0);
     set(
         ctl(h, 6),
-        &(Utc::now() - chrono::Duration::hours(24))
-            .to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+        &event::whole_seconds(time::OffsetDateTime::now_utc() - time::Duration::hours(24))
+            .unwrap_or_default(),
     );
-    SetTimer(h, 1, 15, None);
     STATE.with(|s|launch(&mut s.borrow_mut(),|task|{
  let mut names=vec![];
  local::channels(|name|{names.push(name);Ok(())})?;

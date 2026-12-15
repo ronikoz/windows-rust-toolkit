@@ -1,10 +1,22 @@
-use chrono::{DateTime, Utc};
 use serde_json::{json, Value};
-pub fn utc(s: &str) -> Result<DateTime<Utc>> {
+use time::{format_description::well_known::Rfc3339, OffsetDateTime, UtcOffset};
+pub fn utc(s: &str) -> Result<OffsetDateTime> {
     if !s.ends_with('Z') {
         return Err("expected UTC timestamp ending in Z".into());
     }
-    Ok(DateTime::parse_from_rfc3339(s)?.to_utc())
+    Ok(OffsetDateTime::parse(s, &Rfc3339)?)
+}
+
+pub fn local_timestamp(dt: OffsetDateTime) -> Result<String> {
+    let offset = UtcOffset::local_offset_at(dt)?;
+    Ok(dt
+        .checked_to_offset(offset)
+        .ok_or("local timestamp out of range")?
+        .format(&Rfc3339)?)
+}
+
+pub fn whole_seconds(dt: OffsetDateTime) -> Result<String> {
+    Ok(dt.replace_nanosecond(0)?.format(&Rfc3339)?)
 }
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;

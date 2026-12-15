@@ -79,10 +79,27 @@ pub unsafe fn table(parent: HWND, id: usize, headers: &[(&str, i32)], rect: [i32
 pub unsafe fn fill(item: &LVITEMW, s: &str) {
     if item.mask & LVIF_TEXT != 0 && !item.pszText.is_null() && item.cchTextMax > 0 {
         let buf = wide(s);
-        let n = buf.len().min(item.cchTextMax as usize) - 1;
+        let mut n = buf.len().min(item.cchTextMax as usize) - 1;
+        if n > 0 && (0xd800..=0xdbff).contains(&buf[n - 1]) {
+            n -= 1;
+        }
         std::ptr::copy_nonoverlapping(buf.as_ptr(), item.pszText, n);
         *item.pszText.add(n) = 0;
     }
+}
+#[test]
+fn truncation_keeps_utf16_pairs() {
+    let mut buf = [0u16; 3];
+    let item = LVITEMW {
+        mask: LVIF_TEXT,
+        pszText: buf.as_mut_ptr(),
+        cchTextMax: 3,
+        // SAFETY: all unused fields are integers and nullable pointers.
+        ..unsafe { zeroed() }
+    };
+    // SAFETY: the destination is writable for the declared length.
+    unsafe { fill(&item, "a😀") };
+    assert_eq!(&buf[..2], &[97, 0]);
 }
 pub unsafe fn run(title: &str, proc: WNDPROC) -> std::io::Result<()> {
     InitCommonControls();
@@ -115,7 +132,12 @@ pub unsafe fn run(title: &str, proc: WNDPROC) -> std::io::Result<()> {
     }
     ShowWindow(h, SW_SHOWNOACTIVATE);
     let mut msg: MSG = zeroed();
-    while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
+    loop {
+        match GetMessageW(&mut msg, null_mut(), 0, 0) {
+            -1 => return Err(std::io::Error::last_os_error()),
+            0 => break,
+            _ => {}
+        }
         if IsDialogMessageW(h, &msg) == 0 {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);

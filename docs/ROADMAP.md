@@ -6,7 +6,8 @@ Event Viewer is the first standalone tool. Win32 remains the supported local bet
 |---|---|---|
 | G1–G4 | Read-only engine, CLI, historical queries, live and exports, native beta | Preserve the [G4 baseline](G4.md) and open release checks |
 | G4b | [GPUI evaluation and results](G4B.md), operator console, switchable themes, asynchronous data and a reproducible comparison | Keyboard and UI Automation follow-up implemented. Retain native pending broader accessibility and performance evidence |
-| G4c | Cover archive, live, export and cancellation parity if GPUI remains viable. Run Narrator, high contrast, DPI, RDP, GPU fallback and clean VM tests | Require all existing gates plus user task evidence before switching |
+| G4c | [Native engineering checks and signing handoff](G4C.md) | Unsigned evaluation only. Company review pending |
+| GPUI follow-up | Cover archive, live, export and cancellation parity if GPUI remains viable. Run Narrator, high contrast, DPI, RDP, GPU fallback and clean VM tests | Require all existing gates plus user task evidence before switching |
 | G4d | Improve public-facing README, synthetic screenshots, benchmark method and results, build and privacy guidance, dependency review and packaging | Prepare locally. Publication requires separate approval |
 | G5–G6 | Study HyperTask's sampling and process identity approach alongside System Informer. Validate Resource Monitor on controlled workloads | Independent binary, privileges and releases. Reuse visual conventions, extract code only after actual duplication |
 | G7 | Independent review, license notices, signing decision and rollback rehearsal | Authorize releases separately |

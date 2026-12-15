@@ -6,9 +6,10 @@ struct App {
     selected: usize,
 }
 impl eframe::App for App {
-    fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
-        ctx.request_repaint_after(std::time::Duration::from_secs(1));
-        egui::CentralPanel::default().show(ctx, |ui| {
+    fn ui(&mut self, root: &mut egui::Ui, _: &mut eframe::Frame) {
+        root.ctx()
+            .request_repaint_after(std::time::Duration::from_secs(1));
+        egui::CentralPanel::default().show(root, |ui| {
             ui.horizontal(|ui| {
                 let label = ui.label("Search");
                 ui.text_edit_singleline(&mut self.query)
@@ -43,7 +44,7 @@ impl eframe::App for App {
                             if ui
                                 .add_sized(
                                     [77., 22.],
-                                    egui::SelectableLabel::new(self.selected == id, id.to_string()),
+                                    egui::Button::selectable(self.selected == id, id.to_string()),
                                 )
                                 .clicked()
                             {

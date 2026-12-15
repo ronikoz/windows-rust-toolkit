@@ -6,4 +6,4 @@ Report a suspected issue privately to the repository owner or your organization'
 
 Include the commit, executable SHA-256, Windows build, privilege level, component, expected behavior and sanitized observations. Prefer synthetic data. If you suspect data exposure, stop sharing the affected output and follow your organization's incident process.
 
-For current findings, package scope and approval requirements, see the [security review](docs/SECURITY-REVIEW.md). Repeat the review after changes to dependencies, build scripts, Windows API boundaries, export handling or release artifacts.
+For current findings, package scope and approval requirements, see the [G4c review](docs/G4C.md) and [original assessment](docs/SECURITY-REVIEW.md). Repeat the review after changes to dependencies, build scripts, Windows API boundaries, export handling or release artifacts.

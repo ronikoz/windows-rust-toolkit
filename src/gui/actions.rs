@@ -15,18 +15,19 @@ pub(super) unsafe fn action(h: HWND, id: i32) {
         return;
     }
     if id == 17 {
-        STATE.with(|state| {
+        let local = STATE.with(|state| {
             let mut s = state.borrow_mut();
             s.local = !s.local;
-            set(ctl(h, 17), if s.local { "Show UTC" } else { "Local time" })
+            s.local
         });
+        set(ctl(h, 17), if local { "Show UTC" } else { "Local time" });
         InvalidateRect(ctl(h, LIST), null(), 0);
         details(h);
         return;
     }
     let busy = STATE.with(|state| state.borrow().job.is_some());
     if busy {
-        STATE.with(|state| {
+        let paused = STATE.with(|state| {
             let mut s = state.borrow_mut();
             match id {
                 12 if !s.live => s.more.store(true, Ordering::Release),
@@ -39,12 +40,13 @@ pub(super) unsafe fn action(h: HWND, id: i32) {
                 15 if s.live => {
                     s.paused = !s.paused;
                     s.frozen = s.paused.then(|| s.rows.clone());
-                    set(ctl(h, 15), if s.paused { "Resume" } else { "Pause" })
                 }
                 _ => s.notice = "Finish or cancel the current operation first".into(),
             }
+            s.paused
         });
         if id == 15 || id == 13 {
+            set(ctl(h, 15), if paused { "Resume" } else { "Pause" });
             refresh(h, true)
         }
         return;
@@ -137,6 +139,8 @@ pub(super) unsafe fn tick(h: HWND) {
     let mut reset = false;
     let mut changed = false;
     let mut close = false;
+    let mut channels = Vec::new();
+    let mut status = None;
     STATE.with(|state| {
         let Ok(mut s) = state.try_borrow_mut() else {
             return;
@@ -158,13 +162,9 @@ pub(super) unsafe fn tick(h: HWND) {
                     changed = true
                 }
                 Update::Info(info) => s.notice = info,
-                Update::Channels(names) => {
-                    for name in names {
-                        SendMessageW(ctl(h, 1), CB_ADDSTRING, 0, wide(&name).as_ptr() as isize);
-                    }
-                }
+                Update::Channels(names) => channels.extend(names),
                 Update::Done(msg) => {
-                    s.frozen = None;
+                    reset |= s.frozen.take().is_some();
                     s.notice = msg;
                     s.job = None;
                     s.paused = false;
@@ -173,7 +173,7 @@ pub(super) unsafe fn tick(h: HWND) {
                 }
             }
         }
-        reset = s.dropped != initial;
+        reset |= s.dropped != initial;
         changed &= !s.paused;
         let label = if s.live {
             format!(
@@ -193,11 +193,20 @@ pub(super) unsafe fn tick(h: HWND) {
         } else {
             format!("{}   {}", s.source, s.notice)
         };
+        status = Some(label);
+    });
+    for name in channels {
+        SendMessageW(ctl(h, 1), CB_ADDSTRING, 0, wide(&name).as_ptr() as isize);
+    }
+    if let Some(label) = status {
         if text(ctl(h, STATUS)) != label {
             set(ctl(h, STATUS), &label)
         }
-    });
+    }
     if changed {
+        if reset {
+            set(ctl(h, 15), "Pause");
+        }
         refresh(h, reset)
     }
     if close {

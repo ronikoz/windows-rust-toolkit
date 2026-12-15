@@ -1,5 +1,7 @@
 #[path = "local/live.rs"]
 pub mod live;
+#[path = "local/output.rs"]
+pub mod output;
 use super::Result;
 use windows::{
     core::PCWSTR,
@@ -86,7 +88,10 @@ pub fn channels(mut emit: impl FnMut(String) -> Result<()>) -> Result<()> {
     }
 }
 
-pub fn file_check(name: &str, output: bool) -> Result<()> {
+pub fn file_check(name: &str, output: bool) -> Result<Vec<std::fs::File>> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows::Win32::Storage::FileSystem::*;
+    let mut guards = Vec::new();
     use std::os::windows::fs::MetadataExt;
     use windows::Win32::Storage::FileSystem::GetDriveTypeW;
     let b = name.as_bytes();
@@ -120,19 +125,32 @@ pub fn file_check(name: &str, output: bool) -> Result<()> {
         }
         path.push(part);
         if output && path == std::path::Path::new(name) {
-            if path.try_exists()? {
-                return Err("destination exists".into());
+            match path.symlink_metadata() {
+                Ok(_) => return Err("destination exists".into()),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+                Err(e) => return Err(e.into()),
             }
-            return Ok(());
+            return Ok(guards);
         }
-        if path.symlink_metadata()?.file_attributes() & 0x400 != 0 {
+        // Keep every component open without delete sharing through the operation.
+        let handle = std::fs::File::options()
+            .access_mode(FILE_READ_ATTRIBUTES.0)
+            .share_mode(FILE_SHARE_READ.0)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS.0 | FILE_FLAG_OPEN_REPARSE_POINT.0)
+            .open(&path)?;
+        let metadata = handle.metadata()?;
+        if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0 {
             return Err("reparse point rejected".into());
         }
+        if (output || path != std::path::Path::new(name)) && !metadata.is_dir() {
+            return Err("expected directory".into());
+        }
+        guards.push(handle);
     }
     if !path.is_file() {
         return Err("regular file required".into());
     }
-    Ok(())
+    Ok(guards)
 }
 
 fn enabled(path: PCWSTR) -> windows::core::Result<bool> {
@@ -263,8 +281,9 @@ pub fn read(
     stop: impl Fn() -> Option<&'static str>,
     mut emit: impl FnMut(&str, serde_json::Value) -> Result<bool>,
 ) -> Result<&'static str> {
+    let _guards;
     let mode = if file {
-        file_check(channel, false)?;
+        _guards = file_check(channel, false)?;
         EvtQueryFilePath
     } else {
         if channel.is_empty() || channel.contains(['\\', ':', '*', '?']) {

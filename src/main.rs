@@ -8,7 +8,6 @@ use std::{
 mod export;
 mod live;
 mod local;
-use chrono::{Local, Utc};
 use std::{
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -16,12 +15,14 @@ use std::{
     },
     time::{Duration, Instant},
 };
+use time::OffsetDateTime;
 
-fn main() -> Result<()> {
+fn main() -> Result<std::process::ExitCode> {
+    use std::process::ExitCode;
     let mut args = env::args().skip(1);
     let mut channel = args.next().unwrap_or_else(|| "Application".into());
     if channel == "--live" {
-        return live::run(args);
+        return live::run(args).map(|_| ExitCode::SUCCESS);
     }
     if channel == "--status" {
         let name = args.next().ok_or("missing channel")?;
@@ -33,7 +34,7 @@ fn main() -> Result<()> {
             "{}",
             json!({"channel":name,"status":local::status(&name)?})
         )?;
-        return Ok(());
+        return Ok(ExitCode::SUCCESS);
     }
     if channel == "--list" {
         if args.next().is_some() {
@@ -43,7 +44,8 @@ fn main() -> Result<()> {
         return local::channels(|name| {
             writeln!(out, "{}", json!({"channel":name}))?;
             Ok(())
-        });
+        })
+        .map(|_| ExitCode::SUCCESS);
     }
     let file = channel == "--file";
     if file {
@@ -151,14 +153,14 @@ fn main() -> Result<()> {
         if let Some(dt) = bound {
             // Coarse native bounds, exact comparison below preserves sub-ms precision.
             let edge = if op == "<" {
-                dt.checked_add_signed(chrono::Duration::seconds(1))
+                dt.checked_add(time::Duration::seconds(1))
                     .ok_or("end overflow")?
             } else {
                 dt
             };
             predicates.push(format!(
                 "TimeCreated[@SystemTime {op} '{}']",
-                edge.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+                event::whole_seconds(edge)?
             ))
         }
     }
@@ -183,7 +185,7 @@ fn main() -> Result<()> {
                 "sensitive data: review scope and add --confirm-export to save locally".into(),
             );
         }
-        eprintln!("export start={} format={} selection={selection} count={count} cap={cap} messages={messages} xml={xml_detail} sensitive data: avoid synced folders",Utc::now(),name.rsplit('.').next().unwrap_or_default());
+        eprintln!("export start={} format={} selection={selection} count={count} cap={cap} messages={messages} xml={xml_detail} sensitive data: avoid synced folders",OffsetDateTime::now_utc(),name.rsplit('.').next().unwrap_or_default());
     }
     let mut output = destination
         .as_deref()
@@ -233,7 +235,7 @@ fn main() -> Result<()> {
                     return Ok(true);
                 }
                 if local_time {
-                    row["local"] = dt.with_timezone(&Local).to_rfc3339().into()
+                    row["local"] = event::local_timestamp(dt)?.into()
                 }
             }
             in_window += 1;
@@ -249,7 +251,7 @@ fn main() -> Result<()> {
             if stop().is_some() {
                 return Ok(false);
             }
-            if xml_detail || (output.is_none() && row.get("message_error").is_some()) {
+            if xml_detail {
                 row["xml"] = xml.into()
             }
             if let Some(writer) = output.as_mut() {
@@ -293,10 +295,14 @@ fn main() -> Result<()> {
         writer.finish(stop)?;
         eprintln!(
             "export published end={} rows={rows} selection={selection}",
-            Utc::now()
+            OffsetDateTime::now_utc()
         );
     }
-    Ok(())
+    Ok(if matches!(status, "exhausted" | "page limit") {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(2)
+    })
 }
 
 #[test]
@@ -314,7 +320,8 @@ fn utc_precision() {
     assert!(utc("2026-02-29T12:00:00Z").is_err());
     assert!(utc("2026-01-01T00:00:00+02:00").is_err());
     let a = utc("2026-01-01T00:00:00.0000001Z").unwrap();
-    assert_eq!(a.timestamp_subsec_nanos(), 100);
+    assert_eq!(a.nanosecond(), 100);
+    assert_eq!(event::whole_seconds(a).unwrap(), "2026-01-01T00:00:00Z");
 }
 
 #[test]
@@ -327,8 +334,12 @@ fn israel_dst_2026() {
         ("2026-10-24T23:00:00Z", 2),
     ] {
         let time = utc(instant).unwrap();
-        let local = time.with_timezone(&Local);
-        assert_eq!(local.offset().local_minus_utc(), offset * 3600);
-        assert_eq!(local.to_utc(), time);
+        let local = OffsetDateTime::parse(
+            &event::local_timestamp(time).unwrap(),
+            &time::format_description::well_known::Rfc3339,
+        )
+        .unwrap();
+        assert_eq!(local.offset().whole_seconds(), offset * 3600);
+        assert_eq!(local, time);
     }
 }
