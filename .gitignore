@@ -1,4 +1,5 @@
 /target/
+/firewall/target/
 /experiments/gpui/target/
 /bench/target/
 __pycache__/

@@ -1,0 +1,26 @@
+Firewall Viewer | Windows x64 | Made by Ron Kozach
+
+Private unsigned preview. Run firewall-viewer.exe as a standard user.
+No installation or elevation is required. If blocked, keep Windows and
+organizational security controls enabled.
+
+1. Check which profiles say Active. On/Off reports firewall enablement.
+   In and Out describe default policy. Block all is shown separately.
+2. Choose a view. Inbound, Outbound and Block rules include disabled
+   entries. Check Enabled and Profiles on each selected row.
+3. Ctrl+F searches the loaded fields. Try "inbound tcp". All words
+   must match, in any order. Clear restores All rules.
+4. Explicit port matches a number or inclusive range on either end
+   of a TCP/UDP rule. It omits wildcards and named ports. Clear this
+   field to see broader rules. A dash means the field does not apply.
+5. Click a column heading to sort. Select a row for details.
+   Ticket draft selects text for Ctrl+C. Review names for sensitive
+   content before pasting elsewhere. Nothing is sent automatically.
+6. Press F5 for a fresh snapshot. Close the window to stop the tool.
+
+Scope: local INetFwPolicy2 rules only. Dynamic rules can be missing.
+Rule matches do not prove traffic was permitted or blocked. No network
+probe, remote session, policy edit or firewall log change is performed.
+A partial snapshot or unknown property needs independent verification.
+For comparison use Get-NetFirewallProfile and Get-NetFirewallRule with
+-PolicyStore ActiveStore in PowerShell.

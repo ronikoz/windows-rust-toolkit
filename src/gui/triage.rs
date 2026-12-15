@@ -85,6 +85,28 @@ fn skips_unrelated_and_wraps() {
     assert_eq!(next(&s.rows, usize::MAX, 29), None);
 }
 #[test]
+fn empty_or_missing_keys_do_not_create_false_repeats() {
+    let mut s = State::default();
+    assert_eq!(next(&s.rows, usize::MAX, 29), None);
+    for _ in 0..2 {
+        push(&mut s, serde_json::json!({"event_id":42,"level":null}), 1);
+    }
+    assert_eq!(s.counts, [0, 0, 0]);
+    assert_eq!(next(&s.rows, 0, 29), None);
+}
+#[test]
+fn identical_ids_in_other_channels_are_not_repeats() {
+    let mut s = State::default();
+    for channel in ["Application", "System"] {
+        push(
+            &mut s,
+            serde_json::json!({"event_id":7,"channel":channel,"provider":"Example"}),
+            1,
+        );
+    }
+    assert_eq!(next(&s.rows, 0, 29), None);
+}
+#[test]
 fn aging_updates_counts() {
     let mut s = State {
         live: true,
