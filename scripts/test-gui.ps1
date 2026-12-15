@@ -57,6 +57,36 @@ try{
     python "$PSScriptRoot\uia.py" $h.ToInt64()
  }
  if((Read-Control 6) -notmatch 'Z$'){throw 'UTC default missing'}
+ if((Read-Control 46) -ne 'Last 24 hours'){throw 'Incorrect startup range'}
+ if((Read-Control 132) -ne 'Made by Ron Kozach'){throw 'Missing author credit'}
+ $theme=Read-Control 20
+ if($theme -ne 'High contrast'){
+    Invoke-Control 20
+    if((Read-Control 20) -eq $theme){throw 'Palette did not switch'}
+    Invoke-Control 20
+    if((Read-Control 20) -ne $theme){throw 'Palette did not restore'}
+ }
+ foreach($preset in 21,22,23){
+    Set-Control 7 '2026-01-01T00:00:00Z'
+    [void][ViewerTest]::Send($h,273,$preset,0) # WM_COMMAND for time menu selections
+    $hours=@(1,24,168)[$preset-21]
+    $delta=[datetimeoffset]::UtcNow.AddHours(-$hours)-[datetimeoffset](Read-Control 6)
+    if([math]::Abs($delta.TotalSeconds) -gt 5 -or (Read-Control 7)){throw 'UTC preset mismatch'}
+ }
+ 'Author credit, palette policy and time presets passed'
+ Invoke-Control 45
+ Invoke-Control 45
+ Invoke-Control 49
+ Wait-Viewer {(Read-Control 32) -match 'exhausted|Page complete|partial'}
+ if((Read-Control 46) -ne 'Last hour'){throw 'Last-hour shortcut mismatch'}
+ if((Read-Control 32) -match 'Page complete'){
+    Invoke-Control 13
+    Wait-Viewer {(Read-Control 32) -match 'cancelled|exhausted|partial'}
+ }
+ Invoke-Control 50
+ if((Get-RowCount) -ne 0){throw 'Home retained stale rows'}
+ Invoke-Control 45
+ 'Quick investigation and home reset passed'
  Invoke-Control 16
  Set-Control 2 '8224'
  Set-Control 4 'VSS'
@@ -71,6 +101,11 @@ try{
  $reference=Get-WinEvent -FilterHashtable @{LogName='Application';ProviderName='VSS';Id=8224} -MaxEvents 1
  if(!$details.Contains("<EventRecordID>$($reference.RecordId)</EventRecordID>")){throw 'detail mismatch'}
  'Details matched Get-WinEvent'
+ Invoke-Control 24
+ if((Read-Control 31) -match '<Event' -or (Read-Control 24) -ne 'Show XML'){throw 'Hide XML failed'}
+ Invoke-Control 24
+ if((Read-Control 31) -cne $details){throw 'XML restore failed'}
+ 'XML display toggle preserved event details'
  Invoke-Control 13
  Wait-Viewer {(Read-Control 32) -match 'cancelled|exhausted|partial'}
  Invoke-Control 16

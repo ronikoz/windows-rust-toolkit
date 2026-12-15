@@ -63,7 +63,7 @@ pub unsafe fn table(parent: HWND, id: usize, headers: &[(&str, i32)], rect: [i32
         list,
         LVM_SETEXTENDEDLISTVIEWSTYLE,
         0,
-        (LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | LVS_EX_GRIDLINES) as isize,
+        (LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER) as isize,
     );
     for (i, (s, w)) in headers.iter().enumerate() {
         let mut label = wide(s);
@@ -137,6 +137,19 @@ pub unsafe fn run(title: &str, proc: WNDPROC) -> std::io::Result<()> {
             -1 => return Err(std::io::Error::last_os_error()),
             0 => break,
             _ => {}
+        }
+        if msg.message == WM_KEYDOWN {
+            use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
+            if msg.wParam == VK_F as usize && GetKeyState(VK_CONTROL as i32) < 0 {
+                let search = GetDlgItem(h, 5);
+                SetFocus(search);
+                SendMessageW(search, EM_SETSEL, 0, -1);
+                continue;
+            }
+            if msg.wParam == VK_RETURN as usize && msg.hwnd == GetDlgItem(h, 5) {
+                SendMessageW(h, WM_COMMAND, 11, 0);
+                continue;
+            }
         }
         if IsDialogMessageW(h, &msg) == 0 {
             TranslateMessage(&msg);

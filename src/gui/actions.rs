@@ -52,6 +52,10 @@ pub(super) unsafe fn action(h: HWND, id: i32) {
         return;
     }
     if id == 11 || id == 14 {
+        if id == 14 && (2..=7).any(|i| !field(h, i).is_empty()) {
+            if MessageBoxW(h,wide("Live mode shows all future events in this log. Clear the current filters and start watching?").as_ptr(),wide("Start live view").as_ptr(),MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2)!=IDYES{return}
+            action(h, 16);
+        }
         let q = Query {
             source: field(h, 1),
             id: field(h, 2),
@@ -199,6 +203,7 @@ pub(super) unsafe fn tick(h: HWND) {
         SendMessageW(ctl(h, 1), CB_ADDSTRING, 0, wide(&name).as_ptr() as isize);
     }
     if let Some(label) = status {
+        workspace::update_job(h);
         if text(ctl(h, STATUS)) != label {
             set(ctl(h, STATUS), &label)
         }

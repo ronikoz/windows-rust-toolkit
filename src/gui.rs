@@ -4,10 +4,14 @@ mod actions;
 mod event;
 mod export;
 mod local;
+#[path = "gui/view.rs"]
+mod view;
 #[path = "gui/win.rs"]
 mod win;
 #[path = "gui/worker.rs"]
 mod worker;
+#[path = "gui/workspace.rs"]
+mod workspace;
 use event::{summary, utc, Result};
 use serde_json::Value;
 use std::{
@@ -32,6 +36,7 @@ struct State {
     dropped: usize,
     live: bool,
     paused: bool,
+    hide_xml: bool,
     local: bool,
     job: Option<Receiver<Update>>,
     stop: Arc<AtomicBool>,
@@ -54,6 +59,22 @@ const FIELDS: [&str; 6] = [
     "channel",
 ];
 fn cell(row: &Value, col: usize, local: bool) -> String {
+    if col == 1 {
+        if let Some(n) = row["level"].as_u64() {
+            if let Some(label) = [
+                "Always",
+                "Critical",
+                "Error",
+                "Warning",
+                "Information",
+                "Verbose",
+            ]
+            .get(n as usize)
+            {
+                return format!("{n}  {label}");
+            }
+        }
+    }
     let key = if col == 0 && local {
         "local"
     } else {
@@ -72,53 +93,47 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
                 return -1;
             }
             controls(h);
+            view::init(h);
             0
         }
         WM_GETMINMAXINFO => {
             let info = &mut *(l as *mut MINMAXINFO);
-            info.ptMinTrackSize = POINT { x: 660, y: 580 };
+            info.ptMinTrackSize = POINT { x: 700, y: 650 };
             0
         }
         WM_SIZE if w != SIZE_MINIMIZED as usize => {
-            let width = (l & 65535) as i32 - 24;
-            let height = (l >> 16) as i32;
-            let split = (height * 7 / 10).max(315);
-            let usable = width - 32;
-            let mut x = 12;
-            for (id, span) in [(1, 30), (2, 10), (3, 8), (4, 23), (5, 29)] {
-                let size = usable * span / 100;
-                MoveWindow(ctl(h, 100 + id), x, 10, size, 17, 1);
-                MoveWindow(ctl(h, id), x, 29, size, if id == 1 { 350 } else { 24 }, 1);
-                x += size + 8;
-            }
-            for id in 6..=7 {
-                let x = 12 + (id - 6) * (width + 8) / 2;
-                MoveWindow(ctl(h, 100 + id), x, 65, 68, 20, 1);
-                MoveWindow(ctl(h, id), x + 70, 61, (width - 8) / 2 - 70, 24, 1);
-            }
-            for id in 10..20 {
-                let size = (width + 8) / 5;
-                MoveWindow(
-                    ctl(h, id),
-                    12 + (id - 10) % 5 * size,
-                    94 + (id - 10) / 5 * 34,
-                    size - 8,
-                    28,
-                    1,
-                );
-            }
-            MoveWindow(ctl(h, 120), 12, 198, 100, 18, 1);
-            MoveWindow(ctl(h, LIST), 12, 216, width, split - 221, 1);
-            MoveWindow(ctl(h, 121), 12, split, 450, 20, 1);
-            MoveWindow(
-                ctl(h, DETAIL),
-                12,
-                split + 21,
-                width,
-                height - split - 33,
-                1,
-            );
-            MoveWindow(ctl(h, STATUS), 12, 163, width, 34, 1);
+            view::layout(h, (l & 65535) as i32, ((l >> 16) & 65535) as i32);
+            0
+        }
+        WM_SETTINGCHANGE => {
+            view::palette(h);
+            DefWindowProcW(h, m, w, l)
+        }
+        WM_NCDESTROY => {
+            view::cleanup();
+            DefWindowProcW(h, m, w, l)
+        }
+        WM_ERASEBKGND if view::dark() => {
+            view::erase(h, w as HDC);
+            1
+        }
+        WM_CTLCOLOREDIT | WM_CTLCOLORSTATIC | WM_CTLCOLORLISTBOX if view::dark() => {
+            view::colors(w as HDC, l as HWND, m)
+        }
+        WM_NOTIFY if l != 0 && (*(l as *const NMHDR)).code == NM_CUSTOMDRAW && view::dark() => {
+            view::draw(h, l)
+        }
+        WM_COMMAND if (w >> 16) as u32 == EN_CHANGE && matches!(w & 65535, 6 | 7) => {
+            set(ctl(h, 46), "Custom UTC");
+            0
+        }
+        WM_COMMAND if w >> 16 == 0 && (40..=50).contains(&w) => {
+            workspace::command(h, w as i32);
+            0
+        }
+        WM_COMMAND if w >> 16 == 0 && (20..=24).contains(&w) => {
+            view::action(h, w as i32);
+            workspace::sync(h);
             0
         }
         WM_COMMAND if l == 0 && w == 2 => {
@@ -127,6 +142,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
         }
         WM_COMMAND if w >> 16 == 0 && (10..=19).contains(&w) => {
             actions::action(h, w as i32);
+            workspace::sync(h);
             0
         }
         WM_TIMER => {
@@ -179,7 +195,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
 }
 fn main() -> io::Result<()> {
     // SAFETY: window class and all UI state live on this thread until WM_DESTROY.
-    unsafe { run("Event Viewer • Local beta", Some(proc)) }
+    unsafe { run("Event Viewer    /    Windows Rust Toolkit", Some(proc)) }
 }
 fn push(s: &mut State, row: Value, size: usize) {
     s.bytes += size;
@@ -238,10 +254,22 @@ unsafe fn details(h: HWND) {
                     cell(r, 4, false),
                     cell(r, 0, s.local),
                     msg,
-                    r["xml"].as_str().unwrap_or("")
+                    if s.hide_xml {
+                        ""
+                    } else {
+                        r["xml"].as_str().unwrap_or("")
+                    }
                 )
             } else {
-                "Select a row to inspect its message and XML.".into()
+                if s.rows.is_empty() && s.job.is_none() {
+                    if s.notice.contains("exhausted") {
+                        "No matching events. Widen the time range or clear the filters.".into()
+                    } else {
+                        s.notice.clone()
+                    }
+                } else {
+                    "Select a row to inspect the event.".into()
+                }
             };
             // Some publisher strings include a trailing NUL before our XML.
             return Some(info);
@@ -261,8 +289,10 @@ unsafe fn refresh(h: HWND, reset: bool) {
     }
     let n = STATE.with(|s| s.borrow().rows.len());
     SendMessageW(list, LVM_SETITEMCOUNT, n, 0);
+    set(ctl(h, 120), &format!("&Events   ·   {n}"));
+    InvalidateRect(SendMessageW(list, LVM_GETHEADER, 0, 0) as HWND, null(), 1);
     InvalidateRect(list, null(), 0);
-    if reset {
+    if reset || n == 0 {
         details(h)
     }
 }
@@ -304,12 +334,17 @@ unsafe fn pick(h: HWND, save: bool) -> Option<String> {
 }
 unsafe fn controls(h: HWND) {
     let tab = WS_TABSTOP;
+    workspace::create(h);
+    child(h, 130, "STATIC", "Event Viewer", 0, [0; 4]);
+    child(h, 131, "STATIC", "WINDOWS LOGS", 0, [0; 4]);
+    child(h, 132, "STATIC", "Made by Ron Kozach", 0, [0; 4]);
+    child(h, 20, "BUTTON", "System colors", tab, [0; 4]);
     for (id, label, x, width) in [
-        (1, "&Channel or local EVTX", 12, 325),
+        (1, "&Channel", 12, 325),
         (2, "Event &ID", 348, 85),
         (3, "&Level", 444, 65),
         (4, "&Provider", 520, 224),
-        (5, "&Search XML + messages", 755, 316),
+        (5, "&Search", 755, 316),
     ] {
         child(h, 100 + id, "STATIC", label, 0, [x, 10, width, 17]);
         child(
@@ -320,7 +355,11 @@ unsafe fn controls(h: HWND) {
             tab | if id == 1 {
                 CBS_DROPDOWN as u32 | WS_VSCROLL | CBS_AUTOHSCROLL as u32
             } else {
-                WS_BORDER | ES_AUTOHSCROLL as u32
+                if id == 5 {
+                    ES_AUTOHSCROLL as u32
+                } else {
+                    WS_BORDER | ES_AUTOHSCROLL as u32
+                }
             },
             [x, 29, width, if id == 1 { 350 } else { 24 }],
         );
@@ -337,16 +376,19 @@ unsafe fn controls(h: HWND) {
             [x + 70, 61, 218, 24],
         );
     }
+    for (id, label) in [(21, "1 h"), (22, "24 h"), (23, "7 d")] {
+        child(h, id, "BUTTON", label, tab, [0; 4]);
+    }
     for (id, label, x, y, width) in [
         (10, "&Open EVTX…", 615, 59, 115),
         (11, "&Run query", 740, 59, 105),
         (12, "&Next 500", 855, 59, 100),
         (13, "Cancel", 965, 59, 105),
-        (14, "Live tail", 12, 96, 94),
+        (14, "Go live", 12, 96, 94),
         (15, "Pause", 116, 96, 92),
         (16, "Clear filters", 218, 96, 110),
         (17, "Local time", 338, 96, 105),
-        (18, "Export selection…", 718, 96, 160),
+        (18, "Export selected…", 718, 96, 160),
         (19, "Export loaded…", 888, 96, 182),
     ] {
         child(h, id, "BUTTON", label, tab, [x, y, width, 29]);
@@ -365,11 +407,11 @@ unsafe fn controls(h: HWND) {
         LIST as usize,
         &[
             ("Time", 246),
-            ("Level", 60),
+            ("Level", 115),
             ("Event ID", 76),
             ("Provider", 268),
             ("Record", 100),
-            ("Channel", 295),
+            ("Channel", 185),
         ],
         [12, 180, 1058, 300],
     );
@@ -377,7 +419,7 @@ unsafe fn controls(h: HWND) {
         h,
         121,
         "STATIC",
-        "&Details • message and raw XML",
+        "&Details  /  Message and XML",
         0,
         [12, 490, 420, 20],
     );
@@ -389,16 +431,29 @@ unsafe fn controls(h: HWND) {
         WS_TABSTOP | WS_BORDER | WS_VSCROLL | ES_READONLY as u32 | ES_MULTILINE as u32,
         [12, 510, 1058, 175],
     );
+    child(h, 24, "BUTTON", "Hide XML", tab, [0; 4]);
+    set(
+        ctl(h, DETAIL),
+        "Select an event to inspect its message and original XML.",
+    );
     SendMessageW(ctl(h, DETAIL), EM_SETLIMITTEXT, 8 * 1024 * 1024, 0);
     set(
         ctl(h, 6),
         &event::whole_seconds(time::OffsetDateTime::now_utc() - time::Duration::hours(24))
             .unwrap_or_default(),
     );
-    STATE.with(|s|launch(&mut s.borrow_mut(),|task|{
- let mut names=vec![];
- local::channels(|name|{names.push(name);Ok(())})?;
- let n=names.len();task.tx.send(Update::Channels(names))?;
- Ok(format!("{n} channels • Run query to load history • UTC example 2026-01-01T00:00:00Z • blank dates include all history"))
- }));
+    STATE.with(|s| {
+        launch(&mut s.borrow_mut(), |task| {
+            let mut names = vec![];
+            local::channels(|name| {
+                names.push(name);
+                Ok(())
+            })?;
+            let n = names.len();
+            task.tx.send(Update::Channels(names))?;
+            Ok(format!(
+                "{n} channels available    ·    Run query to load events"
+            ))
+        })
+    });
 }

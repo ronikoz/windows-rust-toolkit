@@ -1,5 +1,15 @@
 # Windows Rust Toolkit
 
+Made by **[Ron Kozach](https://github.com/ronikoz)**.
+
+[Download the Windows x64 prerelease](https://github.com/ronikoz/windows-rust-toolkit/releases/tag/v0.1.0-rc.2) · Unsigned, for controlled evaluation.
+
+![Native Event Viewer by Ron Kozach with local filters and event details](docs/native-viewer.png)
+
+Select a Windows log in the sidebar to read the last 24 hours. **All channels** opens the channel picker. **Quick start** clears the current results and filters. Choose **Recent errors**, **Recent warnings** or **Last hour** to run a fresh query on the selected source.
+
+Press **Ctrl+F** to search and **Enter** in the search box to run the query. Use **Filters** for event ID, numeric level, provider and exact UTC bounds. Select a row to inspect its message and XML. **Hide XML** affects only the display. **System colors** switches to the Windows palette for this session.
+
 [Roadmap](docs/ROADMAP.md) · [Native beta validation](docs/G4.md) · [GPUI comparison](docs/G4B.md)
 
 **Opinionated Windows tools for people who troubleshoot systems.** Written in Rust. Our first tool is **Event Viewer**.
