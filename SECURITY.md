@@ -1,0 +1,9 @@
+# Security policy
+
+The native Event Viewer and CLI are evaluation builds. The GPUI experiment, benchmarks and test tools are development-only. No version has company deployment approval.
+
+Report a suspected issue privately to the repository owner or your organization's security contact. Use GitHub private vulnerability reporting if enabled. If a private channel is unavailable, request one without posting sensitive details. Keep raw events, archives, exports, crash dumps, account names and credentials out of issues and pull requests.
+
+Include the commit, executable SHA-256, Windows build, privilege level, component, expected behavior and sanitized observations. Prefer synthetic data. If you suspect data exposure, stop sharing the affected output and follow your organization's incident process.
+
+For current findings, package scope and approval requirements, see the [security review](docs/SECURITY-REVIEW.md). Repeat the review after changes to dependencies, build scripts, Windows API boundaries, export handling or release artifacts.

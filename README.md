@@ -1,8 +1,21 @@
 # Windows Rust Toolkit
 
-Read-only Windows administration tools written in Rust. The first tool, **Event Viewer**, helps you investigate local Windows logs and saved EVTX files from a native desktop app or a command line.
+[Roadmap](docs/ROADMAP.md) · [Native beta validation](docs/G4.md) · [GPUI comparison](docs/G4B.md)
 
-**Status** · Local beta for Windows 11 x64. The GUI and CLI build from the same source tree. Resource Monitor is planned. No binaries are bundled in this repository.
+**Opinionated Windows tools for people who troubleshoot systems.** Written in Rust. Our first tool is **Event Viewer**.
+
+We want to answer three questions quickly. What happened? What evidence did Windows actually record? What did our query leave out?
+
+## What we believe
+
+- **Investigation should leave the system alone.** Read local logs and saved EVTX files. Clearing logs and changing audit policy belong elsewhere.
+- **Your account sets the boundary.** Start as a standard user. If Windows denies access, report it. No automatic elevation.
+- **Show the evidence.** Keep record IDs, timestamps and original XML available. If Windows cannot format a message, say so. Never invent one.
+- **Make limits visible.** A cancelled search, a full page and an exhausted log mean different things. Report partial results and dropped live rows.
+- **Keep the tools independent.** The GUI works without the CLI. Neither needs a resident agent, driver, database or cloud account.
+- **Earn the dependencies.** The native Win32 interface remains our default. A new interface has to prove its value on memory, accessibility and everyday investigation tasks.
+
+**Windows 11 x64 · Local beta · Company approval pending.** Start with the [security review](docs/SECURITY-REVIEW.md) and [reporting policy](SECURITY.md). The repository contains source and tests. Resource Monitor is planned.
 
 ## What you can do
 
@@ -11,7 +24,7 @@ Read-only Windows administration tools written in Rust. The first tool, **Event 
 - Follow new local events, pause the display and see when rows are dropped.
 - Save selected or scoped results as CSV or JSON Lines.
 
-The tools use the Windows Event Log API with your existing permissions. They run without a new service, driver, database, account or cloud connection. A protected channel can return access denied. Neither tool clears or configures logs.
+**Read-only applies to Windows administration.** Explicit exports write files. Treat those files, terminal output and screenshots as sensitive.
 
 ## Build on Windows
 
@@ -71,6 +84,12 @@ cargo test --locked
 Integration tests use PowerShell 7.5+ and local Windows logs. Some require specific channels, permissions or fixtures. GUI automation needs an idle desktop and test-only Python dependencies. Read the test assumptions before running them.
 
 For bug reports, include the Windows build, reproduction steps, expected result and sanitized error. Keep raw event logs, customer details and credentials private.
+
+## Experimental interface
+
+The [GPUI preview](experiments/gpui) explores a dark investigation view with a virtual list and keyboard shortcuts. It starts with 500 synthetic events. Select Application or System to read a local log. Use the native beta for saved logs, live monitoring and exports.
+
+![Experimental Event Viewer with synthetic events and a selected record](docs/gpui-demo.png)
 
 ## License
 
