@@ -22,7 +22,7 @@ pub unsafe fn create(h: HWND) {
         (133, "Application"),
         (134, "LOCAL COMPUTER"),
         (135, "Quick investigations"),
-        (136, "Choose a starting point or run your own query above."),
+        (136, "Choose a shortcut or press Ctrl+F to search events."),
         (137, "TOOLS"),
         (138, "Read only"),
     ] {
@@ -193,6 +193,7 @@ pub unsafe fn command(h: HWND, id: i32) {
             STATE.with(|s| {
                 let mut s = s.borrow_mut();
                 s.rows.clear();
+                s.counts = [0; 3];
                 s.source.clear();
                 s.frozen = None;
                 s.live = false;

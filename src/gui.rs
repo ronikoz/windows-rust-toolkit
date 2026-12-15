@@ -4,6 +4,8 @@ mod actions;
 mod event;
 mod export;
 mod local;
+#[path = "gui/triage.rs"]
+mod triage;
 #[path = "gui/view.rs"]
 mod view;
 #[path = "gui/win.rs"]
@@ -31,6 +33,7 @@ type Rows = VecDeque<(Arc<Value>, usize)>;
 #[derive(Default)]
 struct State {
     rows: Rows,
+    counts: [usize; 3],
     frozen: Option<Rows>,
     bytes: usize,
     dropped: usize,
@@ -135,6 +138,10 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
             workspace::command(h, w as i32);
             0
         }
+        WM_COMMAND if w >> 16 == 0 && (26..=29).contains(&w) => {
+            triage::jump(h, w as i32);
+            0
+        }
         WM_COMMAND if w >> 16 == 0 && (20..=25).contains(&w) => {
             view::action(h, w as i32);
             workspace::sync(h);
@@ -203,10 +210,16 @@ fn main() -> io::Result<()> {
     unsafe { run("Event Viewer    /    Windows Rust Toolkit", Some(proc)) }
 }
 fn push(s: &mut State, row: Value, size: usize) {
+    if let Some(i) = triage::bucket(&row) {
+        s.counts[i] += 1;
+    }
     s.bytes += size;
     s.rows.push_back((Arc::new(row), size));
     while s.live && (s.rows.len() > 10000 || s.bytes > 32 * 1024 * 1024) {
-        if let Some((_, n)) = s.rows.pop_front() {
+        if let Some((old, n)) = s.rows.pop_front() {
+            if let Some(i) = triage::bucket(&old) {
+                s.counts[i] -= 1;
+            }
             s.bytes -= n;
             s.dropped += 1
         }
@@ -348,7 +361,7 @@ unsafe fn details(h: HWND) {
                         s.notice.clone()
                     }
                 } else {
-                    "Select a row to inspect the event.".into()
+                    "Select a row for details. Press F8 to find the next event with the same provider and ID.".into()
                 }
             };
             // Some publisher strings include a trailing NUL before our XML.
@@ -367,7 +380,17 @@ unsafe fn refresh(h: HWND, reset: bool) {
         item.stateMask = LVIS_SELECTED | LVIS_FOCUSED;
         SendMessageW(list, LVM_SETITEMSTATE, usize::MAX, &item as *const _ as _);
     }
-    let n = STATE.with(|s| s.borrow().rows.len());
+    let (n, counts) = STATE.with(|s| {
+        let s = s.borrow();
+        (s.rows.len(), s.counts)
+    });
+    for (i, name) in triage::LABELS.iter().enumerate() {
+        let button = ctl(h, 26 + i as i32);
+        let label = format!("{name}  {}", counts[i]);
+        if text(button) != label {
+            set(button, &label);
+        }
+    }
     SendMessageW(list, LVM_SETITEMCOUNT, n, 0);
     set(ctl(h, 120), &format!("&Events   ·   {n}"));
     InvalidateRect(SendMessageW(list, LVM_GETHEADER, 0, 0) as HWND, null(), 1);
@@ -488,6 +511,13 @@ unsafe fn controls(h: HWND) {
         0,
         [12, 136, 1058, 22],
     );
+    for (i, label) in triage::LABELS
+        .into_iter()
+        .chain(["Next similar"])
+        .enumerate()
+    {
+        child(h, 26 + i, "BUTTON", label, tab, [0; 4]);
+    }
     child(h, 120, "STATIC", "&Events", 0, [12, 160, 100, 18]);
     table(
         h,

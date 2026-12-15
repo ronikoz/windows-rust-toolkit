@@ -28,6 +28,7 @@ metadata = json.loads(subprocess.check_output([
     inventory["TARGET"], "--format-version", "1"
 ]))
 files = {name: Path(name).read_bytes() for name in ["LICENSE-MIT", "LICENSE-APACHE"]}
+files["START-HERE.txt"] = Path("docs/TEST-ON-WINDOWS.txt").read_bytes()
 for item in metadata["packages"]:
     if not item["source"]:
         continue

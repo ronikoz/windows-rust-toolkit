@@ -75,6 +75,7 @@ pub(super) unsafe fn action(h: HWND, id: i32) {
                 s.save_status.clear();
             }
             s.rows.clear();
+            s.counts = [0; 3];
             s.bytes = 0;
             s.dropped = 0;
             s.sort = None;

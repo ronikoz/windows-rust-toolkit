@@ -1,3 +1,11 @@
+## RC4 investigation controls · 2026-12-15
+
+Native Windows x64 release build, stable Rust MSVC, static CRT and /Brepro. Added incremental counts for Critical, Errors and Warnings and wraparound navigation within the displayed snapshot. Next similar uses exact channel, provider and event ID. The F8 binding invokes the same command. No new crates or collection permissions. The ZIP now includes START-HERE.txt in its hashed manifest.
+
+Exit 0 for cargo fmt --check, release Clippy with warnings denied, cargo test --release --locked --offline -- --include-ignored (16 tests), scripts/test-g2.ps1, test-exports.ps1, test-live.ps1 and test-gui.ps1 with explicit release binary paths. The GUI test compared the 500-row page with Get-WinEvent anchored at the displayed first record, tested Next similar, ticket and XML restoration and checked live export. The CLI compared 6 live IDs. The initial test launcher targeted an older build. Results above refer to the corrected run. Save dialog automation now waits for actual controls and the confirmation title.
+
+scripts/check-security.ps1 exited 0. No Gitleaks findings or native RustSec warnings. Five unmaintained dependency warnings remain in the development manifests. See [public release checklist](PUBLIC-RELEASE-CHECKLIST.md). The screenshot uses an empty future range. Other PCs, assistive technology and the F8 keystroke itself remain unverified. The build is unsigned for private evaluation.
+
 ## RC3 validation · 2026-12-15
 
 Rust 1.100.1 x64 MSVC, PowerShell 7, static CRT with /Brepro. Formatting, release Clippy with warnings denied and all 14 release tests including ignored tests passed. The bounded queue test sent 100,000 synthetic summaries in order and verified the latest 10,000 retained rows, 90,000 aged out and the unchanged frozen first 10,000. A separate test with 2,048 simulated 64 KiB entries verified the 32 MiB accounting limit. These tests cover the queue and retention logic, not Windows throughput or total process memory.

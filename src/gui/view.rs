@@ -56,7 +56,7 @@ pub unsafe fn init(h: HWND) {
     ];
     FONTS.set(fonts);
     for id in (1..=7)
-        .chain(10..=25)
+        .chain(10..=29)
         .chain(30..=32)
         .chain(101..=107)
         .chain([120, 121])
@@ -397,7 +397,7 @@ pub unsafe fn draw(h: HWND, l: isize) -> isize {
         };
     }
     if draw.dwDrawStage != CDDS_PREPAINT
-        || !matches!(id,10..=25|40..=50)
+        || !matches!(id,10..=29|40..=50)
         || ctl(h, id) != draw.hdr.hwndFrom
     {
         return CDRF_DODEFAULT as isize;
@@ -459,7 +459,13 @@ unsafe fn button(draw: &NMCUSTOMDRAW, id: i32) {
     let nav = matches!(id, 10 | 17 | 20 | 40..=44 | 50);
     let active = id == 40 + d.active as i32 || (id == 45 && d.advanced);
     let primary = id == 11;
-    let fg = if primary {
+    let fg = if matches!(id, 26..=28) {
+        match id {
+            26 => color(0xff94b4),
+            27 => color(0xff998e),
+            _ => color(0xffcd84),
+        }
+    } else if primary {
         BASE
     } else if active {
         MINT
@@ -480,6 +486,12 @@ unsafe fn button(draw: &NMCUSTOMDRAW, id: i32) {
         color(0x1b3935)
     } else if hot {
         color(0x28313c)
+    } else if matches!(id, 26..=28) {
+        match id {
+            26 => color(0x371f30),
+            27 => color(0x382427),
+            _ => color(0x352d20),
+        }
     } else if nav {
         RAIL
     } else {
@@ -670,7 +682,7 @@ pub unsafe fn layout(h: HWND, cw: i32, ch: i32) {
     }
     place(20, 10, (ch - 110).max(480), rail - 20, 37);
     place(132, 22, ch - 42, rail - 23, 26);
-    place(134, left, 20, width - 260, 18);
+    place(134, left, 20, (width - 260).min(200), 18);
     place(133, left, 40, width - 260, 39);
     place(14, right - 239, 28, 105, 40);
     place(11, right - 123, 28, 123, 40);
@@ -718,7 +730,9 @@ pub unsafe fn layout(h: HWND, cw: i32, ch: i32) {
     place(STATUS, left, ch - 42, width - 89, 42);
     place(138, right - 73, ch - 31, 73, 22);
     if !d.started {
-        for id in [12, 13, 15, 18, 19, 24, 25, 120, 121, LIST, DETAIL] {
+        for id in [
+            12, 13, 15, 18, 19, 24, 25, 26, 27, 28, 29, 120, 121, LIST, DETAIL,
+        ] {
             hide(id)
         }
         let card_w = width.min(740);
@@ -736,7 +750,19 @@ pub unsafe fn layout(h: HWND, cw: i32, ch: i32) {
         for id in [47, 48, 49, 135, 136] {
             hide(id)
         }
-        place(120, left, y + 6, width - 350, 23);
+        let stacked = width < 900;
+        let span = if stacked { width } else { width - 360 };
+        let gap = 6;
+        let bw = (span - 3 * gap) / 4;
+        for i in 0..4 {
+            place(26 + i, left + i * (bw + gap), y, bw, 32);
+        }
+        if stacked {
+            y += 38;
+            place(120, left, y + 6, width - 350, 23);
+        } else {
+            place(120, left + 204, 18, width - 464, 22);
+        }
         for id in [12, 13, 15, 18, 19] {
             hide(id)
         }

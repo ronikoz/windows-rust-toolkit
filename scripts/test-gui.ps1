@@ -112,6 +112,11 @@ try{
  Invoke-Control 25
  if((Read-Control 31) -cne $details){throw 'Ticket restore failed'}
  'Ticket draft and XML display verified'
+ if((Get-RowCount) -gt 1){
+    Invoke-Control 29
+    Wait-Viewer {(Read-Control 31) -ne $details -and (Read-Control 31) -match '<EventRecordID>'}
+    'Next similar changed record'
+ }
  Invoke-Control 13
  Wait-Viewer {(Read-Control 32) -match 'cancelled|Search complete|partial'}
  Invoke-Control 16
@@ -119,6 +124,26 @@ try{
  Invoke-Control 11
  Wait-Viewer {(Get-RowCount) -eq 500}
  "500 rows $($watch.ElapsedMilliseconds) ms"
+ [void][ViewerTest]::PostMessageW($list,513,1,(30*65536+30))
+ [void][ViewerTest]::PostMessageW($list,514,0,(30*65536+30))
+ Wait-Viewer {(Read-Control 31) -match '<EventRecordID>'}
+ if((Read-Control 31) -notmatch '<EventRecordID>(\d+)</EventRecordID>'){throw 'Missing anchor'}
+ $anchor=[long]$Matches[1]
+ $page=@(Get-WinEvent -LogName Application -FilterXPath "*[System[EventRecordID <= $anchor]]" -MaxEvents 500)
+ if($page.Count -ne 500){throw 'History changed during comparison'}
+ foreach($level in 1..3){
+    $matchesAtLevel=@($page|Where-Object Level -eq $level)
+    $id=25+$level
+    if((Read-Control $id) -notmatch " +$($matchesAtLevel.Count)$"){throw "Wrong count for level $level"}
+    if($matchesAtLevel.Count){
+       $beforeJump=[ViewerTest]::Send($list,4108,-1,2).ToInt32()
+       $order=@(foreach($offset in 1..500){$page[($beforeJump+$offset)%500]})
+       $target=($order|Where-Object Level -eq $level|Select-Object -First 1).RecordId
+       Invoke-Control $id
+       Wait-Viewer {(Read-Control 31).Contains("<EventRecordID>$target</EventRecordID>")}
+    }
+ }
+ 'Severity counts and navigation matched Get-WinEvent'
  Invoke-Control 12
  Wait-Viewer {(Get-RowCount) -eq 1000}
  Invoke-Control 13
@@ -146,7 +171,10 @@ try{
  Wait-Viewer {(Read-Control 31).Contains("<EventRecordID>$($reference.RecordId)</EventRecordID>")}
  function Save-Snapshot([int]$button,[string]$dest){
  [void][ViewerTest]::PostMessageW([ViewerTest]::GetDlgItem($h,$button),245,0,0)
- Wait-Viewer {[ViewerTest]::GetLastActivePopup($h) -ne $h}
+ Wait-Viewer {
+    $popup=[ViewerTest]::GetLastActivePopup($h)
+    $popup -ne [IntPtr]::Zero -and $popup -ne $h -and [ViewerTest]::GetDlgItem($popup,1) -ne [IntPtr]::Zero
+ }
  Start-Sleep -Milliseconds 500
  $dlg=[ViewerTest]::GetLastActivePopup($h)
  $nameField=[ViewerTest]::GetDlgItem($dlg,1148)
@@ -157,7 +185,11 @@ try{
  [void][ViewerTest]::Write($nameField,12,0,$dest)
  [void][ViewerTest]::PostMessageW([ViewerTest]::GetDlgItem($dlg,1),245,0,0)
  }
- Start-Sleep -Milliseconds 600
+ Wait-Viewer {
+    $caption=[Text.StringBuilder]::new(128)
+    [void][ViewerTest]::Read([ViewerTest]::GetLastActivePopup($h),13,128,$caption)
+    $caption.ToString() -eq 'Review export'
+ }
  $pop=[ViewerTest]::GetLastActivePopup($h)
  $label=[Text.StringBuilder]::new(128)
  [void][ViewerTest]::Read($pop,13,128,$label)

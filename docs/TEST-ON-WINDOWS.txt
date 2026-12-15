@@ -1,0 +1,33 @@
+Event Viewer for Windows x64 | Made by Ron Kozach
+Unsigned evaluation build
+
+1. Compare Get-FileHash on the ZIP with SHA256SUMS.txt on the private release.
+   Extract to a new local folder. Start event-viewer.exe as a standard user.
+   The event-viewer-poc.exe file is the optional command-line reader.
+   If Windows or your company blocks the app, record the exact message and
+   stop. Keep your security controls enabled.
+
+2. Choose System. Click a nonzero severity count to jump between matching
+   rows. Select a recurring event and press F8 to find the next occurrence
+   with the same provider, channel and event ID. Only displayed rows count.
+   Use Next 500 to include another page. Finish before sorting.
+   Compare a selected record with Windows PowerShell using its record ID
+   in place of 12345 in this example for the System log.
+
+   Get-WinEvent -LogName System -FilterXPath "*[System[EventRecordID=12345]]"
+
+3. Resize the window. Try Ctrl+F, Tab, System colors and Ticket draft.
+   Confirm that the selected row and details agree. Test on your normal
+   display scale. If the text clips, note the scale and resolution.
+
+4. Go live shows future events only. Pause freezes the visible rows.
+   Export loaded saves that snapshot. Review the destination and keep
+   exports local. Resume to see incoming events. Stop when finished.
+
+Feedback to share privately
+Windows build, PC architecture, display scale, step, expected and observed
+behavior, and whether the app was blocked. Leave out hostnames, event
+contents, screenshots of customer logs and other sensitive information.
+
+Close the app to stop collection. Removing the extracted folder removes
+the portable app. Separately manage any files you exported.

@@ -140,6 +140,10 @@ pub unsafe fn run(title: &str, proc: WNDPROC) -> std::io::Result<()> {
         }
         if msg.message == WM_KEYDOWN {
             use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
+            if msg.wParam == VK_F8 as usize && IsWindowVisible(GetDlgItem(h, 29)) != 0 {
+                SendMessageW(h, WM_COMMAND, 29, 0);
+                continue;
+            }
             if msg.wParam == VK_F as usize && GetKeyState(VK_CONTROL as i32) < 0 {
                 let search = GetDlgItem(h, 5);
                 SetFocus(search);

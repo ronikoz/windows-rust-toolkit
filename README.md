@@ -2,7 +2,7 @@
 
 Made by **[Ron Kozach](https://github.com/ronikoz)**.
 
-[Download the Windows x64 prerelease](https://github.com/ronikoz/windows-rust-toolkit/releases/tag/v0.1.0-rc.3) · Unsigned, for controlled evaluation.
+[Download the Windows x64 prerelease](https://github.com/ronikoz/windows-rust-toolkit/releases/tag/v0.1.0-rc.4) · Unsigned, for controlled evaluation.
 
 ![Native Event Viewer by Ron Kozach with local filters and event details](docs/native-viewer.png)
 
@@ -52,7 +52,15 @@ The GUI runs independently of the CLI. Select **Application**, then **Run query*
 
 For a live session, choose a channel, clear filters and select **Go live**. Live sessions show future events only. For an archive, choose **Open EVTX**, review the filters and run the query.
 
-## Live events, export and ticket drafts (RC3)
+## Find recurring problems
+
+Click **Critical**, **Errors** or **Warnings** above the table to jump through that severity in the current sort order. Choose **Next similar** or press **F8** to cycle through other records with the same channel, provider and event ID. A repeat alone does not establish a shared cause.
+
+Counts cover the displayed rows, including a frozen view during pause. Jumping between rows preserves the query and the scope of **Export loaded**. Load another page to include more history.
+
+[View the investigation controls](docs/event-navigation.png) · [Test on another PC](docs/TEST-ON-WINDOWS.txt)
+
+## Live events, export and ticket drafts
 
 **Search complete** means Windows returned no more records for the history query. **Page complete** pauses every 500 matches. Choose Next to continue. **Partial** means the viewer stopped early. Narrow the UTC interval if you reach 50,000 candidates, 30 seconds of active scanning or the 64 MiB history budget. A missing formatted message does not mean its event is missing. Text searches can miss matches available only in an unavailable message.
 
