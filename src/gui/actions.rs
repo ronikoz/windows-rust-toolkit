@@ -26,7 +26,10 @@ pub(super) unsafe fn action(h: HWND, id: i32) {
         return;
     }
     let busy = STATE.with(|state| state.borrow().job.is_some());
-    if busy {
+    if matches!(id, 18 | 19) && STATE.with(|s| s.borrow().saving.is_some()) {
+        return;
+    }
+    if busy && !matches!(id, 18 | 19) {
         let paused = STATE.with(|state| {
             let mut s = state.borrow_mut();
             match id {
@@ -68,6 +71,9 @@ pub(super) unsafe fn action(h: HWND, id: i32) {
         };
         STATE.with(|state| {
             let mut s = state.borrow_mut();
+            if s.saving.is_none() {
+                s.save_status.clear();
+            }
             s.rows.clear();
             s.bytes = 0;
             s.dropped = 0;
@@ -82,6 +88,14 @@ pub(super) unsafe fn action(h: HWND, id: i32) {
             };
             launch(&mut s, move |t| t.run(q))
         });
+        set(
+            ctl(h, STATUS),
+            if id == 14 {
+                "Connecting to live log…"
+            } else {
+                "Reading history…"
+            },
+        );
         set(ctl(h, 15), "Pause");
         refresh(h, true);
         return;
@@ -91,8 +105,10 @@ pub(super) unsafe fn action(h: HWND, id: i32) {
     }
     let index = selected(h);
     let rows: Vec<_> = STATE.with(|s| {
-        s.borrow()
-            .rows
+        let s = s.borrow();
+        s.frozen
+            .as_ref()
+            .unwrap_or(&s.rows)
             .iter()
             .enumerate()
             .filter(|(i, _)| id == 19 || index == *i)
@@ -103,40 +119,75 @@ pub(super) unsafe fn action(h: HWND, id: i32) {
         set(ctl(h, STATUS), "Select or load events first");
         return;
     }
+    let live_snapshot = STATE.with(|s| s.borrow().live);
+    let scope = STATE.with(|s| {
+        let s = s.borrow();
+        if s.live {
+            format!(
+                "{} live summaries only. New arrivals after this snapshot are excluded.",
+                if s.paused {
+                    "Paused view of"
+                } else {
+                    "Retained"
+                }
+            )
+        } else {
+            s.notice.clone()
+        }
+    });
     let Some(path) = pick(h, true) else { return };
-    let warning=format!("Save {} loaded events to {}?\n\nYes includes messages and any available XML. No saves metadata only. Cancel writes nothing.\n\nEvent data may be sensitive. Avoid synced folders. Existing files cannot be replaced.",rows.len(),path);
+    let options = if live_snapshot {
+        "OK saves metadata only."
+    } else {
+        "Yes includes messages and available XML. No saves metadata only."
+    };
+    let warning=format!("Save {} events to {}?\n{scope}\n\n{options} Cancel writes nothing.\n\nEvent data may be sensitive. Avoid synced folders. Existing files cannot be replaced.",rows.len(),path);
     let choice = MessageBoxW(
         h,
         wide(&warning).as_ptr(),
         wide("Review export").as_ptr(),
-        MB_YESNOCANCEL | MB_DEFBUTTON3 | MB_ICONWARNING,
+        if live_snapshot {
+            MB_OKCANCEL | MB_DEFBUTTON2 | MB_ICONWARNING
+        } else {
+            MB_YESNOCANCEL | MB_DEFBUTTON3 | MB_ICONWARNING
+        },
     );
+    let choice = if live_snapshot && choice == IDOK {
+        IDNO
+    } else {
+        choice
+    };
     if choice != IDYES && choice != IDNO {
         return;
     }
     STATE.with(|state| {
         let mut s = state.borrow_mut();
-        s.notice = "Writing local snapshot…".into();
-        launch(&mut s, move |t| {
-            let mut file = export::Export::new(&path)?;
-            let stop = || t.stopped().then_some("Export cancelled");
-            for row in &rows {
-                if let Some(reason) = stop() {
-                    return Err(reason.into());
-                }
-                let mut v = (**row).clone();
-                if choice == IDNO {
-                    for key in ["xml", "message", "message_error"] {
-                        v.as_object_mut().unwrap().remove(key);
+        s.save_status = "Saving snapshot…".into();
+        s.cancel_save = Arc::default();
+        let cancel = s.cancel_save.clone();
+        s.saving = Some(std::thread::spawn(move || {
+            let write = || -> Result<String> {
+                let mut file = export::Export::new(&path)?;
+                let stop = || cancel.load(Ordering::Acquire).then_some("Export cancelled");
+                for row in &rows {
+                    if let Some(reason) = stop() {
+                        return Err(reason.into());
                     }
+                    let mut v = (**row).clone();
+                    if choice == IDNO {
+                        for key in ["xml", "message", "message_error"] {
+                            v.as_object_mut().unwrap().remove(key);
+                        }
+                    }
+                    v["schema"] = 1.into();
+                    v["scope"] = if id == 18 { "selected" } else { "loaded" }.into();
+                    file.row(&v)?;
                 }
-                v["schema"] = 1.into();
-                v["scope"] = if id == 18 { "selected" } else { "loaded" }.into();
-                file.row(&v)?;
-            }
-            file.finish(stop)?;
-            Ok(format!("Saved {} rows • {}", rows.len(), path))
-        });
+                file.finish(stop)?;
+                Ok(format!("Saved {} rows", rows.len()))
+            };
+            write().unwrap_or_else(|e| format!("Export failed • {e}"))
+        }));
     });
 }
 pub(super) unsafe fn tick(h: HWND) {
@@ -149,8 +200,16 @@ pub(super) unsafe fn tick(h: HWND) {
         let Ok(mut s) = state.try_borrow_mut() else {
             return;
         };
-        if s.job.is_none() {
+        if s.job.is_none() && s.saving.is_none() {
             return;
+        }
+        if s.saving.as_ref().is_some_and(|task| task.is_finished()) {
+            s.save_status = s
+                .saving
+                .take()
+                .unwrap()
+                .join()
+                .unwrap_or_else(|_| "Export failed".into());
         }
         let initial = s.dropped;
         for _ in 0..128 {
@@ -173,7 +232,6 @@ pub(super) unsafe fn tick(h: HWND) {
                     s.job = None;
                     s.paused = false;
                     changed = true;
-                    close = s.closing;
                 }
             }
         }
@@ -181,10 +239,9 @@ pub(super) unsafe fn tick(h: HWND) {
         changed &= !s.paused;
         let label = if s.live {
             format!(
-                "Live • {} • {} • {} retained • {} dropped • {}",
-                s.source,
+                "Live • {} • {} retained • {} aged out • {}",
                 if s.paused {
-                    "paused"
+                    "paused (collecting)"
                 } else if s.job.is_some() {
                     "running"
                 } else {
@@ -197,7 +254,12 @@ pub(super) unsafe fn tick(h: HWND) {
         } else {
             format!("{}   {}", s.source, s.notice)
         };
-        status = Some(label);
+        close = s.closing && s.job.is_none() && s.saving.is_none();
+        status = Some(if s.save_status.is_empty() {
+            label
+        } else {
+            format!("{} • {label}", s.save_status)
+        });
     });
     for name in channels {
         SendMessageW(ctl(h, 1), CB_ADDSTRING, 0, wide(&name).as_ptr() as isize);
@@ -212,7 +274,15 @@ pub(super) unsafe fn tick(h: HWND) {
         if reset {
             set(ctl(h, 15), "Pause");
         }
-        refresh(h, reset)
+        refresh(h, reset);
+        let follow = STATE.with(|s| {
+            let s = s.borrow();
+            s.live && !s.paused && s.job.is_some() && !s.rows.is_empty()
+        });
+        if follow && selected(h) == usize::MAX {
+            let last = STATE.with(|s| s.borrow().rows.len() - 1);
+            SendMessageW(ctl(h, LIST), LVM_ENSUREVISIBLE, last, 0);
+        }
     }
     if close {
         DestroyWindow(h);

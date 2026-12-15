@@ -37,8 +37,12 @@ struct State {
     live: bool,
     paused: bool,
     hide_xml: bool,
+    ticket: bool,
     local: bool,
     job: Option<Receiver<Update>>,
+    saving: Option<std::thread::JoinHandle<String>>,
+    cancel_save: Arc<AtomicBool>,
+    save_status: String,
     stop: Arc<AtomicBool>,
     more: Arc<AtomicBool>,
     closing: bool,
@@ -131,7 +135,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
             workspace::command(h, w as i32);
             0
         }
-        WM_COMMAND if w >> 16 == 0 && (20..=24).contains(&w) => {
+        WM_COMMAND if w >> 16 == 0 && (20..=25).contains(&w) => {
             view::action(h, w as i32);
             workspace::sync(h);
             0
@@ -179,7 +183,8 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
                 let mut s = s.borrow_mut();
                 s.closing = true;
                 s.stop.store(true, Ordering::Release);
-                s.job.is_some()
+                s.cancel_save.store(true, Ordering::Release);
+                s.job.is_some() || s.saving.is_some()
             });
             if !wait {
                 DestroyWindow(h);
@@ -207,6 +212,57 @@ fn push(s: &mut State, row: Value, size: usize) {
         }
     }
 }
+#[test]
+fn live_retention_under_burst() {
+    let mut s = State {
+        live: true,
+        ..State::default()
+    };
+    let (tx, rx) = sync_channel(16);
+    let sender = std::thread::spawn(move || {
+        for id in 1..=100_000u64 {
+            tx.send(Update::Row(serde_json::json!({"record_id":id}), 1024))
+                .unwrap();
+        }
+    });
+    for (index, msg) in rx.into_iter().enumerate() {
+        let Update::Row(row, size) = msg else {
+            panic!("expected a row")
+        };
+        assert_eq!(row["record_id"], index + 1);
+        push(&mut s, row, size);
+        if index == 9999 {
+            s.frozen = Some(s.rows.clone());
+        }
+        assert!(s.rows.len() <= 10_000);
+    }
+    sender.join().unwrap();
+    assert_eq!(s.dropped, 90_000);
+    assert_eq!(s.bytes, 10_000 * 1024);
+    let frozen = s.frozen.unwrap();
+    assert_eq!(frozen.len(), 10_000);
+    for (index, (row, _)) in s.rows.iter().enumerate() {
+        assert_eq!(row["record_id"], 90_001 + index);
+        assert_eq!(frozen[index].0["record_id"], index + 1);
+    }
+}
+
+#[test]
+fn live_byte_budget_ages_out_oldest_first() {
+    let mut s = State {
+        live: true,
+        ..State::default()
+    };
+    for id in 1..=2048 {
+        push(&mut s, Value::from(id), 64 * 1024);
+        assert!(s.bytes <= 32 * 1024 * 1024);
+    }
+    assert_eq!(s.rows.len(), 512);
+    assert_eq!(s.dropped, 1536);
+    assert_eq!(s.rows[0].0.as_u64(), Some(1537));
+    assert_eq!(s.rows[511].0.as_u64(), Some(2048));
+}
+
 fn launch(s: &mut State, f: impl FnOnce(&Task) -> Result<String> + Send + 'static) {
     let (tx, rx) = sync_channel(16);
     s.job = Some(rx);
@@ -238,11 +294,35 @@ unsafe fn selected(h: HWND) -> usize {
         LVNI_SELECTED as isize,
     ) as usize
 }
+fn ticket(row: &Value) -> String {
+    // Treat event fields as data. Keep free-form payloads out of the draft.
+    let field = |i| {
+        cell(row, i, false)
+            .chars()
+            .filter(|c| {
+                !c.is_control() && !matches!(c,'\u{2028}'..='\u{202e}'|'\u{2066}'..='\u{2069}')
+            })
+            .take(256)
+            .collect::<String>()
+    };
+    format!("Subject: [{}] {} - Event {}\r\nTime (UTC): {}\r\nLog: {}\r\nRecord ID: {}\r\nAffected host: [verify]\r\nImpact: [describe symptoms and scope]\r\nInvestigation: [add verified findings]\r\nRequested action: [assign next step]",field(1),field(3),field(2),field(0),field(5),field(4))
+}
+#[test]
+fn ticket_limits_payload() {
+    let s = ticket(
+        &serde_json::json!({"provider":"Test\nInjected","event_id":5,"record_id":10,"message":"secret","xml":"secret"}),
+    );
+    assert!(s.contains("TestInjected - Event 5") && s.contains("Record ID: 10"));
+    assert!(!s.contains("secret"));
+}
 unsafe fn details(h: HWND) {
     let index = selected(h);
     let info = STATE.with(|state| {
         if let Ok(s) = state.try_borrow() {
             let info = if let Some((r, _)) = s.frozen.as_ref().unwrap_or(&s.rows).get(index) {
+                if s.ticket {
+                    return Some(ticket(r));
+                }
                 let msg = r["message"]
                     .as_str()
                     .or(r["message_error"].as_str())
@@ -262,7 +342,7 @@ unsafe fn details(h: HWND) {
                 )
             } else {
                 if s.rows.is_empty() && s.job.is_none() {
-                    if s.notice.contains("exhausted") {
+                    if s.notice.starts_with("Search complete") {
                         "No matching events. Widen the time range or clear the filters.".into()
                     } else {
                         s.notice.clone()
@@ -298,6 +378,13 @@ unsafe fn refresh(h: HWND, reset: bool) {
 }
 unsafe fn pick(h: HWND, save: bool) -> Option<String> {
     let mut buf = vec![0u16; 32768];
+    if save {
+        let name = wide(&format!(
+            "events-{}",
+            time::OffsetDateTime::now_utc().unix_timestamp()
+        ));
+        buf[..name.len()].copy_from_slice(&name);
+    }
     let filter = wide(if save {
         "JSON Lines\0*.jsonl\0CSV\0*.csv\0"
     } else {
@@ -431,6 +518,7 @@ unsafe fn controls(h: HWND) {
         WS_TABSTOP | WS_BORDER | WS_VSCROLL | ES_READONLY as u32 | ES_MULTILINE as u32,
         [12, 510, 1058, 175],
     );
+    child(h, 25, "BUTTON", "Ticket draft", tab, [0; 4]);
     child(h, 24, "BUTTON", "Hide XML", tab, [0; 4]);
     set(
         ctl(h, DETAIL),

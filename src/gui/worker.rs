@@ -54,11 +54,6 @@ impl Task {
             }
             predicates.push(format!("Provider[@Name='{}']", q.provider))
         }
-        let xpath = if predicates.is_empty() {
-            "*".into()
-        } else {
-            format!("*[System[{}]]", predicates.join(" and "))
-        };
         let parse = |s: &str| {
             if s.is_empty() {
                 Ok(None)
@@ -71,6 +66,26 @@ impl Task {
         if from.zip(to).is_some_and(|(a, b)| a >= b) {
             return Err("End must follow start".into());
         }
+        // Match the CLI's coarse Windows filter, then check exact timestamps below.
+        for (op, bound) in [(">=", from), ("<", to)] {
+            if let Some(dt) = bound {
+                let edge = if op == "<" {
+                    dt.checked_add(time::Duration::seconds(1))
+                        .ok_or("end overflow")?
+                } else {
+                    dt
+                };
+                predicates.push(format!(
+                    "TimeCreated[@SystemTime {op} '{}']",
+                    event::whole_seconds(edge)?
+                ));
+            }
+        }
+        let xpath = if predicates.is_empty() {
+            "*".into()
+        } else {
+            format!("*[System[{}]]", predicates.join(" and "))
+        };
         let term = q.term.to_lowercase();
         let mut last = None;
         let mut count = 0usize;
@@ -79,11 +94,11 @@ impl Task {
         let mut bytes = 0usize;
         let mut elapsed = Duration::ZERO;
         let mut clock = Instant::now();
-        let mut limit = false;
+        let mut limit = None;
         let mut send = |mut row: Value, xml: &str| -> Result<bool> {
             scanned += 1;
             if !q.live && elapsed + clock.elapsed() > Duration::from_secs(30) {
-                limit = true;
+                limit = Some("30 second limit");
                 return Ok(false);
             }
             if !q.live && scanned.is_multiple_of(250) {
@@ -114,7 +129,7 @@ impl Task {
             let size = row.to_string().len() + 1024;
             bytes += size;
             if !q.live && bytes > 64 * 1024 * 1024 {
-                limit = true;
+                limit = Some("64 MiB limit");
                 return Ok(false);
             }
             self.tx.send(Update::Row(row, size))?;
@@ -122,7 +137,7 @@ impl Task {
             if !q.live && count.is_multiple_of(500) {
                 elapsed += clock.elapsed();
                 self.info(format!(
-                    "Page complete • {count} loaded • Next loads 500 more"
+                    "Page complete • {count} loaded • Next for more • Export saves loaded rows"
                 ))?;
                 while !self.more.swap(false, Ordering::AcqRel) && !self.stopped() {
                     std::thread::sleep(Duration::from_millis(30))
@@ -130,7 +145,7 @@ impl Task {
                 clock = Instant::now();
             }
             if !q.live && elapsed + clock.elapsed() > Duration::from_secs(30) {
-                limit = true;
+                limit = Some("30 second limit");
                 return Ok(false);
             }
             Ok(!self.stopped())
@@ -139,12 +154,22 @@ impl Task {
             if file || xpath != "*" || !term.is_empty() || from.is_some() || to.is_some() {
                 return Err("Live needs a channel with filters cleared".into());
             }
-            self.info("Future events only • Stop with Cancel".into())?;
+            let mut ready = false;
             local::live::subscribe(&q.source, |row| {
+                // subscribe calls tick only after EvtSubscribe succeeded.
+                if !ready {
+                    self.info("Future events only".into())?;
+                    ready = true;
+                }
                 if let Some(r) = row {
                     let id = r["record_id"].as_u64().ok_or("Missing live ID")?;
                     if last.is_some_and(|x: u64| x.checked_add(1) != Some(id)) {
-                        return Err("Live gap or reset. Restart required".into());
+                        send(r, "")?;
+                        return Err(format!(
+                            "Record ID jump {} → {id}. Check history for gaps or log reset.",
+                            last.unwrap()
+                        )
+                        .into());
                     }
                     last = Some(id);
                     send(r, "")?;
@@ -169,13 +194,15 @@ impl Task {
             || self.stopped().then_some("cancelled"),
             |xml, row| send(row, xml),
         )?;
-        let reason = if limit {
-            "partial • memory/time limit"
+        let outcome = if let Some(why) = limit {
+            format!("Partial • {why} • narrow the time range")
         } else if self.stopped() {
-            "cancelled"
+            "Partial • cancelled or finished early".into()
+        } else if reason == "exhausted" {
+            "Search complete".into()
         } else {
-            reason
+            format!("Partial • {reason} • narrow the time range")
         };
-        Ok(format!("{status} • {reason} • scanned {scanned} • {count} results • {missing} messages unavailable • {:.2}s",start.elapsed().as_secs_f32()))
+        Ok(format!("{outcome} • {count} results • scanned {scanned} • {missing} messages unavailable • {status} • {:.2}s",start.elapsed().as_secs_f32()))
     }
 }

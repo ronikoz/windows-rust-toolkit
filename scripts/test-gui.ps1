@@ -1,4 +1,4 @@
-param([string]$Exe='target\release\event-viewer.exe',[switch]$Inspect)
+param([string]$Exe='target\release\event-viewer.exe',[switch]$Inspect,[ValidateRange(0,600)][int]$LiveSeconds=0)
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName System.Drawing
 Add-Type @'
@@ -22,6 +22,7 @@ $p.StartInfo.UseShellExecute=$false
 $timer=[Diagnostics.Stopwatch]::StartNew()
 $folder=[IO.Directory]::CreateTempSubdirectory('evt-g4-').FullName
 $dest=Join-Path $folder 'selection.jsonl'
+$stream=Join-Path $folder 'stream.jsonl'
 $source=Join-Path $folder 'sample.evtx'
 [void]$p.Start()
 try{
@@ -77,11 +78,11 @@ try{
  Invoke-Control 45
  Invoke-Control 45
  Invoke-Control 49
- Wait-Viewer {(Read-Control 32) -match 'exhausted|Page complete|partial'}
+ Wait-Viewer {(Read-Control 32) -match 'Search complete|Page complete|partial'}
  if((Read-Control 46) -ne 'Last hour'){throw 'Last-hour shortcut mismatch'}
  if((Read-Control 32) -match 'Page complete'){
     Invoke-Control 13
-    Wait-Viewer {(Read-Control 32) -match 'cancelled|exhausted|partial'}
+    Wait-Viewer {(Read-Control 32) -match 'cancelled|Search complete|partial'}
  }
  Invoke-Control 50
  if((Get-RowCount) -ne 0){throw 'Home retained stale rows'}
@@ -105,9 +106,14 @@ try{
  if((Read-Control 31) -match '<Event' -or (Read-Control 24) -ne 'Show XML'){throw 'Hide XML failed'}
  Invoke-Control 24
  if((Read-Control 31) -cne $details){throw 'XML restore failed'}
- 'XML display toggle preserved event details'
+ Invoke-Control 25
+ $draft=Read-Control 31
+ if(!$draft.Contains("Record ID: $($reference.RecordId)") -or !$draft.Contains('Event 8224') -or $draft.Contains('<Event')){throw 'Ticket draft mismatch'}
+ Invoke-Control 25
+ if((Read-Control 31) -cne $details){throw 'Ticket restore failed'}
+ 'Ticket draft and XML display verified'
  Invoke-Control 13
- Wait-Viewer {(Read-Control 32) -match 'cancelled|exhausted|partial'}
+ Wait-Viewer {(Read-Control 32) -match 'cancelled|Search complete|partial'}
  Invoke-Control 16
  $watch.Restart()
  Invoke-Control 11
@@ -126,12 +132,20 @@ try{
  if($LASTEXITCODE){throw 'fixture failed'}
  $prior=(Get-FileHash $source).Hash
  Set-Control 1 $source
+ $instant=$reference.TimeCreated.ToUniversalTime()
+ Set-Control 7 ($instant.ToString('o'))
  Invoke-Control 11
- Wait-Viewer {(Read-Control 32) -match 'exhausted' -and (Get-RowCount) -eq 1}
+ Wait-Viewer {(Read-Control 32) -match 'Search complete' -and (Get-RowCount) -eq 0}
+ if((Read-Control 31) -notmatch 'No matching events'){throw 'Expected empty range guidance'}
+ Set-Control 6 ($instant.ToString('o'))
+ Set-Control 7 ($instant.AddTicks(1).ToString('o'))
+ Invoke-Control 11
+ Wait-Viewer {(Read-Control 32) -match 'Search complete' -and (Get-RowCount) -eq 1}
  [void][ViewerTest]::PostMessageW($list,513,1,1966110)
  [void][ViewerTest]::PostMessageW($list,514,0,1966110)
  Wait-Viewer {(Read-Control 31).Contains("<EventRecordID>$($reference.RecordId)</EventRecordID>")}
- [void][ViewerTest]::PostMessageW([ViewerTest]::GetDlgItem($h,18),245,0,0)
+ function Save-Snapshot([int]$button,[string]$dest){
+ [void][ViewerTest]::PostMessageW([ViewerTest]::GetDlgItem($h,$button),245,0,0)
  Wait-Viewer {[ViewerTest]::GetLastActivePopup($h) -ne $h}
  Start-Sleep -Milliseconds 500
  $dlg=[ViewerTest]::GetLastActivePopup($h)
@@ -149,25 +163,60 @@ try{
  [void][ViewerTest]::Read($pop,13,128,$label)
  "Dialog $label"
  if($label.ToString() -ne 'Review export'){throw 'unexpected popup'}
- [void][ViewerTest]::PostMessageW([ViewerTest]::GetDlgItem([ViewerTest]::GetLastActivePopup($h),7),245,0,0)
+ $confirm=if($button -eq 19){1}else{7}
+ [void][ViewerTest]::PostMessageW([ViewerTest]::GetDlgItem([ViewerTest]::GetLastActivePopup($h),$confirm),245,0,0)
  Wait-Viewer {Test-Path -LiteralPath $dest}
+ Wait-Viewer {(Read-Control 32) -match 'Saved \d+ rows'}
+ }
+ 'Exact history start and exclusive end matched Get-WinEvent timestamp'
+ Save-Snapshot 18 $dest
  $row=Get-Content -LiteralPath $dest | ConvertFrom-Json
  if($row.record_id -ne $reference.RecordId -or $row.xml -or $row.message -or $row.scope -ne 'selected' -or (Get-FileHash $source).Hash -ne $prior){throw 'snapshot failed'}
  'Archive and GUI metadata-only export verified'
+ Invoke-Control 16
  Set-Control 1 'PowerShellCore/Operational'
  Invoke-Control 14
  Wait-Viewer {(Read-Control 32) -match 'Future events'}
  Invoke-Control 15
  Wait-Viewer {(Read-Control 32) -match 'paused'}
+ $log='PowerShellCore/Operational'
+ $before=(Get-WinEvent -LogName $log -MaxEvents 1).RecordId
+ $timer=[Diagnostics.Stopwatch]::StartNew()
+ while($timer.Elapsed.TotalSeconds -lt $LiveSeconds){
+    & pwsh -NoProfile -NonInteractive -Command 'Get-Date | Out-Null'
+    if($LASTEXITCODE -or $p.HasExited){throw 'Live activity failed'}
+    if((Read-Control 32) -notmatch 'paused' -or (Get-RowCount) -ne 0){throw 'Paused view changed'}
+    Start-Sleep -Milliseconds 750
+ }
  & pwsh -NoProfile -NonInteractive -Command 'Get-Date | Out-Null'
  Wait-Viewer {(Read-Control 32) -match '[1-9]\d* retained'}
  Invoke-Control 15
  Wait-Viewer {(Get-RowCount) -gt 0}
+ $after=(Get-WinEvent -LogName $log -MaxEvents 1).RecordId
+ if($after -le $before){throw 'No independent live activity'}
+ $expected=@(Get-WinEvent -LogName $log -FilterXPath "*[System[EventRecordID > $before and EventRecordID <= $after]]" -Oldest)
+ Wait-Viewer {(Get-RowCount) -ge $expected.Count}
+ Start-Sleep -Milliseconds 400
+ Save-Snapshot 19 $stream
+ $snapshot=@(Get-Content -LiteralPath $stream | ConvertFrom-Json -DateKind String)
+ $actual=@($snapshot | Where-Object {$_.record_id -gt $before -and $_.record_id -le $after})
+ if(($actual.record_id -join ',') -ne ($expected.RecordId -join ',')){throw 'Missing or reordered live records'}
+ $all=@(Get-WinEvent -LogName $log -FilterXPath "*[System[EventRecordID >= $($snapshot[0].record_id) and EventRecordID <= $($snapshot[-1].record_id)]]" -Oldest)
+ if(($snapshot.record_id -join ',') -ne ($all.RecordId -join ',')){throw 'Live snapshot sequence mismatch'}
+ for($i=0;$i -lt $all.Count;$i++){
+    $r=$snapshot[$i]
+    $e=$all[$i]
+    if($r.channel -cne $e.LogName -or $r.provider -cne $e.ProviderName -or $r.event_id -ne $e.Id -or $r.level -ne $e.Level -or ([datetimeoffset]$r.utc).UtcTicks -ne $e.TimeCreated.ToUniversalTime().Ticks){throw "GUI metadata mismatch at index $i"}
+ }
+ "Verified $($snapshot.Count) live IDs including $($expected.Count) in reference interval"
+ $n=Get-RowCount
+ & pwsh -NoProfile -NonInteractive -Command 'Get-Date | Out-Null'
+ Wait-Viewer {(Get-RowCount) -gt $n}
  Invoke-Control 13
  Wait-Viewer {(Read-Control 32) -match 'Live stopped'}
  'Live, pause, resume and stop passed'
 }finally{if(!$p.HasExited){[void]$p.CloseMainWindow()
  if(!$p.WaitForExit(3000)){$p.Kill()}}
  $p.Dispose()
- foreach($file in $source,$dest){if(Test-Path -LiteralPath $file){Remove-Item -LiteralPath $file}}
+ foreach($file in $source,$dest,$stream){if(Test-Path -LiteralPath $file){Remove-Item -LiteralPath $file}}
  [IO.Directory]::Delete($folder)}

@@ -1,3 +1,19 @@
+## RC3 validation · 2026-12-15
+
+Rust 1.100.1 x64 MSVC, PowerShell 7, static CRT with /Brepro. Formatting, release Clippy with warnings denied and all 14 release tests including ignored tests passed. The bounded queue test sent 100,000 synthetic summaries in order and verified the latest 10,000 retained rows, 90,000 aged out and the unchanged frozen first 10,000. A separate test with 2,048 simulated 64 KiB entries verified the 32 MiB accounting limit. These tests cover the queue and retention logic, not Windows throughput or total process memory.
+
+scripts/test-gui.ps1 -LiveSeconds 120 -Exe <release-GUI> exited 0 on the preview build. The test ran read-only PowerShell commands during a paused PowerShellCore/Operational subscription. On resume the exported snapshot matched Get-WinEvent for all 626 records in the reference interval, including ordered record IDs, channel, event ID, provider, level and UTC ticks. New rows arrived after export. scripts/test-g2.ps1, scripts/test-exports.ps1 and scripts/test-live.ps1 with -Exe <release-CLI> exited 0. The CLI checked 115 consecutive IDs with 6 records in its inner interval and zero reported drops.
+
+RC3 is unsigned and for controlled evaluation. This test cannot reconstruct earlier gaps, guarantee sustained high-rate Windows delivery or validate behavior across a log reset. No automatic recovery or ticket submission.
+
+## Event coverage and ticket draft preview · 2026-12-15
+
+Local unsigned build on codex/event-coverage, following RC2. Rust 1.100.1 x64 MSVC, static CRT, /Brepro. Windows now filters history by coarse time bounds before the GUI scan cap. The worker checks exact UTC bounds again. Subscription readiness follows successful EvtSubscribe. The GUI preserves the first record after an ID discontinuity and reports an incomplete stream. A single independent export worker writes a bounded snapshot. Closing requests cancellation. Ticket drafts use selected metadata only.
+
+Exit 0 for cargo fmt --check, cargo clippy --locked --release --offline --all-targets -- -D warnings, cargo build --release --locked --offline and cargo test --locked --release --offline -- --include-ignored (12 passed). Ran scripts/test-g2.ps1, test-exports.ps1 and test-live.ps1 with -Exe pointing to the release CLI and test-gui.ps1 with -Exe pointing to the release GUI. All passed. Get-WinEvent matched 100 System and 100 Application records, 3 CLI live records, and the GUI live snapshot IDs in two short runs (10 before simplifying confirmation and 3 in the final build). Verified collection continued after export. A single-record EVTX matched at the inclusive start and was excluded at the exact end. Ticket fields and original detail restoration passed.
+
+No proof of prior loss or sustained delivery under heavy traffic. Log resets, long runs, cancellation during a slow save and assistive technology remain untested. No signing, company approval or publication for this preview.
+
 ## Native UI preview · 2026-12-15
 
 Local development build on `codex/native-viewer-ui`. The sidebar permanently displays “Made by Ron Kozach”. Quick investigations replace prior filters. Common log shortcuts start a 24-hour query. Search and time range stay visible while advanced fields collapse. Native controls retain their IDs. The display now includes severity labels alongside numeric values, quick UTC ranges and a session-only XML visibility toggle. Hiding XML does not redact exports. The dark palette defers to system colors when high contrast is detected. The Windows shell, DWM and accessibility binding set is enabled on the existing windows-sys dependency.

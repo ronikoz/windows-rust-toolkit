@@ -2,7 +2,7 @@
 
 Made by **[Ron Kozach](https://github.com/ronikoz)**.
 
-[Download the Windows x64 prerelease](https://github.com/ronikoz/windows-rust-toolkit/releases/tag/v0.1.0-rc.2) · Unsigned, for controlled evaluation.
+[Download the Windows x64 prerelease](https://github.com/ronikoz/windows-rust-toolkit/releases/tag/v0.1.0-rc.3) · Unsigned, for controlled evaluation.
 
 ![Native Event Viewer by Ron Kozach with local filters and event details](docs/native-viewer.png)
 
@@ -48,9 +48,19 @@ cargo build --release --locked
 .\target\release\event-viewer.exe
 ```
 
-The GUI runs independently of the CLI. Select **Application**, then **Run query**. The initial time window starts 24 hours before launch. Select a row for its message and XML. **Next 500** continues the query. Finish or cancel before sorting or exporting the loaded rows.
+The GUI runs independently of the CLI. Select **Application**, then **Run query**. The initial time window starts 24 hours before launch. Select a row for its message and XML. **Next 500** continues the query. Finish or cancel before sorting.
 
-For a live session, choose a channel, clear filters and select **Live tail**. Live sessions show future events only. For an archive, choose **Open EVTX**, review the filters and run the query.
+For a live session, choose a channel, clear filters and select **Go live**. Live sessions show future events only. For an archive, choose **Open EVTX**, review the filters and run the query.
+
+## Live events, export and ticket drafts (RC3)
+
+**Search complete** means Windows returned no more records for the history query. **Page complete** pauses every 500 matches. Choose Next to continue. **Partial** means the viewer stopped early. Narrow the UTC interval if you reach 50,000 candidates, 30 seconds of active scanning or the 64 MiB history budget. A missing formatted message does not mean its event is missing. Text searches can miss matches available only in an unavailable message.
+
+**Go live** starts a new view. Wait for **Future events only** before reproducing an issue. Use history to cover earlier activity, including the time spent connecting. Pause freezes the display while collection continues. The live buffer keeps up to 10,000 summaries or an estimated 32 MiB. Aged-out rows leave this buffer only. A record ID jump stops the stream. Check the affected interval in history before restarting.
+
+**Export loaded** snapshots the displayed collection at click time, including while paging, live or paused. In a paused session it saves the frozen rows. Choose CSV for a spreadsheet or JSONL for exact values. Live exports contain metadata only. For messages or XML, query history. After a query finishes, **Export selected** saves one row. Use a trusted unsynced location and a new filename.
+
+Select an event and choose **Ticket draft**, then press Ctrl+C to copy the selected text. Paste it into your ticket system, verify the host and fill in impact, findings and next steps. Review the log and provider names before sharing. The draft excludes messages and XML. No submission or network integration is included.
 
 ## Try the CLI
 

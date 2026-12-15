@@ -56,7 +56,7 @@ pub unsafe fn init(h: HWND) {
     ];
     FONTS.set(fonts);
     for id in (1..=7)
-        .chain(10..=24)
+        .chain(10..=25)
         .chain(30..=32)
         .chain(101..=107)
         .chain([120, 121])
@@ -157,6 +157,43 @@ pub unsafe fn palette(h: HWND) {
     );
 }
 pub unsafe fn action(h: HWND, id: i32) {
+    if id == 25 {
+        if selected(h) == usize::MAX && !STATE.with(|s| s.borrow().ticket) {
+            set(ctl(h, DETAIL), "Select an event, then choose Ticket draft.");
+            return;
+        }
+        let draft = STATE.with(|s| {
+            let mut s = s.borrow_mut();
+            s.ticket = !s.ticket;
+            s.ticket
+        });
+        set(
+            ctl(h, 25),
+            if draft {
+                "Back to event"
+            } else {
+                "Ticket draft"
+            },
+        );
+        let hidden = STATE.with(|s| s.borrow().hide_xml);
+        set(
+            ctl(h, 121),
+            if draft {
+                "Draft • Ctrl+C to copy"
+            } else if hidden {
+                "&Details  /  Message"
+            } else {
+                "&Details  /  Message and XML"
+            },
+        );
+        details(h);
+        if draft && selected(h) != usize::MAX {
+            windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus(ctl(h, DETAIL));
+            SendMessageW(ctl(h, DETAIL), EM_SETSEL, 0, -1);
+        }
+        workspace::sync(h);
+        return;
+    }
     if id == 24 {
         let hidden = STATE.with(|state| {
             let mut s = state.borrow_mut();
@@ -360,7 +397,7 @@ pub unsafe fn draw(h: HWND, l: isize) -> isize {
         };
     }
     if draw.dwDrawStage != CDDS_PREPAINT
-        || !matches!(id,10..=24|40..=50)
+        || !matches!(id,10..=25|40..=50)
         || ctl(h, id) != draw.hdr.hwndFrom
     {
         return CDRF_DODEFAULT as isize;
@@ -681,7 +718,7 @@ pub unsafe fn layout(h: HWND, cw: i32, ch: i32) {
     place(STATUS, left, ch - 42, width - 89, 42);
     place(138, right - 73, ch - 31, 73, 22);
     if !d.started {
-        for id in [12, 13, 15, 18, 19, 24, 120, 121, LIST, DETAIL] {
+        for id in [12, 13, 15, 18, 19, 24, 25, 120, 121, LIST, DETAIL] {
             hide(id)
         }
         let card_w = width.min(740);
@@ -699,13 +736,14 @@ pub unsafe fn layout(h: HWND, cw: i32, ch: i32) {
         for id in [47, 48, 49, 135, 136] {
             hide(id)
         }
-        place(120, left, y + 6, width - 300, 23);
+        place(120, left, y + 6, width - 350, 23);
         for id in [12, 13, 15, 18, 19] {
             hide(id)
         }
         if d.busy {
             place(13, right - 92, y, 92, 32);
             if d.live || d.page {
+                place(19, right - 347, y, 136, 32);
                 place(if d.live { 15 } else { 12 }, right - 205, y, 103, 32);
             }
         } else {
@@ -716,8 +754,20 @@ pub unsafe fn layout(h: HWND, cw: i32, ch: i32) {
         let bottom = ch - 57;
         let split = y + ((bottom - y) * 59 / 100).max(73);
         place(LIST, left, y, width, split - y);
-        place(121, left, split + 14, width - 122, 23);
-        place(24, right - 106, split + 8, 106, 30);
+        let draft = STATE.with(|s| s.borrow().ticket);
+        place(
+            121,
+            left,
+            split + 14,
+            width - if draft { 150 } else { 250 },
+            23,
+        );
+        place(25, right - 130, split + 8, 130, 30);
+        if draft {
+            hide(24)
+        } else {
+            place(24, right - 242, split + 8, 106, 30);
+        }
         place(
             DETAIL,
             left,
