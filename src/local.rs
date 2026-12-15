@@ -1,3 +1,4 @@
+#[path = "local/live.rs"]
 pub mod live;
 use super::Result;
 use windows::{

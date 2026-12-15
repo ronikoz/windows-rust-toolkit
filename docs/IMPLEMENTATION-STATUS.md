@@ -1,3 +1,9 @@
+Current development follows the [roadmap](ROADMAP.md) and [G4b GPUI evaluation](G4B.md). Win32 remains the local beta.
+
+2026-12-15 · Preview follow-up on Rust 1.100.1, PowerShell 7.7.0 and comtypes 1.5.0. Locked release build and three runs of `scripts/compare-gpui.ps1 -Bin $bin -CheckPreview` passed, including the unrounded 60 MiB limit. [Observations and limits](G4B.md#follow-up-checks--2026-12-15). Preview formatting, Clippy with warnings denied and all six tests including Get-WinEvent (500 Application and 500 System) exited 0. Tests and Clippy reused the previous release cache with opt-level 2, 32 codegen units, LTO disabled and unwind. The UI and memory checks used the final optimized executable. Native executable hash unchanged.
+
+2026-12-14 · G4b completed locally on Windows with Rust 1.100.1 and PowerShell 7.7.0. Rebuilt both packages after making the existing local/live.rs path explicit. Locked release builds, 8 native tests including the Israel time-zone test, 6 preview tests including 1,000 ordered Get-WinEvent comparisons, and G2, live, exports and GUI regression runs returned exit 0. See [commands, workload differences and limitations](G4B.md#local-results). No rollout.
+
 # Event Viewer local query spike • 2026-12-12
 
 Event Viewer comes first by owner decision. G1 through G3 passed locally for the command-line collector. The [G4 native GUI beta and validation report](G4.md) records the framework decision, release binary, regression results and remaining external gates. No public release.

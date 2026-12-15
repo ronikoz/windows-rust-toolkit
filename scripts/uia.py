@@ -21,5 +21,7 @@ list(children(root))
 time.sleep(.4)
 for item in children(root,36):
     print(item.CurrentLocalizedControlType,(item.CurrentName or '')[:30],item.CurrentIsKeyboardFocusable)
+    if item.CurrentName == "Event Viewer":
+        print([(child.CurrentLocalizedControlType, child.CurrentIsKeyboardFocusable) for child in children(item,24)])
     if item.CurrentLocalizedControlType in ('list','table','data grid'):
         print([i.CurrentLocalizedControlType for i in children(item,3)])
