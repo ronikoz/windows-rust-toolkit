@@ -1,10 +1,12 @@
 # Firewall Viewer
 
-Made by **Ron Kozach**. A local, read-only Windows x64 preview for IT staff. It answers which profile is active, what defaults Windows reports and which rules mention a specific program, service or port. It cannot tell you whether a specific packet reached its destination.
+Made by **Ron Kozach**. An unsigned Windows x64 release candidate for IT staff. It answers which profile is active, what defaults Windows reports and which rules mention a specific program, service or port. It cannot tell you whether a specific packet reached its destination.
 
 [Operator guide](START-HERE.txt) · [Validation record](../docs/IMPLEMENTATION-STATUS.md)
 
-![Firewall Viewer with a deliberately empty search](../docs/firewall-viewer.png)
+[Download the portable RC1 ZIP](https://github.com/ronikoz/windows-rust-toolkit/releases/download/firewall-v0.1.0-rc.1/Firewall-Viewer-v0.1.0-rc.1-windows-x64-unsigned.zip) · [Follow the illustrated guide](../README.md)
+
+![Synthetic Atlas rules filtered to TCP port 8443](../docs/guide/port.png)
 
 ## Build and test
 
@@ -27,7 +29,7 @@ For a portable unsigned preview, populate the Cargo cache first. Run the followi
 python firewall/package-preview.py "$HOME\Downloads\Firewall-Viewer-preview.zip"
 ```
 
-The packager validates cached Windows dependency archives, embeds third-party notices, adds operator instructions and verifies the ZIP. It can package uncommitted local work. It is separate from the Event Viewer release process.
+The packager validates cached Windows dependency archives, embeds third-party notices, adds operator instructions and verifies the ZIP. It can package uncommitted local work. For a tagged release follow the [clean release process](../docs/RELEASE.md) and use --release to include revision metadata.
 
 ## Coverage
 

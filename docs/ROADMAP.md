@@ -1,6 +1,6 @@
 # Windows Rust Toolkit roadmap
 
-Event Viewer is the first standalone tool. Win32 remains the supported local beta throughout the comparison. Each milestone requires recorded evidence before changing defaults.
+Event Viewer is the first standalone tool. **Firewall Viewer is second**, ahead of Resource Monitor. Win32 remains the supported local beta throughout the comparison. Each milestone requires recorded evidence before changing defaults.
 
 | Stage | Deliverable | Decision |
 |---|---|---|
@@ -9,9 +9,22 @@ Event Viewer is the first standalone tool. Win32 remains the supported local bet
 | G4c | [Native engineering checks and signing handoff](G4C.md) | Unsigned evaluation only. Company review pending |
 | GPUI follow-up | Cover archive, live, export and cancellation parity if GPUI remains viable. Run Narrator, high contrast, DPI, RDP, GPU fallback and clean VM tests | Require all existing gates plus user task evidence before switching |
 | G4d | Improve public-facing README, synthetic screenshots, benchmark method and results, build and privacy guidance, dependency review and packaging | Prepare locally. Publication requires separate approval |
+| F1 | [Firewall Viewer](../firewall/README.md) native local profile and rule inventory, filters, ticket drafts | Local preview. Verify the scope against NetSecurity before claiming coverage |
+| F2 | Test managed PCs, different languages and network categories. Reconcile dynamic rules and policy sources with standard-user permissions | Preserve unknowns and surface missing sources. Add side-by-side local and remote port filters |
+| F3 | Review privacy and add user-selected snapshot export and comparison. Validate keyboard navigation, display scaling and large policies | Recheck both native applications. Authorize packaging and publishing separately |
 | G5–G6 | Study HyperTask's sampling and process identity approach alongside System Informer. Validate Resource Monitor on controlled workloads | Independent binary, privileges and releases. Reuse visual conventions, extract code only after actual duplication |
 | G7 | Independent review, license notices, signing decision and rollback rehearsal | Authorize releases separately |
 
 Before internal use, close the [company review actions](SECURITY-REVIEW.md#approval-actions) against a specific native build. Track preview and benchmark dependencies separately.
 
+## Rules for subsequent tools
+
+Ship separate Rust executables and keep each collector independent. Start with an operational question and a read-only Windows API. Validate against a second Windows interface, measure cold startup and interaction latency separately, and disclose scope limits in the UI. Use bounded in-memory snapshots, no implicit elevation and no external service. Preserve the author credit and keep exports and ticket submission under operator control.
+
+Measure CPU work before adding GPU processing. Compare end-to-end latency, memory, idle cost and fallback behavior under RDP and on integrated graphics. Keep a GPU path only when it improves the measured workload and preserves accessibility. RustyFiles informs interaction design. No cross-product performance claim follows from that reference.
+
 Use the same terminology, hierarchy, severity labels, keyboard conventions and configurable palettes across tools. Avoid a central shell, plugin layer or service. Track RustyFiles' GPUI fork as a maintenance cost. Only investigate a renderer fork after reproducing a blocker upstream. No competitor assets, code or performance claims are adopted.
+
+## Public launch
+
+After the next tools are usable, complete the [public release checklist](PUBLIC-RELEASE-CHECKLIST.md). Follow the [launch plan and draft posts](LAUNCH-PLAN.md) for the website, directory, community feedback and Product Hunt. Visibility changes and posts require separate approval.

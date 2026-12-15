@@ -1,125 +1,77 @@
 # Windows Rust Toolkit
 
-Made by **[Ron Kozach](https://github.com/ronikoz)**.
+**Read-only Windows tools for IT staff.** Made by [Ron Kozach](https://github.com/ronikoz).
 
-[Download the Windows x64 prerelease](https://github.com/ronikoz/windows-rust-toolkit/releases/tag/v0.1.0-rc.4) · Unsigned, for controlled evaluation.
+Start with the question in the ticket. If someone says “the firewall blocked our app,” find the rule they mean. If they say “the app keeps failing,” find two occurrences and compare them. Both tools run locally as a standard user. Neither changes firewall policy, clears logs or sends a ticket.
 
-![Native Event Viewer by Ron Kozach with local filters and event details](docs/native-viewer.png)
+| Your first question | Download for Windows x64 | After extracting, open |
+|---|---|---|
+| Which rules mention this app or port? | [Firewall Viewer RC1 · ZIP](https://github.com/ronikoz/windows-rust-toolkit/releases/download/firewall-v0.1.0-rc.1/Firewall-Viewer-v0.1.0-rc.1-windows-x64-unsigned.zip) | `firewall-viewer.exe` |
+| When did the error occur, and did it repeat? | [Event Viewer RC4 · ZIP](https://github.com/ronikoz/windows-rust-toolkit/releases/download/v0.1.0-rc.4/Event-Viewer-v0.1.0-rc.4-windows-x64-unsigned.zip) | `event-viewer.exe` |
 
-Select a Windows log in the sidebar to read the last 24 hours. **All channels** opens the channel picker. **Quick start** clears the current results and filters. Choose **Recent errors**, **Recent warnings** or **Last hour** to run a fresh query on the selected source.
+## Start safely
 
-Press **Ctrl+F** to search and **Enter** in the search box to run the query. Use **Filters** for event ID, numeric level, provider and exact UTC bounds. Select a row to inspect its message and XML. **Hide XML** affects only the display. **System colors** switches to the Windows palette for this session.
-
-[Roadmap](docs/ROADMAP.md) · [Native beta validation](docs/G4.md) · [GPUI comparison](docs/G4B.md)
-
-**Opinionated Windows tools for people who troubleshoot systems.** Written in Rust. Our first tool is **Event Viewer**.
-
-We want to answer three questions quickly. What happened? What evidence did Windows actually record? What did our query leave out?
-
-## What we believe
-
-- **Investigation should leave the system alone.** Read local logs and saved EVTX files. Clearing logs and changing audit policy belong elsewhere.
-- **Your account sets the boundary.** Start as a standard user. If Windows denies access, report it. No automatic elevation.
-- **Show the evidence.** Keep record IDs, timestamps and original XML available. If Windows cannot format a message, say so. Never invent one.
-- **Make limits visible.** A cancelled search, a full page and an exhausted log mean different things. Report partial results and dropped live rows.
-- **Keep the tools independent.** The GUI works without the CLI. Neither needs a resident agent, driver, database or cloud account.
-- **Earn the dependencies.** The native Win32 interface remains our default. A new interface has to prove its value on memory, accessibility and everyday investigation tasks.
-
-**Windows 11 x64 · Unsigned evaluation build · Company approval pending.** Start with the [current validation and signing handoff](docs/G4C.md), [initial security review](docs/SECURITY-REVIEW.md) and [reporting policy](SECURITY.md). The repository contains source and tests. Resource Monitor is planned.
-
-## What you can do
-
-- Filter by channel, provider, event ID, numeric level, UTC range or literal text.
-- Inspect the original XML when Windows cannot format a provider message.
-- Follow new local events, pause the display and see when rows are dropped.
-- Save selected or scoped results as CSV or JSON Lines.
-
-**Read-only applies to Windows administration.** Explicit exports write files. Treat those files, terminal output and screenshots as sensitive.
-
-## Build on Windows
-
-Install [Rust via rustup](https://rustup.rs/) and Visual Studio Build Tools with Desktop development with C++ and a Windows SDK. The repository pins the Rust toolchain in [rust-toolchain.toml](rust-toolchain.toml). The first build needs network access to download dependencies.
-
-From the repository root in PowerShell, run
+1. Download the ZIP for the tool you need. Under **Assets** on the [Firewall release](https://github.com/ronikoz/windows-rust-toolkit/releases/tag/firewall-v0.1.0-rc.1) or [Event release](https://github.com/ronikoz/windows-rust-toolkit/releases/tag/v0.1.0-rc.4), download **SHA256SUMS.txt** for that same version. Skip the auto-generated source archives.
+2. In the download folder, open PowerShell. For Firewall Viewer, run the command below. For Event Viewer, substitute the Event ZIP filename. Compare the full hash with the line for that ZIP. Stop if they differ.
+3. Right-click the ZIP, select **Extract All**, and open the executable listed above. No installation, Rust toolchain or administrator prompt is needed. The Event ZIP also includes a separate command-line reader.
 
 ```powershell
-$env:RUSTFLAGS = '-C target-feature=+crt-static -C link-arg=/Brepro'
-cargo build --release --locked
-.\target\release\event-viewer.exe
+Get-FileHash .\Firewall-Viewer-v0.1.0-rc.1-windows-x64-unsigned.zip -Algorithm SHA256
 ```
 
-The GUI runs independently of the CLI. Select **Application**, then **Run query**. The initial time window starts 24 hours before launch. Select a row for its message and XML. **Next 500** continues the query. Finish or cancel before sorting.
+> **These builds are unsigned prereleases for evaluation.** A checksum helps detect a damaged or changed download. It does not authenticate a publisher. If your organization or Windows blocks the program, keep those protections enabled and ask your IT team.
 
-For a live session, choose a channel, clear filters and select **Go live**. Live sessions show future events only. For an archive, choose **Open EVTX**, review the filters and run the query.
+## Walkthrough 1 · Is there a rule for this service?
 
-## Find recurring problems
+A teammate reports that the Atlas sync service stopped working. It receives connections on TCP port 8443. Start on the PC running that service. **All screenshots below use fictional records.** Use your own service name and port when following along.
 
-Click **Critical**, **Errors** or **Warnings** above the table to jump through that severity in the current sort order. Choose **Next similar** or press **F8** to cycle through other records with the same channel, provider and event ID. A repeat alone does not establish a shared cause.
+### 1. Find the active profile
 
-Counts cover the displayed rows, including a frozen view during pause. Jumping between rows preserves the query and the scope of **Export loaded**. Load another page to include more history.
+Open Firewall Viewer. Look for **Active** in the three cards at the top. Here, **Private** is active. **On** means the firewall is enabled for that profile. **In** and **Out** show the defaults. A default alone cannot tell you what happened to the sync request.
 
-[View the investigation controls](docs/event-navigation.png) · [Test on another PC](docs/TEST-ON-WINDOWS.txt)
+![Three firewall profile cards above the rule list. Private is active and the default inbound action is Block.](docs/guide/profiles.png)
 
-## Live events, export and ticket drafts
+### 2. Narrow the list and check both rows
 
-**Search complete** means Windows returned no more records for the history query. **Page complete** pauses every 500 matches. Choose Next to continue. **Partial** means the viewer stopped early. Narrow the UTC interval if you reach 50,000 candidates, 30 seconds of active scanning or the 64 MiB history budget. A missing formatted message does not mean its event is missing. Text searches can miss matches available only in an unavailable message.
+Choose **Inbound** because this PC receives the connection. Press **Ctrl+F**, enter `Atlas`, then type `8443` in **Explicit port**. Look at **Enabled**, **Profiles** and **Local port** together.
 
-**Go live** starts a new view. Wait for **Future events only** before reproducing an issue. Use history to cover earlier activity, including the time spent connecting. Pause freezes the display while collection continues. The live buffer keeps up to 10,000 summaries or an estimated 32 MiB. Aged-out rows leave this buffer only. A record ID jump stops the stream. Check the affected interval in history before restarting.
+![Two inbound Atlas rules mention 8443. The Private allow rule is enabled and the Public block rule is disabled.](docs/guide/port.png)
 
-**Export loaded** snapshots the displayed collection at click time, including while paging, live or paused. In a paused session it saves the frozen rows. Choose CSV for a spreadsheet or JSONL for exact values. Live exports contain metadata only. For messages or XML, query history. After a query finishes, **Export selected** saves one row. Use a trusted unsynced location and a new filename.
+The block rule is disabled and belongs to Public. The enabled allow rule mentions Private. Select it and scroll **Rule details** to check program, service and address restrictions. You have identified a candidate rule. You still need traffic evidence to explain the failure.
 
-Select an event and choose **Ticket draft**, then press Ctrl+C to copy the selected text. Paste it into your ticket system, verify the host and fill in impact, findings and next steps. Review the log and provider names before sharing. The draft excludes messages and XML. No submission or network integration is included.
+**No results?** Clear the port first. The filter matches numbers and ranges on either end of TCP or UDP rules. It skips wildcards and named ports. Use **Clear** to reset the view, then **F5** to refresh. Some dynamic rules are absent from this Windows API.
 
-## Try the CLI
+### 3. Hand off the finding
 
-```powershell
-$ev = '.\target\release\event-viewer-poc.exe'
+Choose **Ticket draft**, press **Ctrl+C**, then paste into your ticket editor. Verify the host, describe the impact and add what you observed. Review the rule name before sharing. Nothing is submitted automatically.
 
-# Check access and read recent errors with messages
-& $ev --status System
-& $ev System 20 --level 2 --minutes 1440 --message
+![Selected Firewall Viewer draft with placeholders for the affected host, impact and observed behavior.](docs/guide/ticket.png)
 
-# Follow Application for up to 60 seconds
-# Type p, r or q and press Enter to pause, resume or quit
-& $ev --live Application 60 --controls
+## Walkthrough 2 · Did the same error happen twice?
 
-# Compare with the built-in Windows reader
-& $ev Application 10
-Get-WinEvent -LogName Application -MaxEvents 10 |
-    Select-Object RecordId, Id, ProviderName, TimeCreated
+Open Event Viewer and choose **Recent errors** for the Application log. If the problem is a Windows service or driver, start with **System** instead. Select a row and read the message below the table.
 
-# Save up to 25 metadata rows to a new local file
-& $ev Application 25 --export (Join-Path $env:TEMP 'events.jsonl') --confirm-export
-```
+![Application errors with Atlas Sync event 4201 selected. The message and original XML appear below.](docs/guide/errors.png)
 
-The CLI writes event rows to stdout and progress to stderr. For historical queries, exit 0 means the requested page or query completed, 2 means partial stdout after cancellation, a deadline or a scan limit, and 1 means failure including a discarded export. A page limit can leave more events available. Request raw XML explicitly with `--xml`. Missing messages return `message_error` without adding XML. New arrivals can change the newest ten events between reads.
+Press **F8** or choose **Next similar**. In this example the selection moves from record **8042** to **8041**. They share a channel, provider and event ID, but have different times and record IDs. Include both times in the ticket. A repeat gives you a timeline, not a diagnosis.
 
-## Privacy and limits
+![Next similar selects record 8041. Ticket draft prepares the second occurrence for copying.](docs/guide/repeat.png)
 
-Event messages and XML can contain user names, paths and secrets. Use trusted local files, choose an unsynced export folder and review results before sharing. Exports refuse to replace existing files. CSV applies formula protection. Use JSONL for exact strings.
+- **Page complete** pauses after 500 matches. Choose **Next 500** for another page. The severity buttons and F8 navigate only the displayed rows.
+- **Search complete** means Windows returned no more results for that query. **Partial** means collection stopped early. Try a narrower time range.
+- **Go live** shows new events. Wait for **Future events only** before reproducing the issue. Use history for earlier activity. **Pause** freezes the display while collection continues.
+- **Export loaded** saves the visible collection, including a paused snapshot. Use CSV for a spreadsheet or JSONL for exact strings. Live exports contain metadata only. Review messages and XML before sharing historical exports.
 
-The collector uses bounded memory and cooperative cancellation. Live delivery can have gaps. This beta has been tested on one Windows desktop. Clean-VM, accessibility and long-duration testing remain open. See the [validation report](docs/G4.md) before relying on it operationally.
+## Technical reference
 
-## Development
+Both programs are native Rust executables for Windows x64. Event Viewer uses the Windows Event Log API. Firewall Viewer reads local policy through `INetFwPolicy2`. Both use bounded in-memory data and native Win32 controls. There is no installed agent, driver, database or cloud account. Exports are files you choose to write.
 
-```powershell
-cargo fmt --all --check
-cargo clippy --locked --all-targets -- -D warnings
-cargo test --locked
-```
+| Need | Guide |
+|---|---|
+| Event filters, limits, XML and CLI examples | [Event Viewer reference](docs/EVENT-VIEWER.md) |
+| Firewall scope, source build and validation | [Firewall Viewer reference](firewall/README.md) |
+| Automated checks and packaging | [Build and release](docs/RELEASE.md) |
+| Test results and remaining gaps | [Implementation status](docs/IMPLEMENTATION-STATUS.md) · [Roadmap](docs/ROADMAP.md) |
+| Report a bug or security issue | [Contributing](CONTRIBUTING.md) · [Security policy](SECURITY.md) |
 
-[Collector checks](docs/IMPLEMENTATION-STATUS.md) · [Live and export guide](docs/G3.md) · [GUI architecture, integration tests and limitations](docs/G4.md)
-
-Integration tests use PowerShell 7.5+ and local Windows logs. Some require specific channels, permissions or fixtures. GUI automation needs an idle desktop and test-only Python dependencies. Read the test assumptions before running them.
-
-For bug reports, include the Windows build, reproduction steps, expected result and sanitized error. Keep raw event logs, customer details and credentials private.
-
-## Experimental interface
-
-The [GPUI preview](experiments/gpui) explores a dark investigation view with a virtual list and keyboard shortcuts. It starts with 500 synthetic events. Select Application or System to read a local log. Use the native beta for saved logs, live monitoring and exports.
-
-![Experimental Event Viewer with synthetic events and a selected record](docs/gpui-demo.png)
-
-## License
-
-Original project code is available under your choice of the [MIT License](LICENSE-MIT) or [Apache License 2.0](LICENSE-APACHE). Dependencies retain their respective licenses.
+Original project code is available under your choice of the [MIT](LICENSE-MIT) or [Apache 2.0](LICENSE-APACHE) license. Dependencies retain their respective licenses.

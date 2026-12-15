@@ -1,3 +1,18 @@
+## Firewall Viewer RC1 · 2026-12-15
+
+First private release candidate. The source build now validates explicit port syntax and view/column bounds. Local Windows verification passed including both native Clippy runs, 27 default Rust tests and the additional timezone test when explicitly enabled. Six new Firewall Viewer tests and two new Event Viewer tests cover malformed input, numeric bounds, Unicode, sorting ties, missing fields, ticket sanitization and false event correlations. Native audits passed. Five development-only maintenance warnings remain.
+
+PowerShell 7.7.0 and Rust 1.100.1 MSVC. scripts/ci-windows.ps1, the Event Viewer GUI suite and firewall/test-policy.ps1 exited 0. The latter again matched the 1,041-rule non-dynamic comparison with 6 dynamic entries excluded and 66 unmatched display labels per side. See the [release procedure](RELEASE.md). The guide captures use separate demo builds with fictional data. The demo sources are excluded from the executables. No change to the existing Event Viewer RC4 release.
+
+## Firewall Viewer F1 · 2026-12-15
+
+Local unsigned Windows x64 preview on codex/firewall-viewer. Rust 1.100.1 MSVC, PowerShell 7.7.0, static CRT and /Brepro. See [build and test commands](../firewall/README.md). No publication or deployment. Event Viewer RC4 is unchanged.
+
+- test-policy.ps1 exited 0. Get-NetFirewallProfile and Get-NetConnectionProfile matched three profiles, their default actions, enabled state and the active category. Get-NetFirewallRule ActiveStore reported 1,047 rules including 6 dynamic. The COM snapshot contained 1,041 rows. Enabled, direction, action, profile, protocol and TCP/UDP port combinations matched the non-dynamic population with duplicate counts preserved. A direct Get-NetFirewallPortFilter ActiveStore read was denied. Following associations from readable rules succeeded without elevation. 66 display labels on each side remained unpaired. Observed examples included app resource references. Per-rule identity, paths, addresses, service constraints and override flags were not independently verified.
+- The final five collection calls in that comparison took 40, 41, 40, 40 and 39 ms. On the extracted build test-ui.ps1 observed rows at 593 ms from launch and median synchronous search dispatch of 5 ms over 25 trials. This excludes final paint time. No GPU comparison was run. The local workload did not justify an additional renderer.
+- Release Clippy, four firewall tests, 16 Event Viewer tests including ignored tests and both GUI regressions exited 0. Inspected narrow and wide empty searches. The extracted firewall GUI passed all six views, port checks, ticket draft and restoration, empty search, palette switching and refresh. Event Viewer GUI retained its Get-WinEvent checks. Native dependency audit with warnings denied, inventory and the firewall directory secret scan passed. Independent review, policy changes mid-read, managed PCs, other locales, accessibility and high DPI remain open.
+- Portable ZIP SHA-256 BA1A112B00ECE7F496DB7AE795274645A808AA47EC21A21D0CBEFCF53C0D5401. Executable SHA-256 17CB269E5DEE561760FF3AF85A308A2B51EB4F0690716FFF3036429568EBF42B.
+
 ## RC4 investigation controls · 2026-12-15
 
 Native Windows x64 release build, stable Rust MSVC, static CRT and /Brepro. Added incremental counts for Critical, Errors and Warnings and wraparound navigation within the displayed snapshot. Next similar uses exact channel, provider and event ID. The F8 binding invokes the same command. No new crates or collection permissions. The ZIP now includes START-HERE.txt in its hashed manifest.
