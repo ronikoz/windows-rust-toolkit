@@ -1,13 +1,13 @@
 # Taking Windows Rust Toolkit public
 
-Planning only. Ron decides when to change repository visibility and approves each external post. The first audience is desktop support and systems staff who need to gather evidence without changing the PC. Start with a practical ticket they can reproduce.
+GitHub is public. This outreach plan is a draft. Ron approves each external post. The first audience is desktop support and systems staff who need to gather evidence without changing the PC. Start with a practical ticket they can reproduce.
 
 ## Before announcing
 
 1. After the next tools have a working build, review the [public checklist](PUBLIC-RELEASE-CHECKLIST.md). Review old releases, tags, commit metadata, CI logs and images before exposing history. Confirm redistribution rights, security reporting, support capacity, licensing and whether to sign releases.
 2. Recruit a small group of consenting testers across managed and unmanaged Windows PCs. Give each the ZIP and one ticket scenario. Ask them to identify the active profile, separate a disabled rule from an enabled one and prepare a redacted ticket without coaching. Record blockers, time to the right record and confusing labels. Do not collect raw logs.
 3. Require successful Windows CI, reproducible release binaries, checksums and an accessibility pass. Close any disclosure or data-loss issue. Make sure an independent reader can choose the right asset. Decide whether both tools qualify for promotion.
-4. After explicit approval, publish only the approved repository. Verify every download and README image while signed out. Check that the contact for private security reports works. Do not send traffic to a private download.
+4. Before posting, verify every download and README image while signed out. Check that the contact for private security reports works. Do not send traffic to a private download.
 
 ## Rollout and draft copy
 

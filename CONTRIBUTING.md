@@ -1,10 +1,10 @@
 # Contributing to Windows Rust Toolkit
 
-The supported product is the native Windows Event Viewer. Keep collection local, bounded and read-only. Preserve Windows access denials and never request elevation automatically. Avoid new dependencies for work the current Windows bindings can perform.
+The two native tools are Event Viewer and Firewall Viewer. See [the firewall build and test instructions](firewall/README.md) for its separate Cargo manifest. Keep collection local, bounded and read-only. Preserve Windows access denials and never request elevation automatically. Avoid new dependencies for work the current Windows bindings can perform.
 
 ## Reproduce your change
 
-Use a Windows x64 development machine, stable Rust with the MSVC toolchain and PowerShell 7.5 or newer. Run from the repository root.
+For Event Viewer, use a Windows x64 development machine, stable Rust with the MSVC toolchain and PowerShell 7.5 or newer. Run from the repository root.
 
 ```powershell
 cargo fmt --all --check

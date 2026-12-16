@@ -1,27 +1,37 @@
 # Windows Rust Toolkit
 
-**Read-only Windows tools for IT staff.** Made by [Ron Kozach](https://github.com/ronikoz).
+**Inspect firewall rules and investigate recurring Windows errors without changing the PC.** Two portable, open-source apps by [Ron Kozach](https://github.com/ronikoz).
 
-Start with the question in the ticket. If someone says “the firewall blocked our app,” find the rule they mean. If they say “the app keeps failing,” find two occurrences and compare them. Both tools run locally as a standard user. Neither changes firewall policy, clears logs or sends a ticket.
+[Firewall walkthrough](#firewall-viewer) · [Event walkthrough](#event-viewer) · [Build and test](docs/RELEASE.md) · [Contribute](CONTRIBUTING.md)
+
+## Download for Windows x64
+
+Each ZIP runs independently. Extract only the tool you need and launch it as a standard user. No installer, service, driver, database or cloud account is required.
+
+> **Unsigned prereleases for evaluation.** If Windows or your organization blocks a download or launch, keep the protection enabled. Ask your IT team to review the build.
 
 | Your first question | Download for Windows x64 | After extracting, open |
 |---|---|---|
 | Which rules mention this app or port? | [Firewall Viewer RC1 · ZIP](https://github.com/ronikoz/windows-rust-toolkit/releases/download/firewall-v0.1.0-rc.1/Firewall-Viewer-v0.1.0-rc.1-windows-x64-unsigned.zip) | `firewall-viewer.exe` |
 | When did the error occur, and did it repeat? | [Event Viewer RC4 · ZIP](https://github.com/ronikoz/windows-rust-toolkit/releases/download/v0.1.0-rc.4/Event-Viewer-v0.1.0-rc.4-windows-x64-unsigned.zip) | `event-viewer.exe` |
 
-## Start safely
+### Verify and open your download
 
-1. Download the ZIP for the tool you need. Under **Assets** on the [Firewall release](https://github.com/ronikoz/windows-rust-toolkit/releases/tag/firewall-v0.1.0-rc.1) or [Event release](https://github.com/ronikoz/windows-rust-toolkit/releases/tag/v0.1.0-rc.4), download **SHA256SUMS.txt** for that same version. Skip the auto-generated source archives.
-2. In the download folder, open PowerShell. For Firewall Viewer, run the command below. For Event Viewer, substitute the Event ZIP filename. Compare the full hash with the line for that ZIP. Stop if they differ.
-3. Right-click the ZIP, select **Extract All**, and open the executable listed above. No installation, Rust toolchain or administrator prompt is needed. The Event ZIP also includes a separate command-line reader.
+1. Download the ZIP above. For the matching **SHA256SUMS.txt**, choose [Firewall Viewer RC1](https://github.com/ronikoz/windows-rust-toolkit/releases/download/firewall-v0.1.0-rc.1/SHA256SUMS.txt) or [Event Viewer RC4](https://github.com/ronikoz/windows-rust-toolkit/releases/download/v0.1.0-rc.4/SHA256SUMS.txt). The two checksum files have the same name but different contents.
+2. Open PowerShell in the download folder. Run the line for your ZIP and compare the full hash with the entry for that filename. Stop if they differ. A matching checksum verifies file integrity but cannot authenticate the publisher.
+3. Right-click the ZIP and choose **Extract All**. Open the executable listed in the table. Event Viewer also includes `event-viewer-poc.exe` for command-line use.
 
 ```powershell
+# Firewall Viewer
 Get-FileHash .\Firewall-Viewer-v0.1.0-rc.1-windows-x64-unsigned.zip -Algorithm SHA256
+
+# Event Viewer
+Get-FileHash .\Event-Viewer-v0.1.0-rc.4-windows-x64-unsigned.zip -Algorithm SHA256
 ```
 
-> **These builds are unsigned prereleases for evaluation.** A checksum helps detect a damaged or changed download. It does not authenticate a publisher. If your organization or Windows blocks the program, keep those protections enabled and ask your IT team.
+## Firewall Viewer
 
-## Walkthrough 1 · Is there a rule for this service?
+**Is there a rule for this service?**
 
 A teammate reports that the Atlas sync service stopped working. It receives connections on TCP port 8443. Start on the PC running that service. **All screenshots below use fictional records.** Use your own service name and port when following along.
 
@@ -47,13 +57,15 @@ Choose **Ticket draft**, press **Ctrl+C**, then paste into your ticket editor. V
 
 ![Selected Firewall Viewer draft with placeholders for the affected host, impact and observed behavior.](docs/guide/ticket.png)
 
-## Walkthrough 2 · Did the same error happen twice?
+## Event Viewer
+
+**Did the same error happen twice?**
 
 Open Event Viewer and choose **Recent errors** for the Application log. If the problem is a Windows service or driver, start with **System** instead. Select a row and read the message below the table.
 
 ![Application errors with Atlas Sync event 4201 selected. The message and original XML appear below.](docs/guide/errors.png)
 
-Press **F8** or choose **Next similar**. In this example the selection moves from record **8042** to **8041**. They share a channel, provider and event ID, but have different times and record IDs. Include both times in the ticket. A repeat gives you a timeline, not a diagnosis.
+Press **F8** or choose **Next similar**. In this example the selection moves from record **8042** to **8041**. They share a channel, provider and event ID, but have different times and record IDs. Include both times in the ticket. The timestamps establish when the errors happened. Check the messages before drawing conclusions about their cause. Choose **Ticket draft** to copy the selected record’s details.
 
 ![Next similar selects record 8041. Ticket draft prepares the second occurrence for copying.](docs/guide/repeat.png)
 
@@ -62,9 +74,15 @@ Press **F8** or choose **Next similar**. In this example the selection moves fro
 - **Go live** shows new events. Wait for **Future events only** before reproducing the issue. Use history for earlier activity. **Pause** freezes the display while collection continues.
 - **Export loaded** saves the visible collection, including a paused snapshot. Use CSV for a spreadsheet or JSONL for exact strings. Live exports contain metadata only. Review messages and XML before sharing historical exports.
 
+## What stays on your PC?
+
+Both apps read local Windows data. Neither edits firewall policy, clears logs, uploads records or submits tickets. Windows may restrict access to some logs or policy details. If a field is unavailable, check the account’s access before interpreting a missing result.
+
+Exports and copied ticket drafts can contain sensitive information. Review them before sharing. For a bug report, use synthetic examples and include the app version, Windows build and steps to reproduce. [Report a security issue privately](https://github.com/ronikoz/windows-rust-toolkit/security/advisories/new).
+
 ## Technical reference
 
-Both programs are native Rust executables for Windows x64. Event Viewer uses the Windows Event Log API. Firewall Viewer reads local policy through `INetFwPolicy2`. Both use bounded in-memory data and native Win32 controls. There is no installed agent, driver, database or cloud account. Exports are files you choose to write.
+Both programs are native Rust executables for Windows x64. Event Viewer uses the Windows Event Log API. Firewall Viewer reads local policy through `INetFwPolicy2`. Both use bounded in-memory data and native Win32 controls. The tools share a Win32 theme and controls, with separate collectors and release packages.
 
 | Need | Guide |
 |---|---|
