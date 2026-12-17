@@ -11,6 +11,17 @@ const TITLE: &str = "Service Viewer    /    Windows Rust Toolkit";
 const HEADING: &str = "Service Viewer    /    Local computer";
 const SEARCH: &str = "Search by service, state, startup or PID";
 const LIST_NAME: &str = "visible services";
+const VIEWS: [&str; 4] = ["All", "Running", "Stopped", "Auto + stopped"];
+fn in_view(r: &Value, i: usize) -> bool {
+    match i {
+        0 => true,
+        1 => r["state"] == "Running",
+        2 => r["state"] == "Stopped",
+        3 => r["state"] == "Stopped" && r["startup"] == "Auto",
+        _ => false,
+    }
+}
+const TIP:&str="Auto + stopped shows automatic services currently stopped. Some stop when idle or start after a delay. Check the System log before diagnosing a failure.";
 const HEADERS: &[(&str, i32)] = &[
     ("Display name", 345),
     ("State", 125),

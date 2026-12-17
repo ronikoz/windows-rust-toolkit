@@ -537,7 +537,7 @@ unsafe fn controls(h: HWND) {
         h,
         121,
         "STATIC",
-        "&Details  /  Message and XML",
+        "&Details  /  Message and XML    •    F1 help",
         0,
         [12, 490, 420, 20],
     );

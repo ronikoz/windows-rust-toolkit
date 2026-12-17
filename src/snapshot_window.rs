@@ -1,5 +1,8 @@
 //! Native window shared only by the service and endpoint snapshots.
-use super::{details, field, matches_query, snapshot, HEADERS, HEADING, LIST_NAME, SEARCH, TITLE};
+use super::{
+    details, field, in_view, matches_query, snapshot, HEADERS, HEADING, LIST_NAME, SEARCH, TIP,
+    TITLE, VIEWS,
+};
 #[path = "native.rs"]
 mod native;
 #[path = "theme.rs"]
@@ -19,6 +22,7 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 type ResultSet = std::io::Result<Vec<Value>>;
 #[derive(Default)]
 struct View {
+    active: usize,
     all: Vec<Value>,
     visible: Vec<usize>,
     pending: Option<Receiver<ResultSet>>,
@@ -36,6 +40,11 @@ pub fn run() -> std::io::Result<()> {
 }
 unsafe fn shortcut(h: HWND, m: &MSG) -> bool {
     match m.wParam as u16 {
+        VK_F1=>key_guide(h,&format!("Ctrl+F    Focus search\r\nEnter    Move from search to results\r\nEsc    Clear the search text and keep the view\r\nF5    Refresh the snapshot\r\n\r\nView counts follow the search text. Clear resets both.\r\n\r\n{TIP}")),
+        VK_ESCAPE if m.hwnd==GetDlgItem(h,5)=>set(m.hwnd,""),
+        VK_RETURN if m.hwnd==GetDlgItem(h,5)=>{
+            if VIEW.with_borrow(|v| !v.visible.is_empty()){SetFocus(GetDlgItem(h,30));}
+        }
         VK_F5 => load(h),
         70 if GetKeyState(VK_CONTROL as i32) < 0 => {
             let edit = GetDlgItem(h, 5);
@@ -53,6 +62,7 @@ unsafe fn load(h: HWND) {
     let (tx, rx) = channel();
     VIEW.with_borrow_mut(|v| {
         *v = View {
+            active: v.active,
             pending: Some(rx),
             ..View::default()
         }
@@ -87,6 +97,17 @@ unsafe fn show(h: HWND) {
             "Ticket draft"
         },
     );
+    EnableWindow(GetDlgItem(h, 12), (!msg.is_empty()).into());
+    set(
+        GetDlgItem(h, 33),
+        if draft {
+            "Draft selected    •    Ctrl+C to copy"
+        } else if msg.is_empty() {
+            "No selection"
+        } else {
+            "Selection details"
+        },
+    );
     set(GetDlgItem(h, 31), &msg);
     if draft {
         SendMessageW(GetDlgItem(h, 31), EM_SETSEL, 0, -1);
@@ -94,29 +115,51 @@ unsafe fn show(h: HWND) {
 }
 unsafe fn filter(h: HWND) {
     let query = text(GetDlgItem(h, 5)).to_lowercase();
-    let (count, msg) = VIEW.with_borrow_mut(|v| {
+    let (count, msg, counts, active) = VIEW.with_borrow_mut(|v| {
         v.ticket = false;
-        v.visible = v
-            .all
-            .iter()
-            .enumerate()
-            .filter(|(_, r)| matches_query(r, &query))
-            .map(|(i, _)| i)
-            .collect();
+        let mut counts = [0usize; 4];
+        v.visible.clear();
+        for (index, row) in v.all.iter().enumerate() {
+            if !query.trim().is_empty() && !matches_query(row, &query) {
+                continue;
+            }
+            for (i, n) in counts.iter_mut().enumerate() {
+                if in_view(row, i) {
+                    *n += 1
+                }
+            }
+            if in_view(row, v.active) {
+                v.visible.push(index)
+            }
+        }
         let n = v.visible.len();
-        let message = v.err.clone().unwrap_or_else(|| {
+        let msg = v.err.clone().unwrap_or_else(|| {
             if v.pending.is_some() {
                 "Reading local snapshot…".into()
+            } else if v.all.is_empty() {
+                "No visible rows. Press F5 to check again.".into()
+            } else if counts[0] == 0 {
+                "No matches. Check the search text or press Clear to start over.".into()
+            } else if n == 0 {
+                format!(
+                    "Nothing in this view. Choose All to see {} matching rows.",
+                    counts[0]
+                )
             } else {
                 format!(
-                    "{n} of {} {}    •    Read only    •    F5 refresh    •    Ctrl+F search",
+                    "{n} of {} {}    •    Read only    •    F5 refresh    •    F1 help",
                     v.all.len(),
                     LIST_NAME
                 )
             }
         });
-        (n, message)
+        (n, msg, counts, v.active)
     });
+    for (i, label) in VIEWS.iter().enumerate() {
+        let button = GetDlgItem(h, 40 + i as i32);
+        set(button, &format!("{}    {}", label, counts[i]));
+        SendMessageW(button, BM_SETCHECK, usize::from(i == active), 0);
+    }
     set(GetDlgItem(h, 32), &msg);
     let list = GetDlgItem(h, 30);
     SendMessageW(list, LVM_SETITEMCOUNT, 0, 0);
@@ -151,6 +194,17 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
             for (id, label) in [(6, "Clear"), (7, "Refresh"), (12, "Ticket draft")] {
                 child(h, id, "BUTTON", label, WS_TABSTOP, [0; 4]);
             }
+            for (i, name) in VIEWS.iter().enumerate() {
+                child(
+                    h,
+                    40 + i,
+                    "BUTTON",
+                    name,
+                    WS_TABSTOP | (BS_CHECKBOX | BS_PUSHLIKE) as u32,
+                    [0; 4],
+                );
+            }
+            child(h, 33, "STATIC", "Selection details", 0, [0; 4]);
             child(h, 32, "STATIC", "", 0, [0; 4]);
             native_table(h, LIST_NAME, 30, HEADERS, [0; 4]);
             child(
@@ -164,10 +218,10 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
             child(h, 2, "STATIC", "Made by Ron Kozach", 0, [0; 4]);
             child(h, 13, "BUTTON", "System colors", WS_TABSTOP, [0; 4]);
             let fonts = theme::init_fonts();
-            for id in [1, 2, 4, 5, 6, 7, 12, 13, 30, 31, 32] {
+            for id in [1, 2, 4, 5, 6, 7, 12, 13, 30, 31, 32, 33, 40, 41, 42, 43] {
                 let font = match id {
                     1 => 4,
-                    2 | 4 | 32 => 2,
+                    2 | 4 | 32 | 33 | 40..=43 => 2,
                     _ => 0,
                 };
                 SendMessageW(GetDlgItem(h, id), WM_SETFONT, fonts[font] as usize, 1);
@@ -177,12 +231,23 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
             0
         }
         WM_GETMINMAXINFO => {
-            (*(l as *mut MINMAXINFO)).ptMinTrackSize = POINT { x: 740, y: 520 };
+            (*(l as *mut MINMAXINFO)).ptMinTrackSize = POINT { x: 760, y: 570 };
             0
         }
         WM_SIZE => {
             let width = (l as i32 & 65535) - 40;
             let bottom = (l as i32 >> 16) - 18;
+            for i in 0..4 {
+                let col = (width + 6) / 4;
+                MoveWindow(
+                    GetDlgItem(h, 40 + i),
+                    20 + i * col,
+                    104,
+                    (col - 6).max(1),
+                    33,
+                    1,
+                );
+            }
             for (id, x, y, cx, cy) in [
                 (1, 20, 12, width - 340, 26),
                 (2, width - 310, 16, 166, 22),
@@ -191,9 +256,10 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
                 (5, 20, 67, width - 216, 29),
                 (6, width - 187, 66, 94, 31),
                 (7, width - 84, 66, 104, 31),
-                (32, 20, 106, width, 22),
-                (30, 20, 132, width, bottom - 319),
-                (12, 20, bottom - 177, 150, 30),
+                (32, 20, 145, width, 22),
+                (30, 20, 169, width, bottom - 356),
+                (33, 20, bottom - 171, width - 170, 23),
+                (12, width - 130, bottom - 177, 150, 30),
                 (31, 20, bottom - 139, width, 139),
             ] {
                 MoveWindow(GetDlgItem(h, id), x, y, cx.max(1), cy.max(1), 1);
@@ -221,7 +287,20 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
         WM_COMMAND => {
             match w & 65535 {
                 5 if w >> 16 == EN_CHANGE as usize => filter(h),
-                6 => set(GetDlgItem(h, 5), ""),
+                6 => {
+                    VIEW.with_borrow_mut(|v| v.active = 0);
+                    let edit = GetDlgItem(h, 5);
+                    if text(edit).is_empty() {
+                        filter(h)
+                    } else {
+                        set(edit, "")
+                    }
+                    SetFocus(edit);
+                }
+                id @ 40..=43 if w >> 16 == 0 => {
+                    VIEW.with_borrow_mut(|v| v.active = id - 40);
+                    filter(h);
+                }
                 7 => load(h),
                 13 => {
                     theme::PREFER_DARK.set(!theme::PREFER_DARK.get());
@@ -240,6 +319,40 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
                 _ => {}
             }
             0
+        }
+        WM_NOTIFY
+            if l != 0
+                && theme::dark()
+                && (*(l as *const NMHDR)).code == NM_CUSTOMDRAW
+                && matches!((*(l as *const NMHDR)).idFrom, 6 | 7 | 12 | 13 | 40..=43) =>
+        {
+            // Preserve the native button's focus, keyboard and accessibility behavior.
+            let d = &*(l as *const NMCUSTOMDRAW);
+            if d.dwDrawStage != CDDS_PREPAINT {
+                return CDRF_DODEFAULT as isize;
+            }
+            let button = d.hdr.hwndFrom;
+            let checked = SendMessageW(button, BM_GETCHECK, 0, 0) != 0;
+            let hot = d.uItemState & (CDIS_HOT | CDIS_SELECTED) != 0;
+            let focus = GetFocus() == button;
+            let (bg, edge, fg) = if IsWindowEnabled(button) == 0 {
+                (theme::RAIL, theme::EDGE, theme::MUTED)
+            } else if checked {
+                (theme::color(0x153d38), theme::MINT, theme::MINT)
+            } else if hot {
+                (theme::EDGE, theme::MUTED, theme::INK)
+            } else {
+                (theme::PANEL, theme::EDGE, theme::INK)
+            };
+            FillRect(d.hdc, &d.rc, theme::brush(d.hdc, theme::BASE));
+            theme::rounded(d.hdc, d.rc, bg, if focus { theme::INK } else { edge }, 8);
+            theme::label(d.hdc, d.rc, &text(button), 2, fg, DT_CENTER);
+            if focus {
+                let mut r = d.rc;
+                InflateRect(&mut r, -3, -3);
+                DrawFocusRect(d.hdc, &r);
+            }
+            CDRF_SKIPDEFAULT as isize
         }
         WM_NOTIFY if l != 0 && (*(l as *const NMHDR)).idFrom == 30 => {
             match (*(l as *const NMHDR)).code {

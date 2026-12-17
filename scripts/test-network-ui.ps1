@@ -35,6 +35,17 @@ try{
  function Count-Rows{[NetworkWindow]::Send((Control 30),4100,0,0).ToInt32()}
 
  Wait-Policy {(Count-Rows) -gt 0}
+ $total=Count-Rows
+ foreach($id in 40..43){
+    Invoke-Button $id
+    $count=[int]([regex]::Match((Read-Field $id),'\d+$').Value)
+    if($count -ne (Count-Rows)){throw 'Quick view count mismatch'}
+ }
+ Invoke-Button 41
+ Set-Field 5 ([guid]::NewGuid().ToString())
+ if((Count-Rows) -or (Read-Field 32) -notlike 'No matches*'){throw 'No-match guidance missing'}
+ Invoke-Button 6
+ if((Count-Rows) -ne $total){throw 'Clear did not restore All'}
  $palette=Read-Field 13
  Invoke-Button 13
  if($palette -ne 'High contrast' -and (Read-Field 13) -eq $palette){throw 'Palette unchanged'}

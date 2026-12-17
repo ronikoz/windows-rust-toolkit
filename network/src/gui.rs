@@ -12,6 +12,17 @@ const HEADING: &str = "Network Viewer    /    Local computer";
 const SEARCH: &str =
     "Search process, address or state    •    Try TCP Listen, L:443, R:443 or PID:1234";
 const LIST_NAME: &str = "endpoints";
+const VIEWS: [&str; 4] = ["All", "Listeners", "Established", "UDP"];
+fn in_view(r: &Value, i: usize) -> bool {
+    match i {
+        0 => true,
+        1 => r["state"] == "Listen",
+        2 => r["state"] == "Established",
+        3 => r["protocol"] == "UDP",
+        _ => false,
+    }
+}
+const TIP:&str="Use L:443 for a local port, R:443 for a remote port or PID:1234 for a process. UDP rows have no remote peer.";
 const HEADERS: &[(&str, i32)] = &[
     ("Protocol", 96),
     ("Local endpoint", 205),

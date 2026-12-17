@@ -40,6 +40,25 @@ fn main() -> std::io::Result<()> {
     }
 }
 unsafe fn shortcut(h: HWND, m: &MSG) -> bool {
+    if m.wParam == VK_F1 as usize {
+        key_guide(h,"Ctrl+F    Focus search\r\nEnter    Move from search or port to the results\r\nEsc    Clear the focused search or port field\r\nF5    Read policy again\r\n\r\nUse L:443 for a local port, R:443 for a remote port or 443 for either. A matching rule cannot prove reachability.");
+        return true;
+    }
+    if m.hwnd == ctl(h, 5) || m.hwnd == ctl(h, 6) {
+        match m.wParam as u16 {
+            VK_ESCAPE => {
+                set(m.hwnd, "");
+                return true;
+            }
+            VK_RETURN => {
+                if SendMessageW(ctl(h, 30), LVM_GETITEMCOUNT, 0, 0) > 0 {
+                    SetFocus(ctl(h, 30));
+                }
+                return true;
+            }
+            _ => {}
+        }
+    }
     if m.wParam == VK_F as usize && GetKeyState(VK_CONTROL as i32) < 0 {
         SetFocus(ctl(h, 5));
         SendMessageW(ctl(h, 5), EM_SETSEL, 0, -1);
@@ -199,7 +218,7 @@ unsafe fn rebuild(h: HWND) {
     set(
         ctl(h, 48),
         if port.is_empty() {
-            "Rule inventory only. A match does not establish traffic flow."
+            "F1 help    •    Ctrl+F search    •    F5 refresh    •    A rule match cannot prove traffic flow."
         } else {
             "L:443 local, R:443 remote, 443 either. Excludes Any and named ports."
         },
@@ -244,7 +263,7 @@ unsafe fn details(h: HWND) {
         if s.snapshot.is_none() {
             s.summary.clone()
         } else if s.rows.is_empty() {
-            "No matching rules. Clear the filters or choose All rules.".into()
+            "No matching rules. Clear the port first to include wildcards and named ports. Use Clear to reset all filters.".into()
         } else {
             "Select a rule.".into()
         }

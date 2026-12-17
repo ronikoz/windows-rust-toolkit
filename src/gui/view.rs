@@ -72,9 +72,9 @@ pub unsafe fn action(h: HWND, id: i32) {
             if draft {
                 "Draft • Ctrl+C to copy"
             } else if hidden {
-                "&Details  /  Message"
+                "&Details  /  Message    •    F1 help"
             } else {
-                "&Details  /  Message and XML"
+                "&Details  /  Message and XML    •    F1 help"
             },
         );
         details(h);
@@ -95,9 +95,9 @@ pub unsafe fn action(h: HWND, id: i32) {
         set(
             ctl(h, 121),
             if hidden {
-                "&Details  /  Message"
+                "&Details  /  Message    •    F1 help"
             } else {
-                "&Details  /  Message and XML"
+                "&Details  /  Message and XML    •    F1 help"
             },
         );
         details(h);

@@ -11,6 +11,10 @@ pub unsafe fn run(title: &str, proc: WNDPROC) -> std::io::Result<()> {
 unsafe fn shortcuts(h: HWND, msg: &MSG) -> bool {
     if msg.message == WM_KEYDOWN {
         use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
+        if msg.wParam == VK_F1 as usize {
+            key_guide(h,"Ctrl+F    Focus search\r\nEnter    Run the search from the search box\r\nF8    Next similar event in the displayed rows\r\n\r\nSelect an event to inspect its message and XML. Ticket draft counts occurrences in this view only. Review the draft before copying with Ctrl+C.");
+            return true;
+        }
         if msg.wParam == VK_F8 as usize && IsWindowVisible(GetDlgItem(h, 29)) != 0 {
             SendMessageW(h, WM_COMMAND, 29, 0);
             return true;

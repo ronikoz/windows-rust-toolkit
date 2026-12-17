@@ -107,6 +107,14 @@ fn truncation_keeps_utf16_pairs() {
     unsafe { fill(&item, "a😀") };
     assert_eq!(&buf[..2], &[97, 0]);
 }
+pub unsafe fn key_guide(h: HWND, guide: &str) {
+    MessageBoxW(
+        h,
+        wide(guide).as_ptr(),
+        wide("Keyboard shortcuts and tips").as_ptr(),
+        MB_OK | MB_ICONINFORMATION,
+    );
+}
 pub unsafe fn run_native(
     title: &str,
     proc: WNDPROC,
