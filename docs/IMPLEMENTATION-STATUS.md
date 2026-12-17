@@ -1,3 +1,6 @@
+## December 17, 2026 · Network Viewer RC1
+
+The fourth native tool reads local IPv4 and IPv6 TCP and UDP endpoints. [Network validation](NETWORK-VIEWER.md) records Windows comparisons and the scoped IPv6 correction. Network and Service share a native snapshot window. Both GUI regressions passed. The network checks exercise palette switching, exact port direction, UDP details, draft text, empty results and refresh. The shipped source contains no screenshot fixtures. Multi-PC, large-table performance, high contrast and Narrator checks remain open.
 ## December 17, 2026 · Event RC5, Firewall RC2 and Service RC1
 
 Local non-elevated Windows x64 release builds with a static CRT. The service screenshot used synthetic records outside the shipping tree.

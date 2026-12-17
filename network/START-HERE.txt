@@ -1,0 +1,19 @@
+Network Viewer | Windows x64 | Made by Ron Kozach
+
+Unsigned evaluation build. Leave Windows protections enabled.
+Extract the ZIP. Open network-viewer.exe as a standard user.
+
+1. Press Ctrl+F and type TCP Listen to see local listeners.
+2. Add L:8443 to check that exact local port. Substitute your port.
+3. Check local address, process and PID. R:443 filters a remote port.
+4. F5 takes another snapshot. Clear removes the search.
+5. Select Ticket draft and press Ctrl+C. Review identifiers before sharing.
+
+A listener cannot prove external reachability. UDP bindings have no
+peer in this table. PIDs can be reused. A missing process name can
+mean access was restricted. This tool makes no probes or DNS requests.
+
+Optional PowerShell command for a local JSON Lines snapshot
+.\network-snapshot.exe | ConvertFrom-Json | Format-Table
+
+Do not attach raw output to public issues.

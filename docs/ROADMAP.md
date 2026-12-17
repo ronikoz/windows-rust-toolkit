@@ -36,5 +36,5 @@ These are unsigned evaluation candidates. See [the service snapshot notes](SERVI
 - Event Viewer now includes the number of visible rows sharing the selected log, provider and ID in Ticket draft. A count describes the loaded view only.
 - Firewall Viewer accepts L:443 for a local port and R:443 for a remote port. A bare number still checks both ends.
 - Service Viewer now has a native list, search and ticket drafts. Next validate visibility on another PC and compare changing service snapshots. Keep service controls out of scope.
-- Next evaluate a local endpoint viewer against [TCPView](https://learn.microsoft.com/en-us/sysinternals/downloads/tcpview). A listener can help explain a firewall investigation. Confirm process ownership across PID reuse before showing a name. No probes or DNS requests.
+- [Network Viewer RC1](NETWORK-VIEWER.md) adds numeric local endpoint snapshots. Next compare scoped IPv6 TCP, high churn and keyboard navigation on other PCs. Keep probes and DNS lookups out of scope.
 - Keep Resource Monitor on the roadmap. Compare process identity and sampling with [Process Explorer](https://learn.microsoft.com/en-us/sysinternals/downloads/process-explorer). Defer [Autoruns](https://learn.microsoft.com/en-us/sysinternals/downloads/autoruns) style startup inventory until we can describe coverage across users and startup locations.

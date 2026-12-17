@@ -45,3 +45,6 @@ jobs:
       - name: Compare independent Event Viewer builds
         shell: pwsh
         run: python scripts/package-candidate.py "$env:RUNNER_TEMP/event-archives"
+      - name: Verify network package
+        shell: pwsh
+        run: python firewall/package-preview.py "$env:RUNNER_TEMP/network.zip" --release --network

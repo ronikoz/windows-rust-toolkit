@@ -46,3 +46,16 @@ Expand-Archive "$work\service.zip" "$work\service"
 ~~~
 
 Compare both executable hashes across independent builds. Keep local diagnostic logs out of release assets. The extended Event Viewer regression accepts -PauseSeconds 120 on scripts/test-live.ps1 and -LiveSeconds 60 on scripts/test-gui.ps1.
+
+## Network Viewer release
+
+Build twice in separate CARGO_TARGET_DIR folders using the Firewall procedure and this command for each new output path.
+
+~~~powershell
+python firewall/package-preview.py "$work\network.zip" --release --network
+Expand-Archive "$work\network.zip" "$work\network"
+.\scripts\test-network.ps1 "$work\network\network-snapshot.exe"
+.\scripts\test-network-ui.ps1 "$work\network\network-viewer.exe"
+~~~
+
+Compare archive hashes. Verify the manifest revision, dependency notices and extracted executable hashes. The release tag prefix is network-v. Publish the ZIP with a separate SHA256SUMS.txt and verify both anonymous downloads.

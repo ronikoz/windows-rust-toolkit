@@ -1,8 +1,8 @@
 # Security policy
 
-Service Viewer, Firewall Viewer, Event Viewer and their command-line tools are evaluation builds. The GPUI experiment, benchmarks and test tools are development-only. No version has company deployment approval.
+Network Viewer, Service Viewer, Firewall Viewer, Event Viewer and their command-line tools are evaluation builds. The GPUI experiment, benchmarks and test tools are development-only. No version has company deployment approval.
 
-[Report a suspected vulnerability privately on GitHub](https://github.com/ronikoz/windows-rust-toolkit/security/advisories/new) or contact your organization’s security team. If a private channel is unavailable, request one without posting sensitive details. Keep raw events, archives, exports, crash dumps, account names and credentials out of issues and pull requests.
+[Report a suspected vulnerability privately on GitHub](https://github.com/ronikoz/windows-rust-toolkit/security/advisories/new) or contact your organization’s security team. If a private channel is unavailable, request one without posting sensitive details. Keep network addresses, endpoint snapshots, raw events, archives, exports, crash dumps, account names and credentials out of issues and pull requests.
 
 Include the commit, executable SHA-256, Windows build, privilege level, component, expected behavior and sanitized observations. Prefer synthetic data. If you suspect data exposure, stop sharing the affected output and follow your organization's incident process.
 
