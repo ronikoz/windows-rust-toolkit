@@ -1,5 +1,7 @@
 # G4b implementation plan • 2026-12-14
 
+> Historical record. For archived comparison builds and current dependency checks see [the follow-up](ENDPOINTS.md).
+
 ## Follow-up checks • 2026-12-15
 
 **Both local checks passed on three consecutive launches of the final build.** Idle working sets were 59.797, 59.863 and 59.812 MiB. The release binary measured 6.05 MiB. The highest reading leaves about 140 KiB of margin. These samples do not guarantee a ceiling under real queries, active assistive technology or different display configurations. All three runs exposed five focusable buttons, one focusable grid, six named headers and one selected row. Down, Tab and Enter passed each time.

@@ -92,12 +92,16 @@ fn details(r: &Value, draft: bool) -> String {
         t / 60 % 60,
         t % 60
     );
+    let when = match r["table_read_span_us"].as_u64() {
+        Some(us) => format!("{when}  |  4 table reads over {us} us"),
+        None => when,
+    };
     if draft {
         return format!("Network investigation    /    {when}\r\n{summary}\r\nHost and date: [verify]    Impact: [describe]\r\nNext check: [confirm service and firewall policy]");
     }
     let note=match r["state"].as_str(){
  Some("Listen")=>"TCP listener. Check the local address and inbound firewall rules. Listening alone cannot prove reachability.",
- Some("Bound")=>"UDP binding. Windows supplies no remote peer here. A binding does not confirm traffic.",
+ Some("Bound")=>"UDP binding. No peer is reported. A port can be reused between snapshots. Press F5 to recheck.",
  _=>"TCP snapshot. The local and remote columns do not establish which side initiated the connection."
  };
     format!("{summary}\r\n{when}\r\n\r\n{note}\r\nReview addresses and process names before sharing a draft.")
@@ -117,4 +121,9 @@ fn draft_sanitizes_image() {
     let r = serde_json::json!({"process":"a\nb\u{202e}c","state":"Bound"});
     assert_eq!(field(&r, 5), "abc");
     assert!(details(&r, false).contains("UDP binding"));
+    let timed = serde_json::json!({"table_read_span_us":123});
+    for draft in [true, false] {
+        assert!(details(&timed, draft).contains("4 table reads over 123 us"));
+        assert!(!details(&r, draft).contains("table reads"));
+    }
 }

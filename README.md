@@ -6,16 +6,16 @@ Four portable, read-only Windows tools by [Ron Kozach](https://github.com/roniko
 
 ## Download for Windows x64
 
-**[Download all four viewers together](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-rc.1/Windows-Rust-Toolkit-v0.1.0-rc.1-windows-x64-unsigned.zip)** · [SHA-256](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-rc.1/SHA256SUMS.txt)
+**[Download all four viewers together](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-rc.2/Windows-Rust-Toolkit-v0.1.0-rc.2-windows-x64-unsigned.zip)** · [SHA-256](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-rc.2/SHA256SUMS.txt)
 
 Choose the bundle to follow a finding between tools. For one task, pick a standalone download below.
 
 | What do you need to find out? | Portable ZIP | Checksum | Open after extraction |
 |---|---|---|---|
-| Which process is listening on this port? | [Network Viewer RC2](https://github.com/ronikoz/windows-rust-toolkit/releases/download/network-v0.1.0-rc.2/Network-Viewer-v0.1.0-rc.2-windows-x64-unsigned.zip) | [SHA-256](https://github.com/ronikoz/windows-rust-toolkit/releases/download/network-v0.1.0-rc.2/SHA256SUMS.txt) | <code>network-viewer.exe</code> |
-| Is the service running? What does it depend on? | [Service Viewer RC2](https://github.com/ronikoz/windows-rust-toolkit/releases/download/service-v0.1.0-rc.2/Service-Viewer-v0.1.0-rc.2-windows-x64-unsigned.zip) | [SHA-256](https://github.com/ronikoz/windows-rust-toolkit/releases/download/service-v0.1.0-rc.2/SHA256SUMS.txt) | <code>service-viewer.exe</code> |
-| Which rules mention this application or port? | [Firewall Viewer RC3](https://github.com/ronikoz/windows-rust-toolkit/releases/download/firewall-v0.1.0-rc.3/Firewall-Viewer-v0.1.0-rc.3-windows-x64-unsigned.zip) | [SHA-256](https://github.com/ronikoz/windows-rust-toolkit/releases/download/firewall-v0.1.0-rc.3/SHA256SUMS.txt) | <code>firewall-viewer.exe</code> |
-| When did this error occur? Did it repeat? | [Event Viewer RC6](https://github.com/ronikoz/windows-rust-toolkit/releases/download/v0.1.0-rc.6/Event-Viewer-v0.1.0-rc.6-windows-x64-unsigned.zip) | [SHA-256](https://github.com/ronikoz/windows-rust-toolkit/releases/download/v0.1.0-rc.6/SHA256SUMS.txt) | <code>event-viewer.exe</code> |
+| Which process is listening on this port? | [Network Viewer RC3](https://github.com/ronikoz/windows-rust-toolkit/releases/download/network-v0.1.0-rc.3/Network-Viewer-v0.1.0-rc.3-windows-x64-unsigned.zip) | [SHA-256](https://github.com/ronikoz/windows-rust-toolkit/releases/download/network-v0.1.0-rc.3/SHA256SUMS.txt) | <code>network-viewer.exe</code> |
+| Is the service running? What does it depend on? | [Service Viewer RC3](https://github.com/ronikoz/windows-rust-toolkit/releases/download/service-v0.1.0-rc.3/Service-Viewer-v0.1.0-rc.3-windows-x64-unsigned.zip) | [SHA-256](https://github.com/ronikoz/windows-rust-toolkit/releases/download/service-v0.1.0-rc.3/SHA256SUMS.txt) | <code>service-viewer.exe</code> |
+| Which rules mention this application or port? | [Firewall Viewer RC4](https://github.com/ronikoz/windows-rust-toolkit/releases/download/firewall-v0.1.0-rc.4/Firewall-Viewer-v0.1.0-rc.4-windows-x64-unsigned.zip) | [SHA-256](https://github.com/ronikoz/windows-rust-toolkit/releases/download/firewall-v0.1.0-rc.4/SHA256SUMS.txt) | <code>firewall-viewer.exe</code> |
+| When did this error occur? Did it repeat? | [Event Viewer RC7](https://github.com/ronikoz/windows-rust-toolkit/releases/download/v0.1.0-rc.7/Event-Viewer-v0.1.0-rc.7-windows-x64-unsigned.zip) | [SHA-256](https://github.com/ronikoz/windows-rust-toolkit/releases/download/v0.1.0-rc.7/SHA256SUMS.txt) | <code>event-viewer.exe</code> |
 
 > **Unsigned prereleases for evaluation.** If Windows or your organization blocks a download or launch, leave protection enabled and request an IT review. No installer, driver, service, database or cloud account is required.
 
@@ -49,6 +49,8 @@ The walkthroughs below use fictional data. Each shows a separate point in an inv
 The tools pass a search term on the command line, visible to local process inspection. With no useful hint the destination can open unfiltered. For missing companions, extract the complete toolkit in a fresh folder. [Read how handoffs work](docs/WORKSPACE.md).
 
 ## Network Viewer
+
+**Read the timing before comparing results.** Each refresh reads TCP and UDP for IPv4 and IPv6 in succession. The details and ticket draft show the total time for those four reads in microseconds. A port can close and reopen under the same process ID. Press **F5** to recheck and compare creation times in Windows before reporting a missing endpoint. [How we test snapshots](docs/ENDPOINTS.md)
 
 **A user cannot reach Atlas Sync on TCP port 8443. Is anything listening?**
 

@@ -172,7 +172,20 @@ fn decode(
     }
     Ok(())
 }
-fn table(ip6: bool, tcp: bool, out: &mut Vec<Value>) -> io::Result<()> {
+struct EndpointTable {
+    ip6: bool,
+    tcp: bool,
+    data: Vec<u32>,
+}
+
+impl EndpointTable {
+    fn append(self, out: &mut Vec<Value>) -> io::Result<()> {
+        let (count, words) = self.data.split_first().ok_or_else(invalid)?;
+        decode(words, *count as usize, self.ip6, self.tcp, out)
+    }
+}
+
+fn table(ip6: bool, tcp: bool) -> io::Result<EndpointTable> {
     let family = if ip6 { AF_INET6 } else { AF_INET } as u32;
     let mut bytes = 65536u32;
     for _ in 0..5 {
@@ -190,7 +203,7 @@ fn table(ip6: bool, tcp: bool, out: &mut Vec<Value>) -> io::Result<()> {
             }
         };
         match code {
-            0 => return decode(&data[1..], data[0] as usize, ip6, tcp, out),
+            0 => return Ok(EndpointTable { ip6, tcp, data }),
             ERROR_INSUFFICIENT_BUFFER => continue,
             _ => return Err(io::Error::from_raw_os_error(code as i32)),
         }
@@ -203,11 +216,19 @@ pub fn snapshot() -> io::Result<Vec<Value>> {
         dwHighDateTime: 0,
     };
     unsafe { GetSystemTimeAsFileTime(&mut at) }
-    let mut out = Vec::new();
+    // Keep JSON allocation, interface queries and name resolution outside the
+    // sampling interval. Windows still supplies four separate snapshots.
+    let start = std::time::Instant::now();
+    let mut tables = Vec::with_capacity(4);
     for tcp in [true, false] {
         for ip6 in [false, true] {
-            table(ip6, tcp, &mut out)?;
+            tables.push(table(ip6, tcp)?);
         }
+    }
+    let span_us = start.elapsed().as_micros() as u64;
+    let mut out = Vec::new();
+    for raw in tables {
+        raw.append(&mut out)?;
     }
     let mut names = HashMap::new();
     for r in &mut out {
@@ -223,6 +244,7 @@ pub fn snapshot() -> io::Result<Vec<Value>> {
                 .or_insert_with(|| json!(image(pid, ticks(at))))
                 .clone()
         };
+        r["table_read_span_us"] = json!(span_us);
         r["captured_unix_ms"] = json!(ticks(at) / 10000 - 11644473600000);
     }
     Ok(out)
@@ -259,4 +281,24 @@ fn pid_reuse() {
     assert!(!valid_owner(10, 10, 0));
     assert!(!valid_owner(11, 10, 0));
     assert!(!valid_owner(5, 10, 12));
+}
+
+#[test]
+fn deferred_table_preserves_header_and_detects_truncation() {
+    let mut rows = Vec::new();
+    let udp = |data| EndpointTable {
+        ip6: false,
+        tcp: false,
+        data,
+    };
+    udp(vec![1, 0x0100007f, 0x5000, 123])
+        .append(&mut rows)
+        .unwrap();
+    assert_eq!(rows[0]["local_port"], 80);
+    assert_eq!(rows[0]["pid"], 123);
+    for data in [vec![], vec![1], vec![2, 0, 0, 0], vec![65536]] {
+        assert!(udp(data).append(&mut rows).is_err());
+    }
+    udp(vec![0]).append(&mut rows).unwrap();
+    assert_eq!(rows.len(), 1);
 }

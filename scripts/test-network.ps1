@@ -2,32 +2,45 @@
 param([string]$Exe="$PSScriptRoot\..\network\target\release\network-snapshot.exe")
 $ErrorActionPreference='Stop'
 $PSNativeCommandUseErrorActionPreference=$true
+. "$PSScriptRoot/endpoint-comparison.ps1"
 function Get-ReferenceRows {
- foreach($c in Get-NetTCPConnection){
-  if($c.State -eq 'Bound'){continue}
-  $peer=if($c.State -ne 'Listen'){"$($c.RemoteAddress)|$($c.RemotePort)"}else{'|'}
-  "TCP|$($c.State)|$($c.LocalAddress)|$($c.LocalPort)|$peer|$($c.OwningProcess)"
- }
- foreach($c in Get-NetUDPEndpoint){"UDP|Bound|$($c.LocalAddress)|$($c.LocalPort)|||$($c.OwningProcess)"}
+    $keys=@{}
+    foreach($proto in 'TCP','UDP'){
+        $connections=if($proto -eq 'TCP'){Get-NetTCPConnection}else{Get-NetUDPEndpoint}
+        foreach($c in $connections){
+            $peer='|'
+            $state='Bound'
+            if($proto -eq 'TCP'){
+                if($c.State -eq 'Bound'){continue}
+                $state=$c.State
+                if($state -ne 'Listen'){$peer="$($c.RemoteAddress)|$($c.RemotePort)"}
+            }
+            $key="$proto|$state|$($c.LocalAddress)|$($c.LocalPort)|$peer|$($c.OwningProcess)"
+            $tick=if($c.CreationTime -is [datetime]){$c.CreationTime.ToUniversalTime().Ticks}else{0}
+            if(!$keys.ContainsKey($key)){$keys[$key]=@()}
+            $keys[$key]+=$tick
+        }
+    }
+    $keys
 }
-$before=@(Get-ReferenceRows)
-$rows=@(& $Exe | ConvertFrom-Json)
-$after=@(Get-ReferenceRows)
-$actual=@($rows | ForEach-Object {"$($_.protocol)|$($_.state)|$($_.local_address)|$($_.local_port)|$($_.remote_address)|$($_.remote_port)|$($_.pid)"})
-$stable=@($before | Where-Object {$_ -in $after} | Sort-Object -Unique)
-$missing=@($stable | Where-Object {$_ -notin $actual})
-$extra=@($actual | Where-Object {$_ -notin $before -and $_ -notin $after})
-"$($actual.Count) rows, $($stable.Count) stable keys, $($missing.Count) missing, $($extra.Count) outside both references"
-if(!$stable.Count -or $missing.Count){throw 'Stable endpoint mismatch'}
-$net=netstat.exe -ano
-$unconfirmed=@(foreach($entry in $extra){
-  $f=$entry -split '\|'
-  $address=if($f[2].Contains(':')){"[$($f[2])]"}else{$f[2]}
-  $pattern='^\s*'+$f[0]+'\s+'+[regex]::Escape($address+':'+$f[3])+'\s+.*\s'+$f[-1]+'\s*$'
-  if(!($net -match $pattern)){$entry}
-})
-"$($extra.Count-$unconfirmed.Count) additional local endpoints confirmed by netstat, $($unconfirmed.Count) unresolved"
-if($unconfirmed.Count){throw 'Recheck endpoints outside all three snapshots'}
+$before=Get-ReferenceRows
+$first=netstat.exe -ano
+$raw=@(& $Exe)
+$last=netstat.exe -ano
+$after=Get-ReferenceRows
+$rows=@($raw | ConvertFrom-Json)
+$actual=@{}
+foreach($r in $rows){
+    $actual["$($r.protocol)|$($r.state)|$($r.local_address)|$($r.local_port)|$($r.remote_address)|$($r.remote_port)|$($r.pid)"]=$true
+}
+$result=Compare-EndpointKeys $before $after $actual
+"$($rows.Count) rows, $($result.Stable) stable keys, $($result.Missing) missing, $($result.Reused) changed lifetimes"
+if(!$result.Stable -or $result.Missing){throw 'Stable endpoint mismatch'}
+$net=Get-NetstatKeys ($first+$last)
+$extra=@($actual.Keys | Where-Object {!$before.ContainsKey($_) -and !$after.ContainsKey($_)})
+$unconfirmed=@($extra | Where-Object {!$net.ContainsKey($_)})
+"$($extra.Count-$unconfirmed.Count) additional keys confirmed by netstat, $($unconfirmed.Count) unresolved"
+if($unconfirmed.Count){throw 'Unconfirmed endpoint outside both reference pairs'}
 $matched=0
 foreach($entry in ($rows | Where-Object process | Sort-Object pid -Unique)){
     $p=Get-Process -Id $entry.pid -ErrorAction SilentlyContinue

@@ -1,5 +1,7 @@
 # G4c · Native Event Viewer evaluation and signing handoff
 
+> Historical record. For archived comparison builds and current dependency checks see [the follow-up](ENDPOINTS.md).
+
 15 December 2026. **Unsigned, for controlled evaluation only.** Source integration does not authorize deployment. The native GUI and CLI are the only candidates. Exclude GPUI, benchmarks, developer scripts and local logs from distribution.
 
 ## Review disposition

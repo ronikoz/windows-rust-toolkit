@@ -1,5 +1,9 @@
 ## December 17, 2026 · Network Viewer RC1
 
+## December 17, 2026 | Endpoint sampling and dependency checks
+
+[Root causes, regression results and remaining limits](ENDPOINTS.md). This supersedes prior notes about active benchmark packages.
+
 ## December 17, 2026 | Operator workspace
 
 Windows regression checks passed for the four viewers, including G2, exports and live collection (9 IDs checked, 0 observed drops). After layout adjustments the private desktop tests covered all four command panels, dismissal, resizing and reset. Live lookup checks included an Application record compared with Get-WinEvent. Separate sender tests covered missing companions, cancellation and confirmed arguments using a silent receiver. These checks do not establish end-to-end accessibility, multiple-PC compatibility or lossless collection under sustained load. See [workspace](WORKSPACE.md).

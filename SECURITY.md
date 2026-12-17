@@ -4,7 +4,7 @@
 
 Extract the verified bundle to a new directory protected against untrusted writes. A companion launch uses a fixed sibling filename and asks for confirmation. It does not authenticate the executable. Decline unexpected paths or sensitive search terms. Other local software may record process arguments.
 
-Network Viewer, Service Viewer, Firewall Viewer, Event Viewer and their command-line tools are evaluation builds. The GPUI experiment, benchmarks and test tools are development-only. No version has company deployment approval.
+Network Viewer, Service Viewer, Firewall Viewer, Event Viewer and their command-line tools are evaluation builds. All four active lockfiles are audited with warnings denied. The completed renderer experiments are [archived](docs/ENDPOINTS.md). No version has company deployment approval.
 
 [Report a suspected vulnerability privately on GitHub](https://github.com/ronikoz/windows-rust-toolkit/security/advisories/new) or contact your organization’s security team. If a private channel is unavailable, request one without posting sensitive details. Keep network addresses, endpoint snapshots, raw events, archives, exports, crash dumps, account names and credentials out of issues and pull requests.
 
