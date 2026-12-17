@@ -1,0 +1,10 @@
+[package]
+name = "service-viewer"
+version = "0.1.0"
+edition = "2021"
+publish = false
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+serde_json = "1"
+windows-sys = {version="=0.59.0",features=["Win32_Foundation","Win32_System_Services"]}

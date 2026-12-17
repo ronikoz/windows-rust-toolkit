@@ -55,7 +55,7 @@ pub unsafe fn init(h: HWND) {
         let cue = wide(if id == 5 {
             "Name, program, address or protocol"
         } else {
-            "TCP / UDP"
+            "443 or L:443"
         });
         SendMessageW(c, EM_SETCUEBANNER, 0, cue.as_ptr() as isize);
     }

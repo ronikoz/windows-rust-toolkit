@@ -9,6 +9,37 @@ pub fn bucket(row: &Value) -> Option<usize> {
     }
 }
 
+fn same_event(r: &Value, row: &Value) -> bool {
+    r["event_id"].is_u64()
+        && r["provider"].as_str().is_some_and(|v| !v.trim().is_empty())
+        && r["channel"].as_str().is_some_and(|v| !v.trim().is_empty())
+        && ["channel", "provider", "event_id"]
+            .iter()
+            .all(|&k| r[k] == row[k])
+}
+pub fn occurrence_summary(rows: &Rows, r: &Value) -> String {
+    if !same_event(r, r) {
+        return "Matching rows in view: unavailable".into();
+    }
+    let count = rows.iter().filter(|(v, _)| same_event(r, v)).count();
+    format!(
+        "Matching rows in view: {count} of {} (same log, provider and ID, including selection)",
+        rows.len()
+    )
+}
+#[test]
+fn count_scoped_to_view() {
+    let a = serde_json::json!({"channel":"System","provider":"A","event_id":1});
+    let mut b = a.clone();
+    b["channel"] = "Application".into();
+    let rows = Rows::from([
+        (Arc::new(a.clone()), 0),
+        (Arc::new(a.clone()), 0),
+        (Arc::new(b), 0),
+    ]);
+    assert!(occurrence_summary(&rows, &a).contains("2 of 3"));
+    assert!(occurrence_summary(&rows, &Value::Null).contains("unavailable"));
+}
 fn next(rows: &Rows, current: usize, command: i32) -> Option<usize> {
     let selected = rows.get(current).map(|r| &r.0);
     let start = if selected.is_some() { current + 1 } else { 0 };
@@ -16,17 +47,7 @@ fn next(rows: &Rows, current: usize, command: i32) -> Option<usize> {
         let row = &rows[i].0;
         match command {
             26..=28 => bucket(row) == Some((command - 26) as usize),
-            29 => {
-                i != current
-                    && selected.is_some_and(|r| {
-                        r["event_id"].is_u64()
-                            && r["provider"].is_string()
-                            && r["channel"].is_string()
-                            && ["channel", "provider", "event_id"]
-                                .iter()
-                                .all(|&k| r[k] == row[k])
-                    })
-            }
+            29 => i != current && selected.is_some_and(|r| same_event(r, row)),
             _ => false,
         }
     })

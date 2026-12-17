@@ -334,7 +334,8 @@ unsafe fn details(h: HWND) {
         if let Ok(s) = state.try_borrow() {
             let info = if let Some((r, _)) = s.frozen.as_ref().unwrap_or(&s.rows).get(index) {
                 if s.ticket {
-                    return Some(ticket(r));
+                    let rows=s.frozen.as_ref().unwrap_or(&s.rows);
+                    return Some(format!("{}\r\n{}",ticket(r),triage::occurrence_summary(rows,r)));
                 }
                 let msg = r["message"]
                     .as_str()

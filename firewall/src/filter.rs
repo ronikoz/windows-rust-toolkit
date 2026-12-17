@@ -58,7 +58,15 @@ pub fn select(
     if view >= VIEWS.len() || order.is_some_and(|(i, _)| i >= COLUMNS.len()) {
         return Err("Unknown rule view or column.");
     }
-    let n = if port.trim().is_empty() {
+    let port = port.trim().to_ascii_lowercase();
+    if port.starts_with(':') {
+        return Err("Specify L or R before the colon.");
+    }
+    let (side, port) = port.split_once(':').unwrap_or(("", &port));
+    if !matches!(side, "" | "l" | "r") {
+        return Err("Use 443, L:443 or R:443.");
+    }
+    let n = if port.trim().is_empty() && side.is_empty() {
         None
     } else {
         Some(parse_port(port).ok_or("Use a port from 0 to 65535.")?)
@@ -71,7 +79,8 @@ pub fn select(
         .filter(|(_, r)| {
             accepts(r, view)
                 && n.is_none_or(|n| {
-                    explicit_port(&r.local_ports, n) || explicit_port(&r.remote_ports, n)
+                    (side != "r" && explicit_port(&r.local_ports, n))
+                        || (side != "l" && explicit_port(&r.remote_ports, n))
                 })
                 && words.iter().all(|s| r.search.contains(s))
         })
@@ -136,6 +145,24 @@ fn numeric_boundaries_and_named_ports() {
     assert!(explicit_port("0, 443,65534 - 65535", 65535));
     for entry in ["0-65536", "RPC,", "+80", "0800", "80-81-82", "", "*,RPC"] {
         assert!(!explicit_port(entry, 80));
+    }
+}
+#[test]
+fn endpoint_scope() {
+    let mut r = sample();
+    r.remote_ports = "443".into();
+    let rules = [r];
+    for (port, n) in [
+        ("L:8001", 1),
+        ("r:8001", 0),
+        ("R:443", 1),
+        ("l:443", 0),
+        ("443", 1),
+    ] {
+        assert_eq!(select(&rules, 0, "", port, None).unwrap().len(), n);
+    }
+    for bad in [":443", "L:", "x:80", "R:65536", "L:R:1"] {
+        assert!(select(&rules, 0, "", bad, None).is_err());
     }
 }
 #[test]

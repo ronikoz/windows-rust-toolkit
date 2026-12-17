@@ -201,7 +201,7 @@ unsafe fn rebuild(h: HWND) {
         if port.is_empty() {
             "Rule inventory only. A match does not establish traffic flow."
         } else {
-            "Numeric TCP/UDP ports on either end. Any and named ports are excluded."
+            "L:443 local, R:443 remote, 443 either. Excludes Any and named ports."
         },
     );
     set(ctl(h, 32), &summary);
