@@ -1,7 +1,7 @@
 Event Viewer for Windows x64 | Made by Ron Kozach
 Unsigned evaluation build
 
-1. Compare Get-FileHash on the ZIP with SHA256SUMS.txt on the private release.
+1. Compare Get-FileHash on the ZIP with SHA256SUMS.txt on the release page.
    Extract to a new local folder. Start event-viewer.exe as a standard user.
    The event-viewer-poc.exe file is the optional command-line reader.
    If Windows or your company blocks the app, record the exact message and
@@ -23,6 +23,8 @@ Unsigned evaluation build
 4. Go live shows future events only. Pause freezes the visible rows.
    Export loaded saves that snapshot. Review the destination and keep
    exports local. Resume to see incoming events. Stop when finished.
+
+Ticket draft counts matching rows in the current view only.
 
 Feedback to share privately
 Windows build, PC architecture, display scale, step, expected and observed

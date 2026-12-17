@@ -39,3 +39,9 @@ jobs:
       - name: Build and verify portable archive without publishing
         shell: pwsh
         run: python firewall/package-preview.py "$env:RUNNER_TEMP/firewall.zip" --release
+      - name: Verify service package
+        shell: pwsh
+        run: python firewall/package-preview.py "$env:RUNNER_TEMP/services.zip" --release --services
+      - name: Compare independent Event Viewer builds
+        shell: pwsh
+        run: python scripts/package-candidate.py "$env:RUNNER_TEMP/event-archives"

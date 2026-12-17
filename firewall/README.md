@@ -4,7 +4,7 @@ Made by **Ron Kozach**. An unsigned Windows x64 release candidate for IT staff. 
 
 [Operator guide](START-HERE.txt) · [Validation record](../docs/IMPLEMENTATION-STATUS.md)
 
-[Download the portable RC1 ZIP](https://github.com/ronikoz/windows-rust-toolkit/releases/download/firewall-v0.1.0-rc.1/Firewall-Viewer-v0.1.0-rc.1-windows-x64-unsigned.zip) · [Follow the illustrated guide](../README.md)
+[Download the portable RC2 ZIP](https://github.com/ronikoz/windows-rust-toolkit/releases/download/firewall-v0.1.0-rc.2/Firewall-Viewer-v0.1.0-rc.2-windows-x64-unsigned.zip) · [Follow the illustrated guide](../README.md)
 
 ![Synthetic Atlas rules filtered to TCP port 8443](../docs/guide/port.png)
 

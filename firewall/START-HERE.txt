@@ -1,6 +1,6 @@
 Firewall Viewer | Windows x64 | Made by Ron Kozach
 
-Private unsigned preview. Run firewall-viewer.exe as a standard user.
+Unsigned preview. Run firewall-viewer.exe as a standard user.
 No installation or elevation is required. If blocked, keep Windows and
 organizational security controls enabled.
 
@@ -10,7 +10,8 @@ organizational security controls enabled.
    entries. Check Enabled and Profiles on each selected row.
 3. Ctrl+F searches the loaded fields. Try "inbound tcp". All words
    must match, in any order. Clear restores All rules.
-4. Explicit port matches a number or inclusive range on either end
+4. Use L:443 for local, R:443 for remote or 443 for either.
+   Explicit port matches a number or inclusive range on either end
    of a TCP/UDP rule. It omits wildcards and named ports. Clear this
    field to see broader rules. A dash means the field does not apply.
 5. Click a column heading to sort. Select a row for details.

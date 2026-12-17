@@ -1,4 +1,4 @@
-"""Build an unsigned local preview. No source commit or publishing required."""
+"""Package the firewall or service binaries with inventory and verification."""
 import hashlib
 import json
 import os
@@ -8,11 +8,13 @@ import subprocess
 import sys
 import zipfile
 
-project = Path(__file__).resolve().parent
-root = project.parent
+root = Path(__file__).resolve().parents[1]
+services = sys.argv[2:] == ["--release", "--services"]
+folder = "services" if services else "firewall"
+project = root / folder
 os.chdir(root)
-release = sys.argv[2:] == ["--release"]
-if len(sys.argv) != 2 and not release:
+release = services or sys.argv[2:] == ["--release"]
+if not release and len(sys.argv) != 2:
     sys.exit("Supply a new ZIP path outside the source tree.")
 output = Path(sys.argv[1]).resolve()
 if output.suffix.lower() != ".zip" or output.is_relative_to(root) or output.exists():
@@ -22,17 +24,18 @@ if release:
         sys.exit("Tracked source changes must be committed first.")
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
 tools = runpy.run_path(str(root / "scripts/package-inventory.py"))
-inventory = tools["inventory"]("firewall")
+inventory = tools["inventory"](folder)
 os.environ["RUSTFLAGS"] = "-C target-feature=+crt-static -C link-arg=/Brepro"
 os.environ.pop("CARGO_ENCODED_RUSTFLAGS", None)
-args = ["--offline", "--locked", "--manifest-path", "firewall/Cargo.toml"]
+args = ["--offline", "--locked", "--manifest-path", f"{folder}/Cargo.toml"]
 metadata = json.loads(subprocess.check_output([
     "cargo", "metadata", *args, "--filter-platform", tools["TARGET"], "--format-version", "1"
 ]))
 subprocess.run(["cargo", "build", *args, "--release", "--target", tools["TARGET"]], check=True)
-exe = Path(metadata["target_directory"]) / tools["TARGET"] / "release/firewall-viewer.exe"
+directory = Path(metadata["target_directory"]) / tools["TARGET"] / "release"
 files = {name: (root / name).read_bytes() for name in ["LICENSE-MIT", "LICENSE-APACHE"]}
-files[exe.name] = exe.read_bytes()
+for exe in (["service-viewer.exe", "service-snapshot.exe"] if services else ["firewall-viewer.exe"]):
+    files[exe] = (directory / exe).read_bytes()
 files["START-HERE.txt"] = (project / "START-HERE.txt").read_bytes()
 files["inventory.json"] = json.dumps(inventory, sort_keys=True, indent=2).encode()
 for crate in metadata["packages"]:
@@ -47,7 +50,7 @@ for crate in metadata["packages"]:
         files[f"notices/{crate['name']}-{crate['version']}/{path.name}"] = path.read_bytes()
 if release:
     files["manifest.json"] = json.dumps({
-        "product": "Firewall Viewer", "revision": revision, "target": tools["TARGET"],
+        "product": "Service Viewer" if services else "Firewall Viewer", "revision": revision, "target": tools["TARGET"],
         "state": "unsigned evaluation", "flags": os.environ["RUSTFLAGS"],
         "compiler": subprocess.check_output(["rustc", "-Vv"], text=True).strip(),
         "sha256": {k: hashlib.sha256(v).hexdigest() for k, v in files.items()},

@@ -1,3 +1,12 @@
+## December 17, 2026 · Event RC5, Firewall RC2 and Service RC1
+
+Local non-elevated Windows x64 release builds with a static CRT. The service screenshot used synthetic records outside the shipping tree.
+
+- Event history, export, pause/resume, cancellation, GUI and ticket recurrence tests passed. The GUI test with LiveSeconds 60 matched 357 IDs. A separate CLI pause of 120 extra seconds matched 444 IDs against Get-WinEvent with zero reported drops. These samples cannot establish losslessness on busier computers or after log resets.
+- Firewall checks matched 1,043 non-dynamic rules by tested field combinations. ActiveStore had 1,049 including six dynamic entries. Display labels remained unpaired for 66 rows on each side. GUI checks included both endpoint prefixes and plain ports.
+- Service GUI checks exercised palette changes, search, selection, ticket draft, empty results, clear and refresh. See [service validation](SERVICE-SNAPSHOT.md).
+- Ten non-elevated Event Viewer socket samples found no owned endpoint. Local security checks passed with five development-only maintenance warnings. Repeat on other PCs, including accessibility and extended live workloads, before deployment decisions. No company approval or signature is implied.
+
 ## Firewall Viewer RC1 · 2026-12-15
 
 First private release candidate. The source build now validates explicit port syntax and view/column bounds. Local Windows verification passed including both native Clippy runs, 27 default Rust tests and the additional timezone test when explicitly enabled. Six new Firewall Viewer tests and two new Event Viewer tests cover malformed input, numeric bounds, Unicode, sorting ties, missing fields, ticket sanitization and false event correlations. Native audits passed. Five development-only maintenance warnings remain.

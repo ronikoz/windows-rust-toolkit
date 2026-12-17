@@ -108,6 +108,7 @@ try{
  if((Read-Control 31) -cne $details){throw 'XML restore failed'}
  Invoke-Control 25
  $draft=Read-Control 31
+ if($draft -notmatch 'Matching rows in view: [1-9]\d* of [1-9]\d*'){throw 'Missing recurrence count'}
  if(!$draft.Contains("Record ID: $($reference.RecordId)") -or !$draft.Contains('Event 8224') -or $draft.Contains('<Event')){throw 'Ticket draft mismatch'}
  Invoke-Control 25
  if((Read-Control 31) -cne $details){throw 'Ticket restore failed'}

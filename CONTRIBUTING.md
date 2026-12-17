@@ -1,6 +1,6 @@
 # Contributing to Windows Rust Toolkit
 
-The two native tools are Event Viewer and Firewall Viewer. See [the firewall build and test instructions](firewall/README.md) for its separate Cargo manifest. Keep collection local, bounded and read-only. Preserve Windows access denials and never request elevation automatically. Avoid new dependencies for work the current Windows bindings can perform.
+The native tools are Event Viewer, Firewall Viewer and [Service Viewer](docs/SERVICE-SNAPSHOT.md). See [the firewall build and test instructions](firewall/README.md) for its separate Cargo manifest. Keep collection local, bounded and read-only. Preserve Windows access denials and never request elevation automatically. Avoid new dependencies for work the current Windows bindings can perform.
 
 ## Reproduce your change
 

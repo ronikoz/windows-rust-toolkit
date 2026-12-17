@@ -1,6 +1,6 @@
 # Security policy
 
-Firewall Viewer, Event Viewer and its CLI are evaluation builds. The GPUI experiment, benchmarks and test tools are development-only. No version has company deployment approval.
+Service Viewer, Firewall Viewer, Event Viewer and their command-line tools are evaluation builds. The GPUI experiment, benchmarks and test tools are development-only. No version has company deployment approval.
 
 [Report a suspected vulnerability privately on GitHub](https://github.com/ronikoz/windows-rust-toolkit/security/advisories/new) or contact your organization’s security team. If a private channel is unavailable, request one without posting sensitive details. Keep raw events, archives, exports, crash dumps, account names and credentials out of issues and pull requests.
 

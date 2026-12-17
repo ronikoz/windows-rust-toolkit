@@ -1,10 +1,10 @@
 #requires -Version 7.5
-param([string]$Exe='.\target\debug\event-viewer-poc.exe')
+param([string]$Exe='.\target\debug\event-viewer-poc.exe',[ValidateRange(0,240)][int]$PauseSeconds=0)
 $ErrorActionPreference='Stop'
 $name='PowerShellCore/Operational'
 $p=[Diagnostics.Process]::new()
 $p.StartInfo.FileName=(Resolve-Path $Exe).Path
-$p.StartInfo.Arguments="--live $name 25 --controls"
+$p.StartInfo.Arguments="--live $name $(25+$PauseSeconds) --controls"
 $p.StartInfo.UseShellExecute=$false
 $p.StartInfo.CreateNoWindow=$true
 $p.StartInfo.RedirectStandardInput=$true
@@ -20,7 +20,7 @@ try{
     if((Read-Ack) -ne 'subscribed future-only'){throw 'subscription failed'}
     $p.StandardInput.WriteLine('p')
     if((Read-Ack) -notmatch 'paused=true'){throw 'pause failed'}
-    Start-Sleep -Milliseconds 2500
+    Start-Sleep -Milliseconds (2500+1000*$PauseSeconds)
     $before=(Get-WinEvent -LogName $name -MaxEvents 1).RecordId
     & pwsh -NoProfile -NonInteractive -Command 'Get-Date | Out-Null'
     for($attempt=0;$attempt -lt 25;$attempt++){

@@ -49,7 +49,7 @@ for n in (1, 2):
             sys.exit(f"Build mismatch for {exe}")
 files["inventory.json"] = json.dumps(native, sort_keys=True, indent=2).encode()
 manifest = {
-    "revision": commit, "state": "UNSIGNED - internal evaluation only",
+    "revision": commit, "state": "UNSIGNED - evaluation only",
     "compiler": subprocess.check_output(["rustc", "-Vv"], text=True).strip(),
     "flags": os.environ["RUSTFLAGS"],
     "sha256": {k: hashlib.sha256(v).hexdigest() for k, v in files.items()},

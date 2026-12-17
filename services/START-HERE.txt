@@ -1,0 +1,17 @@
+Service Viewer | Windows x64 | Made by Ron Kozach
+
+Extract the ZIP and open service-viewer.exe as a standard user.
+This unsigned evaluation build cannot start, stop or reconfigure services.
+If Windows blocks launch, leave protection enabled.
+
+1. Press Ctrl+F. Enter EventLog or the name in your incident.
+2. Check the state, startup type and dependencies. Manual services
+   can stop when idle. A shared PID may belong to multiple services.
+3. Use F5 to take another snapshot. Windows may hide services or
+   configuration. Unavailable means the value could not be read.
+4. Check the System log in Event Viewer around the incident time.
+5. Select Ticket draft, press Ctrl+C and review before sharing.
+   No ticket is submitted. Close the app to discard the snapshot.
+
+Optional PowerShell command
+.\service-snapshot.exe EventLog | ConvertFrom-Json | Format-Table

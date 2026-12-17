@@ -51,13 +51,16 @@ try{
  if((Read-Field 31) -cne $detail){throw 'Details changed'}
  Set-Field 6 '65536'
  if((Count-Rows) -or (Read-Field 32) -notmatch '65535'){throw 'Invalid port accepted'}
- Set-Field 6 '443'
+ foreach($prefix in 'L:','R:',''){
+ Set-Field 6 ($prefix+'443')
  $expected=@($data.rules|Where-Object {
-    @((($_.local+','+$_.remote) -split ',')|Where-Object {
+    $rule=$_; $ports=switch($prefix){'L:'{$rule.local} 'R:'{$rule.remote} default{$rule.local+','+$rule.remote}}
+    @((($ports) -split ',')|Where-Object {
         $_.Trim() -eq '443' -or ($_ -match '^(\d+)-(\d+)$' -and [int]$Matches[1] -le 443 -and [int]$Matches[2] -ge 443)
     }).Count
  })
  if((Count-Rows) -ne $expected.Count){throw 'Port count mismatch'}
+ }
  Invoke-Button 11
  $times=foreach($i in 1..25){
     $clock.Restart()

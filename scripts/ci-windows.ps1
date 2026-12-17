@@ -22,4 +22,5 @@ foreach($dir in '.', 'firewall', 'services', 'bench', 'experiments/gpui'){
 & "$PSScriptRoot/check-security.ps1" -Audit $audit -Leaks $leaks
 cargo build --locked --offline --release
 cargo build --locked --offline --release --manifest-path firewall/Cargo.toml
+cargo build --locked --offline --release --manifest-path services/Cargo.toml
 git diff --exit-code -- '*.lock'

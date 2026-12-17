@@ -33,3 +33,16 @@ if ((Get-FileHash "$work\fw-1\firewall-viewer.exe").Hash -ne
 4. Verify the archive revision, embedded checksums, dependency inventory, licenses and notices. Retest the extracted GUI. For a new Event Viewer release, use `python scripts/package-candidate.py "$work\event"` instead. The Event Viewer packager builds twice internally.
 5. After authorization, tag the tested revision, publish a prerelease with the versioned ZIP, executable, checksums, guide and limitations. Re-download every asset and compare it with the original. Check that the README links point to those exact files. A hash is not a code signature. Company approval is separate.
 6. If verification fails, prevent further distribution, preserve the evidence privately and revert the download link to the last verified version. Issue a new tag for a correction. For the first release, remove the affected download link until a replacement is verified.
+
+## Service Viewer release
+
+Use the same isolated target directories and checks as Firewall Viewer. Run the following from the repository root with a new external output path.
+
+~~~powershell
+python firewall/package-preview.py "$work\service.zip" --release --services
+Expand-Archive "$work\service.zip" "$work\service"
+.\scripts\test-services.ps1 "$work\service\service-snapshot.exe"
+.\scripts\test-service-ui.ps1 "$work\service\service-viewer.exe"
+~~~
+
+Compare both executable hashes across independent builds. Keep local diagnostic logs out of release assets. The extended Event Viewer regression accepts -PauseSeconds 120 on scripts/test-live.ps1 and -LiveSeconds 60 on scripts/test-gui.ps1.
