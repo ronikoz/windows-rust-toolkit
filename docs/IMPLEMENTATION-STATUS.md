@@ -1,5 +1,9 @@
 ## December 17, 2026 · Network Viewer RC1
 
+## December 17, 2026 | Operator workspace
+
+Windows regression checks passed for the four viewers, including G2, exports and live collection (9 IDs checked, 0 observed drops). After layout adjustments the private desktop tests covered all four command panels, dismissal, resizing and reset. Live lookup checks included an Application record compared with Get-WinEvent. Separate sender tests covered missing companions, cancellation and confirmed arguments using a silent receiver. These checks do not establish end-to-end accessibility, multiple-PC compatibility or lossless collection under sustained load. See [workspace](WORKSPACE.md).
+
 The fourth native tool reads local IPv4 and IPv6 TCP and UDP endpoints. [Network validation](NETWORK-VIEWER.md) records Windows comparisons and the scoped IPv6 correction. Network and Service share a native snapshot window. Both GUI regressions passed. The network checks exercise palette switching, exact port direction, UDP details, draft text, empty results and refresh. The shipped source contains no screenshot fixtures. Multi-PC, large-table performance, high contrast and Narrator checks remain open.
 ## December 17, 2026 · Event RC5, Firewall RC2 and Service RC1
 

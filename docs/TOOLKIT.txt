@@ -1,0 +1,24 @@
+Windows Rust Toolkit | Windows x64 | Made by Ron Kozach
+
+Unsigned prerelease. Verify the ZIP checksum, extract into a new trusted
+folder and keep Windows security controls enabled. No installer is needed.
+
+Choose a question
+* Who owns this port? Open network-viewer.exe
+* Is the service running? Open service-viewer.exe
+* Is there a matching rule? Open firewall-viewer.exe
+* What happened at that time? Open event-viewer.exe
+
+Press Ctrl+K and type part of a command. Use arrows and Enter or double-click.
+Esc closes the palette. F1 shows the current viewer's keyboard guide.
+Drag the short divider above details or use the inspector commands.
+
+Select a row and click another tool on the left. Check the executable path
+and proposed search. Decline if you do not trust the destination. Search
+terms are visible to local process inspection. No results are transferred.
+Confirm the time and process identity separately. Windows can reuse PIDs.
+
+Keep the four viewer executables together. The additional snapshot and
+poc executables are optional CLI tools. See reference for per-tool guides.
+The root manifest covers this folder. Component manifests refer to the
+original individual archives.

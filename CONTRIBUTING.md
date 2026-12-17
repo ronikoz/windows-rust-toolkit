@@ -1,5 +1,9 @@
 # Contributing to Windows Rust Toolkit
 
+## Help test the operator workspace
+
+Run `python scripts/test-workspace.py <extracted-folder> <new-log-path>` on Windows with assertions enabled. It uses a private desktop. Report the viewer, Windows build, display scale, keyboard sequence, expected result and actual result. Use synthetic examples. Keyboard, Narrator and high contrast reports are especially useful.
+
 ## Choose a contribution
 
 - **Test** one [README walkthrough](README.md) with keyboard navigation or high contrast. [Report a reproducible issue](https://github.com/ronikoz/windows-rust-toolkit/issues/new?template=bug.md) using fictional data.

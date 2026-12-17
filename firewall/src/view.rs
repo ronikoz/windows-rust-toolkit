@@ -94,10 +94,10 @@ pub unsafe fn palette(h: HWND, toggle: bool) {
     apply_palette(h, ctl(h, 13), ctl(h, 30));
 }
 pub unsafe fn layout(h: HWND, w: i32, height: i32) {
-    let right = w - 24;
+    let right = w - desk::RAIL - 24;
     let width = right - LEFT;
     let place = |id, x, y, cx, cy| {
-        MoveWindow(ctl(h, id), x, y, cx, cy, 1);
+        MoveWindow(ctl(h, id), x + desk::RAIL, y, cx, cy, 1);
     };
     place(40, 20, 27, 168, 30);
     place(41, 20, 95, 153, 19);
@@ -123,6 +123,7 @@ pub unsafe fn layout(h: HWND, w: i32, height: i32) {
     place(33, LEFT, 232, 192, 22);
     place(32, LEFT + 195, 232, width - 195, 22);
     let split = 260 + ((height - 346) * 57 / 100).max(120);
+    let split = desk::split(h, LEFT + desk::RAIL, width, 260, split, height - 43);
     place(30, LEFT, 260, width, split - 260);
     place(47, LEFT, split + 14, width - 160, 23);
     place(12, right - 132, split + 8, 132, 31);
@@ -133,6 +134,10 @@ pub unsafe fn layout(h: HWND, w: i32, height: i32) {
 pub unsafe fn erase(h: HWND, dc: HDC) {
     let mut r = zeroed();
     GetClientRect(h, &mut r);
+    FillRect(dc, &r, brush(dc, BASE));
+    let saved = SaveDC(dc);
+    SetViewportOrgEx(dc, desk::RAIL, 0, null_mut());
+    r.right -= desk::RAIL;
     FillRect(dc, &r, brush(dc, BASE));
     FillRect(dc, &RECT { right: 194, ..r }, brush(dc, RAIL));
     let card = (r.right - 24 - LEFT - 20) / 3;
@@ -163,6 +168,7 @@ pub unsafe fn erase(h: HWND, dc: HDC) {
             brush(dc, EDGE),
         );
     }
+    RestoreDC(dc, saved);
 }
 pub unsafe fn colors(dc: HDC, c: HWND) -> isize {
     let id = GetDlgCtrlID(c);
@@ -173,6 +179,12 @@ pub unsafe fn colors(dc: HDC, c: HWND) -> isize {
     };
     let fg = match id {
         43 => MINT,
+        47 => match text(c).split_whitespace().next() {
+            Some("Block") => color(0xff9099),
+            Some("Allow") => MINT,
+            Some("Disabled") => MUTED,
+            _ => INK,
+        },
         41 | 42 | 45 | 46 | 48 | 32 | 53..=55 => MUTED,
         50..=52 => STATE.with(|s| {
             let s = s.borrow();

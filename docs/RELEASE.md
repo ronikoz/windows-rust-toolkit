@@ -1,5 +1,9 @@
 # Windows build and release
 
+## Combined evaluation archive
+
+From a clean commit, build the individual candidates first. Run `python scripts/package-toolkit.py toolkit.zip --event event.zip --service services.zip --network network.zip --firewall firewall.zip` with the actual ZIP paths. Check the revision and hashes, test the extracted folder with scripts/test-workspace.py, and publish a separate SHA256SUMS.txt with each archive. Roll back by closing the apps and extracting the previous verified release into a new directory.
+
 Each tool has its own ZIP, tag series and checksum file. Firewall Viewer uses firewall-v0.1.0-rc.1. Event Viewer retains v0.1.0-rc.4. Existing releases are immutable by convention. Do not reuse tags or attach a newer binary to an older release.
 
 ## Continuous checks

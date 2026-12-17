@@ -48,3 +48,8 @@ jobs:
       - name: Verify network package
         shell: pwsh
         run: python firewall/package-preview.py "$env:RUNNER_TEMP/network.zip" --release --network
+      - name: Verify combined toolkit
+        shell: pwsh
+        run: |
+          $event = (Get-Item "$env:RUNNER_TEMP/event-archives/*.zip").FullName
+          python scripts/package-toolkit.py "$env:RUNNER_TEMP/toolkit.zip" --event $event --firewall "$env:RUNNER_TEMP/firewall.zip" --service "$env:RUNNER_TEMP/services.zip" --network "$env:RUNNER_TEMP/network.zip"

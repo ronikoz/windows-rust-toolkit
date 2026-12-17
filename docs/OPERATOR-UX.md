@@ -1,6 +1,6 @@
-# Operator interface preview
+# Operator interface
 
-Local development after Network Viewer RC1. The public download guides describe the released builds.
+See the [workspace guide](WORKSPACE.md) for cross-viewer actions.
 
 ## A quick investigation
 

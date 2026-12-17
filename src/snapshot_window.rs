@@ -80,6 +80,16 @@ unsafe fn show(h: HWND) {
         usize::MAX,
         LVNI_SELECTED as isize,
     ) as usize;
+    let status = VIEW.with_borrow(|v| {
+        v.visible
+            .get(i)
+            .and_then(|k| v.all[*k]["state"].as_str())
+            .map(str::to_owned)
+    });
+    let caption = status
+        .as_ref()
+        .map(|s| format!("Selection details    /    {s}"))
+        .unwrap_or_default();
     let (draft, msg) = VIEW.with_borrow(|v| {
         (
             v.ticket,
@@ -105,7 +115,7 @@ unsafe fn show(h: HWND) {
         } else if msg.is_empty() {
             "No selection"
         } else {
-            "Selection details"
+            &caption
         },
     );
     set(GetDlgItem(h, 31), &msg);
@@ -177,7 +187,42 @@ unsafe fn filter(h: HWND) {
     show(h);
 }
 // All HWND operations run on the UI thread. Never hold a View borrow across a message send.
+
+unsafe fn link_hint(h: HWND) -> desk::Hint {
+    let idx = desk::selected(h);
+    VIEW.with_borrow(|v| {
+        let Some(row) = v.visible.get(idx).and_then(|i| v.all.get(*i)) else {
+            return desk::Hint::default();
+        };
+        desk::Hint {
+            pid: row["pid"].as_u64().and_then(|p| u32::try_from(p).ok()),
+            port: row["local_port"]
+                .as_u64()
+                .and_then(|p| u16::try_from(p).ok()),
+            term: row["name"]
+                .as_str()
+                .or(row["process"].as_str())
+                .unwrap_or_default()
+                .to_owned(),
+        }
+    })
+}
 unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
+    if let Some(result) = desk::handle(
+        h,
+        m,
+        w,
+        l,
+        if TITLE.starts_with("Network") {
+            desk::NETWORK
+        } else {
+            desk::SERVICE
+        },
+        theme::dark(),
+        link_hint,
+    ) {
+        return result;
+    }
     match m {
         WM_CREATE => {
             child(h, 1, "STATIC", HEADING, 0, [0; 4]);
@@ -231,23 +276,24 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
             0
         }
         WM_GETMINMAXINFO => {
-            (*(l as *mut MINMAXINFO)).ptMinTrackSize = POINT { x: 760, y: 570 };
+            (*(l as *mut MINMAXINFO)).ptMinTrackSize = POINT { x: 836, y: 570 };
             0
         }
         WM_SIZE => {
-            let width = (l as i32 & 65535) - 40;
+            let width = (l as i32 & 65535) - 40 - desk::RAIL;
             let bottom = (l as i32 >> 16) - 18;
             for i in 0..4 {
                 let col = (width + 6) / 4;
                 MoveWindow(
                     GetDlgItem(h, 40 + i),
-                    20 + i * col,
+                    20 + desk::RAIL + i * col,
                     104,
                     (col - 6).max(1),
                     33,
                     1,
                 );
             }
+            let y = desk::split(h, 20 + desk::RAIL, width, 169, bottom - 187, bottom);
             for (id, x, y, cx, cy) in [
                 (1, 20, 12, width - 340, 26),
                 (2, width - 310, 16, 166, 22),
@@ -257,12 +303,19 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
                 (6, width - 187, 66, 94, 31),
                 (7, width - 84, 66, 104, 31),
                 (32, 20, 145, width, 22),
-                (30, 20, 169, width, bottom - 356),
-                (33, 20, bottom - 171, width - 170, 23),
-                (12, width - 130, bottom - 177, 150, 30),
-                (31, 20, bottom - 139, width, 139),
+                (30, 20, 169, width, y - 169),
+                (33, 20, y + 16, width - 170, 23),
+                (12, width - 130, y + 10, 150, 30),
+                (31, 20, y + 48, width, bottom - y - 48),
             ] {
-                MoveWindow(GetDlgItem(h, id), x, y, cx.max(1), cy.max(1), 1);
+                MoveWindow(
+                    GetDlgItem(h, id),
+                    x + desk::RAIL,
+                    y,
+                    cx.max(1),
+                    cy.max(1),
+                    1,
+                );
             }
             0
         }
@@ -356,6 +409,38 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
         }
         WM_NOTIFY if l != 0 && (*(l as *const NMHDR)).idFrom == 30 => {
             match (*(l as *const NMHDR)).code {
+                NM_CUSTOMDRAW if theme::dark() => {
+                    let d = &*(l as *const NMCUSTOMDRAW);
+                    match d.dwDrawStage {
+                        CDDS_PREPAINT => return CDRF_NOTIFYITEMDRAW as isize,
+                        CDDS_ITEMPREPAINT => return CDRF_NOTIFYSUBITEMDRAW as isize,
+                        stage if stage == CDDS_ITEMPREPAINT | CDDS_SUBITEM => {
+                            let row = l as *mut NMLVCUSTOMDRAW;
+                            let column = if TITLE.starts_with("Network") { 2 } else { 1 };
+                            if (*row).iSubItem == column && d.uItemState & CDIS_SELECTED == 0 {
+                                (*row).clrText = VIEW.with_borrow(|v| {
+                                    match v
+                                        .visible
+                                        .get(d.dwItemSpec)
+                                        .and_then(|i| v.all[*i]["state"].as_str())
+                                    {
+                                        Some("Established" | "Running") => theme::MINT,
+                                        Some("Listen" | "Bound") => theme::color(0x99c5ff),
+                                        Some(
+                                            "Stopped" | "CloseWait" | "SynSent" | "Start Pending"
+                                            | "Stop Pending",
+                                        ) => theme::color(0xffc575),
+                                        Some("TimeWait" | "Closed") => theme::MUTED,
+                                        _ => theme::INK,
+                                    }
+                                });
+                            } else {
+                                (*row).clrText = theme::INK;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
                 LVN_GETDISPINFOW => {
                     let item = &(*(l as *const NMLVDISPINFOW)).item;
                     VIEW.with_borrow(|v| {
@@ -390,6 +475,18 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
             SetTextColor(
                 dc,
                 match id {
+                    33 => VIEW.with_borrow(|v| {
+                        let i = desk::selected(h);
+                        match v.visible.get(i).and_then(|k| v.all[*k]["state"].as_str()) {
+                            Some("Listen" | "Bound") => theme::color(0x99c5ff),
+                            Some("Established" | "Running") => theme::MINT,
+                            Some(
+                                "Stopped" | "CloseWait" | "SynSent" | "Start Pending"
+                                | "Stop Pending",
+                            ) => theme::color(0xffc575),
+                            _ => theme::INK,
+                        }
+                    }),
                     1 => theme::MINT,
                     2 | 32 => theme::MUTED,
                     _ => theme::INK,

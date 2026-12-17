@@ -93,7 +93,35 @@ fn cell(row: &Value, col: usize, local: bool) -> String {
         v => v.to_string(),
     }
 }
+
+unsafe fn link_hint(h: HWND) -> desk::Hint {
+    let i = desk::selected(h);
+    STATE.with_borrow(|s| {
+        let Some((r, _)) = s.frozen.as_ref().unwrap_or(&s.rows).get(i) else {
+            return desk::Hint::default();
+        };
+        let pid = r["xml"].as_str().and_then(|xml| {
+            let doc = roxmltree::Document::parse(xml).ok()?;
+            let sys = doc
+                .root_element()
+                .children()
+                .find(|n| n.has_tag_name("System"))?;
+            sys.children()
+                .find(|n| n.has_tag_name("Execution"))?
+                .attribute("ProcessID")?
+                .parse::<u32>()
+                .ok()
+        });
+        desk::Hint {
+            pid,
+            ..Default::default()
+        }
+    })
+}
 unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
+    if let Some(result) = desk::handle(h, m, w, l, desk::EVENT, view::dark(), link_hint) {
+        return result;
+    }
     match m {
         WM_CREATE => {
             if SetTimer(h, 1, 15, None) == 0 {
@@ -105,7 +133,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
         }
         WM_GETMINMAXINFO => {
             let info = &mut *(l as *mut MINMAXINFO);
-            info.ptMinTrackSize = POINT { x: 700, y: 650 };
+            info.ptMinTrackSize = POINT { x: 776, y: 650 };
             0
         }
         WM_SIZE if w != SIZE_MINIMIZED as usize => {
@@ -371,6 +399,31 @@ unsafe fn details(h: HWND) {
         None
     });
     if let Some(info) = info {
+        let heading = STATE.with_borrow(|s| {
+            if s.ticket {
+                return "Draft • Ctrl+C to copy".to_owned();
+            }
+            let level = s
+                .frozen
+                .as_ref()
+                .unwrap_or(&s.rows)
+                .get(index)
+                .and_then(|r| r.0["level"].as_u64());
+            let label = match level {
+                Some(1) => "Critical",
+                Some(2) => "Error",
+                Some(3) => "Warning",
+                Some(4) => "Information",
+                _ => "Details",
+            };
+            let mode = if s.hide_xml {
+                "Message"
+            } else {
+                "Message and XML"
+            };
+            format!("{label}   /   {mode}   •   F1 help")
+        });
+        set(ctl(h, 121), &heading);
         set(ctl(h, DETAIL), &info.replace('\0', "␀"));
     }
 }

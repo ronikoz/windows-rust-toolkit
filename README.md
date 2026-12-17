@@ -6,20 +6,24 @@ Four portable, read-only Windows tools by [Ron Kozach](https://github.com/roniko
 
 ## Download for Windows x64
 
+**[Download all four viewers together](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-rc.1/Windows-Rust-Toolkit-v0.1.0-rc.1-windows-x64-unsigned.zip)** · [SHA-256](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-rc.1/SHA256SUMS.txt)
+
+Choose the bundle to follow a finding between tools. For one task, pick a standalone download below.
+
 | What do you need to find out? | Portable ZIP | Checksum | Open after extraction |
 |---|---|---|---|
-| Which process is listening on this port? | [Network Viewer RC1](https://github.com/ronikoz/windows-rust-toolkit/releases/download/network-v0.1.0-rc.1/Network-Viewer-v0.1.0-rc.1-windows-x64-unsigned.zip) | [SHA-256](https://github.com/ronikoz/windows-rust-toolkit/releases/download/network-v0.1.0-rc.1/SHA256SUMS.txt) | <code>network-viewer.exe</code> |
-| Is the service running? What does it depend on? | [Service Viewer RC1](https://github.com/ronikoz/windows-rust-toolkit/releases/download/service-v0.1.0-rc.1/Service-Viewer-v0.1.0-rc.1-windows-x64-unsigned.zip) | [SHA-256](https://github.com/ronikoz/windows-rust-toolkit/releases/download/service-v0.1.0-rc.1/SHA256SUMS.txt) | <code>service-viewer.exe</code> |
-| Which rules mention this application or port? | [Firewall Viewer RC2](https://github.com/ronikoz/windows-rust-toolkit/releases/download/firewall-v0.1.0-rc.2/Firewall-Viewer-v0.1.0-rc.2-windows-x64-unsigned.zip) | [SHA-256](https://github.com/ronikoz/windows-rust-toolkit/releases/download/firewall-v0.1.0-rc.2/SHA256SUMS.txt) | <code>firewall-viewer.exe</code> |
-| When did this error occur? Did it repeat? | [Event Viewer RC5](https://github.com/ronikoz/windows-rust-toolkit/releases/download/v0.1.0-rc.5/Event-Viewer-v0.1.0-rc.5-windows-x64-unsigned.zip) | [SHA-256](https://github.com/ronikoz/windows-rust-toolkit/releases/download/v0.1.0-rc.5/SHA256SUMS.txt) | <code>event-viewer.exe</code> |
+| Which process is listening on this port? | [Network Viewer RC2](https://github.com/ronikoz/windows-rust-toolkit/releases/download/network-v0.1.0-rc.2/Network-Viewer-v0.1.0-rc.2-windows-x64-unsigned.zip) | [SHA-256](https://github.com/ronikoz/windows-rust-toolkit/releases/download/network-v0.1.0-rc.2/SHA256SUMS.txt) | <code>network-viewer.exe</code> |
+| Is the service running? What does it depend on? | [Service Viewer RC2](https://github.com/ronikoz/windows-rust-toolkit/releases/download/service-v0.1.0-rc.2/Service-Viewer-v0.1.0-rc.2-windows-x64-unsigned.zip) | [SHA-256](https://github.com/ronikoz/windows-rust-toolkit/releases/download/service-v0.1.0-rc.2/SHA256SUMS.txt) | <code>service-viewer.exe</code> |
+| Which rules mention this application or port? | [Firewall Viewer RC3](https://github.com/ronikoz/windows-rust-toolkit/releases/download/firewall-v0.1.0-rc.3/Firewall-Viewer-v0.1.0-rc.3-windows-x64-unsigned.zip) | [SHA-256](https://github.com/ronikoz/windows-rust-toolkit/releases/download/firewall-v0.1.0-rc.3/SHA256SUMS.txt) | <code>firewall-viewer.exe</code> |
+| When did this error occur? Did it repeat? | [Event Viewer RC6](https://github.com/ronikoz/windows-rust-toolkit/releases/download/v0.1.0-rc.6/Event-Viewer-v0.1.0-rc.6-windows-x64-unsigned.zip) | [SHA-256](https://github.com/ronikoz/windows-rust-toolkit/releases/download/v0.1.0-rc.6/SHA256SUMS.txt) | <code>event-viewer.exe</code> |
 
 > **Unsigned prereleases for evaluation.** If Windows or your organization blocks a download or launch, leave protection enabled and request an IT review. No installer, driver, service, database or cloud account is required.
 
-### Verify and open one tool
+### Verify and open a download
 
-1. Download the ZIP and SHA-256 file from the **same row**. Each release has its own SHA256SUMS.txt. Keep the pair in a separate folder.
+1. Download the ZIP and SHA-256 file from the **same release**. Each release has its own SHA256SUMS.txt. Keep the pair in a separate folder.
 2. In that folder, open PowerShell and run the command below. Compare the complete hash with the matching filename in SHA256SUMS.txt. Stop if they differ. A checksum verifies integrity but cannot authenticate the publisher.
-3. Right-click the ZIP, choose **Extract All**, then open the executable listed above. Files named **snapshot** or **poc** are optional command-line tools.
+3. Right-click the ZIP, choose **Extract All** into a new folder only trusted users can modify, then open the executable listed above. Files named **snapshot** or **poc** are optional command-line tools.
 
 ~~~powershell
 Get-FileHash .\*-windows-x64-unsigned.zip -Algorithm SHA256
@@ -28,6 +32,21 @@ Get-FileHash .\*-windows-x64-unsigned.zip -Algorithm SHA256
 The walkthroughs below use fictional data. Each shows a separate point in an investigation.
 
 ---
+
+## Follow a finding across viewers
+
+1. Select a row. The details pane shows the evidence behind it. Drag the divider to make more room. Status text stays visible alongside color cues.
+2. Press **Ctrl+K** or use the left rail. Type part of an action, use the arrow keys and press **Enter**. **Esc** closes the menu. Search for **inspector** to adjust or reset its size without a mouse.
+
+![Network Viewer command menu with actions and shortcuts](docs/guide/palette.png)
+
+3. Try **Network Viewer → Firewall Viewer** on a listener. For local port 8443, check that the prompt shows the expected executable in your extracted folder and `L:8443`. Approve only if you trust both. The new window checks local policy. Review profiles and direction before drawing conclusions.
+
+![Network listeners with extra space for selected endpoint details](docs/guide/inspector.png)
+
+**A match is a lead.** Service and Network can search by PID. In Event Viewer, choose the channel and time range, then run the prefilled query. `PID:4132` matches the process that wrote an event. It may differ from the affected application. Windows reuses PIDs, so compare names and timestamps too.
+
+The tools pass a search term on the command line, visible to local process inspection. With no useful hint the destination can open unfiltered. For missing companions, extract the complete toolkit in a fresh folder. [Read how handoffs work](docs/WORKSPACE.md).
 
 ## Network Viewer
 
@@ -56,9 +75,9 @@ A dash means no peer is shown. **Unavailable** means the app could not establish
 
 **The sync job stopped. Is its service running?** Open Service Viewer, press **Ctrl+F** and type the service name from the incident. Try **EventLog** for a local example. Press **F5** for a fresh snapshot.
 
-![Fictional Atlas Sync service stopped with Manual startup. Its dependency Atlas Queue is running.](docs/guide/services.png)
+![Fictional Atlas Sync service stopped with automatic startup. Its dependency Atlas Queue is running.](docs/guide/services.png)
 
-In this fictional example, Atlas Sync is **Stopped** and its dependency Atlas Queue is **Running**. Manual services may stop when idle. Check the incident time in **Event Viewer → System** and look for **Service Control Manager** events. Select **Ticket draft**, press **Ctrl+C** and add the verified times and record IDs before sharing.
+In this fictional example, Atlas Sync is **Stopped** and its dependency Atlas Queue is **Running**. Automatic startup alone does not tell you why it stopped. Check the incident time in **Event Viewer → System** and look for **Service Control Manager** events. Select **Ticket draft**, press **Ctrl+C** and add the verified times and record IDs before sharing.
 
 Windows can hide entire services or individual fields. A dash under PID means no reliable process ID was available. Several services can share a PID. [CLI and field reference](docs/SERVICE-SNAPSHOT.md).
 
@@ -78,7 +97,7 @@ Open Firewall Viewer. Look for **Active** in the three cards at the top. Here, *
 
 ### 2. Narrow the list and check both rows
 
-Choose **Inbound** because this PC receives the connection. Press **Ctrl+F**, enter `Atlas`, then type `8443` in **Explicit port**. Look at **Enabled**, **Profiles** and **Local port** together.
+Choose **Inbound** because this PC receives the connection. Press **Ctrl+F**, type `L:8443` in **Explicit port**. Look at **Enabled**, **Profiles** and **Local port** together.
 
 ![Two inbound Atlas rules mention 8443. The Private allow rule is enabled and the Public block rule is disabled.](docs/guide/port.png)
 

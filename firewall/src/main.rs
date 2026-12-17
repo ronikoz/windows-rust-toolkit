@@ -268,6 +268,22 @@ unsafe fn details(h: HWND) {
             "Select a rule.".into()
         }
     });
+    let caption = STATE.with_borrow(|s| {
+        if s.draft {
+            return "Draft • Ctrl+C to copy";
+        }
+        let row = s
+            .snapshot
+            .as_ref()
+            .and_then(|snap| s.rows.get(idx).and_then(|k| snap.rules.get(*k)));
+        match row {
+            Some(r) if r.enabled == Some(false) => "Disabled   /   Rule details",
+            Some(r) if r.action == "Block" => "Block   /   Rule details",
+            Some(r) if r.action == "Allow" => "Allow   /   Rule details",
+            _ => "Rule details",
+        }
+    });
+    set(ctl(h, 47), caption);
     set(ctl(h, 31), body.as_deref().unwrap_or(&fallback));
 }
 unsafe fn command(h: HWND, id: i32) {
@@ -314,7 +330,38 @@ unsafe fn command(h: HWND, id: i32) {
         _ => (),
     }
 }
+
+unsafe fn link_hint(h: HWND) -> desk::Hint {
+    let idx = desk::selected(h);
+    STATE.with_borrow(|s| {
+        let Some(rule) = s
+            .snapshot
+            .as_ref()
+            .and_then(|snap| s.rows.get(idx).and_then(|i| snap.rules.get(*i)))
+        else {
+            return desk::Hint::default();
+        };
+        let term = if !matches!(rule.service.as_str(), "" | "*" | "—" | "Any") {
+            rule.service.clone()
+        } else {
+            rule.program
+                .rsplit('\\')
+                .next()
+                .filter(|v| v.to_ascii_lowercase().ends_with(".exe"))
+                .unwrap_or("")
+                .to_owned()
+        };
+        desk::Hint {
+            term,
+            port: rule.local_ports.parse().ok(),
+            ..Default::default()
+        }
+    })
+}
 unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
+    if let Some(result) = desk::handle(h, m, w, l, desk::FIREWALL, view::dark(), link_hint) {
+        return result;
+    }
     match m {
         WM_CREATE => {
             view::init(h);
@@ -322,7 +369,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
         }
         WM_TIMER => tick(h),
         WM_GETMINMAXINFO => {
-            (*(l as *mut MINMAXINFO)).ptMinTrackSize = POINT { x: 860, y: 640 };
+            (*(l as *mut MINMAXINFO)).ptMinTrackSize = POINT { x: 936, y: 640 };
         }
         WM_SIZE if w != SIZE_MINIMIZED as usize => {
             view::layout(h, (l & 65535) as i32, ((l >> 16) & 65535) as i32)

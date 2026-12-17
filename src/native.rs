@@ -1,3 +1,5 @@
+#[path = "desk.rs"]
+pub mod desk;
 pub use std::{
     mem::zeroed,
     ptr::{null, null_mut},
@@ -32,7 +34,7 @@ pub unsafe fn child(
         0,
         wide(class).as_ptr(),
         wide(label).as_ptr(),
-        WS_CHILD | WS_VISIBLE | style,
+        WS_CHILD | WS_CLIPSIBLINGS | WS_VISIBLE | style,
         x,
         y,
         w,
@@ -138,7 +140,7 @@ pub unsafe fn run_native(
         WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
         CW_USEDEFAULT,
         CW_USEDEFAULT,
-        1120,
+        1240,
         750,
         null_mut(),
         null_mut(),
@@ -148,6 +150,7 @@ pub unsafe fn run_native(
     if h.is_null() {
         return Err(std::io::Error::last_os_error());
     }
+    desk::startup(h);
     ShowWindow(h, SW_SHOWNOACTIVATE);
     let mut msg: MSG = zeroed();
     loop {
@@ -156,7 +159,7 @@ pub unsafe fn run_native(
             0 => break,
             _ => {}
         }
-        if msg.message == WM_KEYDOWN && shortcut(h, &msg) {
+        if desk::key(h, &msg) || (msg.message == WM_KEYDOWN && shortcut(h, &msg)) {
             continue;
         }
         if IsDialogMessageW(h, &msg) == 0 {

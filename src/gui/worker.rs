@@ -81,12 +81,19 @@ impl Task {
                 ));
             }
         }
+        let term = q.term.to_lowercase();
+        let term = if let Some(pid) = term.strip_prefix("pid:") {
+            predicates.push(format!("Execution[@ProcessID={}]", pid.parse::<u32>()?));
+            String::new()
+        } else {
+            term
+        };
         let xpath = if predicates.is_empty() {
             "*".into()
         } else {
             format!("*[System[{}]]", predicates.join(" and "))
         };
-        let term = q.term.to_lowercase();
+
         let mut last = None;
         let mut count = 0usize;
         let mut scanned = 0usize;

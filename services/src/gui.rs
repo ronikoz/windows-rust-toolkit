@@ -30,6 +30,11 @@ const HEADERS: &[(&str, i32)] = &[
     ("Service name", 300),
 ];
 fn matches_query(r: &Value, q: &str) -> bool {
+    if let Some(id) = q.strip_prefix("pid:") {
+        return id
+            .parse::<u32>()
+            .is_ok_and(|n| n != 0 && r["pid"].as_u64() == Some(n.into()));
+    }
     let line = (0..5)
         .map(|i| field(r, i))
         .collect::<Vec<_>>()

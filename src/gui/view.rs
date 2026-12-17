@@ -133,6 +133,10 @@ pub unsafe fn erase(h: HWND, dc: HDC) {
     let mut rect = zeroed();
     GetClientRect(h, &mut rect);
     FillRect(dc, &rect, brush(dc, BASE));
+    let saved = SaveDC(dc);
+    SetViewportOrgEx(dc, desk::RAIL, 0, null_mut());
+    rect.right -= desk::RAIL;
+    FillRect(dc, &rect, brush(dc, BASE));
     let rail = sidebar(rect.right);
     let mut side = rect;
     side.right = rail;
@@ -218,6 +222,7 @@ pub unsafe fn erase(h: HWND, dc: HDC) {
         },
         brush(dc, EDGE),
     );
+    RestoreDC(dc, saved);
 }
 pub unsafe fn colors(dc: HDC, control: HWND, msg: u32) -> isize {
     let id = GetDlgCtrlID(control);
@@ -234,7 +239,13 @@ pub unsafe fn colors(dc: HDC, control: HWND, msg: u32) -> isize {
         dc,
         match id {
             134 | 138 => MINT,
-            120 | 121 | 130 | 133 | 135 | DETAIL => INK,
+            121 => match text(control).split_whitespace().next() {
+                Some("Critical" | "Error") => color(0xff9099),
+                Some("Warning") => color(0xffc575),
+                Some("Information") => color(0x99c5ff),
+                _ => INK,
+            },
+            120 | 130 | 133 | 135 | DETAIL => INK,
             _ if field => INK,
             _ => MUTED,
         },
@@ -510,6 +521,7 @@ unsafe fn button(draw: &NMCUSTOMDRAW, id: i32) {
 }
 
 pub unsafe fn layout(h: HWND, cw: i32, ch: i32) {
+    let cw = cw - desk::RAIL;
     if cw < 1 || ch < 1 {
         return;
     }
@@ -521,7 +533,7 @@ pub unsafe fn layout(h: HWND, cw: i32, ch: i32) {
     let place = |id, x, y, w, height| {
         let c = ctl(h, id);
         if w > 0 && height > 0 {
-            MoveWindow(c, x, y, w, height, 1);
+            MoveWindow(c, x + desk::RAIL, y, w, height, 1);
             ShowWindow(c, SW_SHOWNA);
         } else {
             ShowWindow(c, SW_HIDE);
@@ -587,6 +599,7 @@ pub unsafe fn layout(h: HWND, cw: i32, ch: i32) {
     place(STATUS, left, ch - 42, width - 89, 42);
     place(138, right - 73, ch - 31, 73, 22);
     if !d.started {
+        hide(211);
         for id in [
             12, 13, 15, 18, 19, 24, 25, 26, 27, 28, 29, 120, 121, LIST, DETAIL,
         ] {
@@ -635,7 +648,14 @@ pub unsafe fn layout(h: HWND, cw: i32, ch: i32) {
         }
         y += 41;
         let bottom = ch - 57;
-        let split = y + ((bottom - y) * 59 / 100).max(73);
+        let split = desk::split(
+            h,
+            left + desk::RAIL,
+            width,
+            y,
+            y + ((bottom - y) * 59 / 100).max(73),
+            bottom,
+        );
         place(LIST, left, y, width, split - y);
         let draft = STATE.with(|s| s.borrow().ticket);
         place(
