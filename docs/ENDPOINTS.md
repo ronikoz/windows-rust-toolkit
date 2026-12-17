@@ -30,3 +30,9 @@ The [last source snapshot](https://github.com/ronikoz/windows-rust-toolkit/tree/
 | GPUI → ttf-parser | RUSTSEC-2026-0192 |
 
 The audit listed no fixed upgrades. None of these five crates belonged to a product lockfile. The local security script passed with zero audit warnings. CI runs the same checks, denies warnings on every active lockfile and rejects unreviewed changes to tracked lockfile coverage. Reassess dependencies before reviving any historical probe.
+
+## Packaged regression checks
+
+The isolated desktop runs exposed a test cleanup issue. After refresh, MainWindowHandle could change while the tested window remained open. Network, Service and Firewall tests now verify the original handle's process ID before posting WM_CLOSE. All three suites, keyboard help and Event Viewer passed on rerun with launch redirected to a private desktop. The original tests still require an interactive desktop when run directly.
+
+The packaged comparison matched 2,978 stable endpoint keys and confirmed 17 additional keys with netstat. All 347 visible services matched. Firewall profile and port checks covered 1,044 COM rules. Six dynamic rules were outside that set. Event history, exports and four live IDs passed with no observed drops in that sample.

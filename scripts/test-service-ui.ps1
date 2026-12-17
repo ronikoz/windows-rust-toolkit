@@ -6,6 +6,8 @@ using System;
 using System.Text;
 using System.Runtime.InteropServices;
 public static class ServiceWindow{
+ [DllImport("user32")] public static extern uint GetWindowThreadProcessId(IntPtr h,out uint pid);
+ [DllImport("user32")] public static extern bool PostMessageW(IntPtr h,int msg,IntPtr w,IntPtr l);
  [DllImport("user32")] public static extern IntPtr GetDlgItem(IntPtr h,int id);
  [DllImport("user32",EntryPoint="SendMessageW")] public static extern IntPtr Send(IntPtr h,int m,int w,IntPtr l);
  [DllImport("user32",EntryPoint="SendMessageW",CharSet=CharSet.Unicode)] public static extern IntPtr Read(IntPtr h,int m,int w,StringBuilder l);
@@ -13,6 +15,7 @@ public static class ServiceWindow{
 }
 '@
 $clock=[Diagnostics.Stopwatch]::StartNew()
+$h=[intptr]::Zero
 $p=Start-Process -FilePath $Exe -PassThru
 try{
  function Wait-Policy($condition){
@@ -61,6 +64,16 @@ try{
  Wait-Policy {(Count-Rows) -gt 0}
  'Service GUI passed'
 }finally{
- if(!$p.HasExited){[void]$p.CloseMainWindow();if(!$p.WaitForExit(4000)){$p.Kill();throw 'Window failed to close'}}
+ if(!$p.HasExited){
+    # Process.Refresh can select another top-level window after the last UI action.
+    [uint32]$ownerId=0
+    if($h -ne [intptr]::Zero){
+        [void][ServiceWindow]::GetWindowThreadProcessId($h,[ref]$ownerId)
+        if($ownerId -eq $p.Id){
+            [void][ServiceWindow]::PostMessageW($h,16,[intptr]::Zero,[intptr]::Zero)
+        }
+    }
+    if(!$p.WaitForExit(4000)){$p.Kill();throw 'Window failed to close'}
+ }
  $p.Dispose()
 }
