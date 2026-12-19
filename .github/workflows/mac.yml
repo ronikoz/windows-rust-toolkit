@@ -16,5 +16,20 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
+      - name: Type-check AppKit
+        run: swiftc -typecheck remote/macos/app/Main.swift
       - name: Native Rust engine and concurrent SSH tests
         run: bash remote/macos/verify.sh
+      - name: Build app and test split input on loopback
+        run: |
+          cd remote/macos
+          cargo test --locked --features engines --example remote-ssh
+          bash build-app.sh --test
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: Remote-Manager-macOS
+          retention-days: 14
+          if-no-files-found: error
+          path: |
+            remote/macos/target-ui.*/*.zip
+            remote/macos/target-ui.*/test/split.png

@@ -47,10 +47,7 @@ impl Pool {
         }
         let (tx, rx) = mpsc::sync_channel(128);
         let cancelled = Arc::new(AtomicBool::new(false));
-        let input = Inbox {
-            rx,
-            cancelled: cancelled.clone(),
-        };
+        let input = Inbox::new(rx, cancelled.clone());
         let (output, rx) = mpsc::sync_channel(3);
         let worker = thread::Builder::new()
             .name("session".into())

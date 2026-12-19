@@ -33,6 +33,9 @@ pub struct Inbox {
     pub(crate) cancelled: Arc<AtomicBool>,
 }
 impl Inbox {
+    pub fn new(rx: Receiver<Input>, cancelled: Arc<AtomicBool>) -> Self {
+        Self { rx, cancelled }
+    }
     pub fn try_recv(&self) -> Result<Input, TryRecvError> {
         if self.cancelled.load(Ordering::Acquire) {
             return Err(TryRecvError::Disconnected);

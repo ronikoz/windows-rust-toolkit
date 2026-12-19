@@ -13,7 +13,7 @@ project = root / "remote/macos"
 manifest = tomllib.loads((project / "Cargo.lock").read_text(encoding="utf8"))
 expected = {f"{p['name']}-{p['version']}" for p in manifest["package"] if "source" in p}
 assert expected == {d.name for d in vendor.iterdir() if d.is_dir()}
-files=['LICENSE-APACHE','LICENSE-MIT','remote/demo.json','remote/example.json','remote/experiments/connector-check/prepare.py','remote/src/profiles.rs']+['remote/src/gui/'+n+'.rs' for n in ('ssh_session','rdp_session','transport','search','model','rdp_file')]+['remote/macos/'+n for n in ('Cargo.toml','Cargo.lock','README.md','verify.sh','src/main.rs','src/lib.rs')]
+files=['LICENSE-APACHE','LICENSE-MIT','remote/demo.json','remote/example.json','remote/experiments/connector-check/prepare.py','remote/src/profiles.rs']+['remote/src/gui/'+n+'.rs' for n in ('ssh_session','rdp_session','transport','search','model','rdp_file')]+['remote/macos/'+n for n in ('Cargo.toml','Cargo.lock','README.md','verify.sh','src/main.rs','src/lib.rs','examples/remote-ssh.rs')]
 files.remove("remote/macos/README.md")
 files.append("remote/macos/Run Mac Checks.command")
 files.append("remote/macos/START HERE.txt")
