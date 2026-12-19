@@ -30,6 +30,11 @@ fn area(x: i32, y: i32, w: i32, h: i32) -> RECT {
     }
 }
 unsafe fn round(dc: HDC, r: RECT, radius: i32, color: u32) {
+    if CONTRAST.get() {
+        rect(dc, r, BG);
+        FrameRect(dc, &r, GetSysColorBrush(COLOR_WINDOWTEXT));
+        return;
+    }
     let mut g = null_mut();
     let mut p = null_mut();
     let mut b = null_mut();
@@ -138,7 +143,8 @@ impl Painter {
         }
         let x = 10 + p[1].parse::<i32>().unwrap_or(0).clamp(0, 8) * 12;
         if selected {
-            self.pill([1, 2, w - 2, 35], 8, ACTIVE)
+            self.pill([1, 2, w - 2, 35], 5, ACTIVE);
+            self.pill([1, 8, 3, 23], 1, ACCENT);
         }
         if p.len() == 4 {
             self.icon(
@@ -151,7 +157,7 @@ impl Painter {
                 10,
                 MUTED,
             );
-            self.icon([x + 12, 0, 24, 39], "\u{e8b7}", 17, 0xffbb81);
+            self.icon([x + 12, 0, 24, 39], "\u{e8b7}", 17, LILAC);
             self.write(
                 [x + 43, 0, w - x - 82, 39],
                 p[2].rsplit('/').next().unwrap_or(""),
@@ -200,11 +206,7 @@ impl Painter {
         } else if primary {
             ACCENT
         } else if active {
-            if filter {
-                0x55443b
-            } else {
-                ACTIVE
-            }
+            ACTIVE
         } else if filter {
             PANEL
         } else if is_tab || is_close || id == NEXT {
@@ -216,12 +218,17 @@ impl Painter {
             MUTED
         } else if id == REMOVE {
             GOLD
+        } else if primary && !down {
+            BG
         } else if primary || active || !filter && !is_tab && !is_close {
             WHITE
         } else {
             MUTED
         };
-        self.pill([0, 0, w, b], 8, bg);
+        self.pill([0, 0, w, b], 5, bg);
+        if active && (filter || is_tab) {
+            self.pill([6, b - 3, w - 12, 3], 1, ACCENT);
+        }
         if is_tab {
             let ssh = s.starts_with("SSH ");
             self.icon(
@@ -239,7 +246,7 @@ impl Painter {
             self.icon([7, 0, 25, b], "\u{e9e9}", 15, LILAC);
             self.write([32, 0, w - 36, b], s, font, fg, DT_CENTER);
         } else if id == ADD {
-            self.icon([8, 0, 27, b], "\u{e710}", 14, WHITE);
+            self.icon([8, 0, 27, b], "\u{e710}", 14, fg);
             self.write([30, 0, w - 40, b], s, font, fg, DT_CENTER);
         } else {
             self.write([0, 0, w, b], s, font, fg, DT_CENTER);
@@ -247,8 +254,8 @@ impl Painter {
     }
     unsafe fn brand(&self) {
         let f = Face::new(self.h, "Segoe UI", 19, 650);
-        self.pill([1, 6, 35, 35], 10, ACCENT);
-        self.icon([1, 6, 35, 35], "\u{e8af}", 20, WHITE);
+        self.pill([1, 6, 35, 35], 7, ACCENT);
+        self.icon([1, 6, 35, 35], "\u{e8af}", 20, BG);
         self.write([48, 0, self.w - 48, 47], "Remote Manager", f.0, WHITE, 0);
     }
     unsafe fn canvas(
@@ -316,7 +323,7 @@ impl Painter {
                 self.pill([w - 238, 6, 103, 27], 13, 0x203248);
                 self.write([w - 238, 6, 103, 27], "Production", tag.0, GOLD, DT_CENTER)
             }
-            self.pill([w - 126, 6, 126, 27], 13, 0x41372a);
+            self.pill([w - 126, 6, 126, 27], 13, PANEL);
             self.write(
                 [w - 126, 6, 126, 27],
                 state.unwrap_or("Offline preview"),
@@ -326,8 +333,8 @@ impl Painter {
             );
         }
         let bottom = b - if advanced { 53 } else { 7 };
-        self.pill([0, 82, w, bottom - 82], 15, 0x493a31);
-        self.pill([1, 83, w - 2, bottom - 84], 14, 0x201712);
+        self.pill([0, 82, w, bottom - 82], 8, FIELD);
+        self.pill([1, 83, w - 2, bottom - 84], 7, PANEL);
         let l = 2;
         let top = 84;
         let width = w - 4;
@@ -389,7 +396,7 @@ impl Painter {
     unsafe fn terminal(&self, top: i32, bottom: i32, small: HFONT) {
         let w = self.w;
         let mono = Face::new(self.h, "Consolas", 16, 400);
-        rect(self.dc, self.r(0, top, w, bottom - top), 0x19120f);
+        rect(self.dc, self.r(0, top, w, bottom - top), BG);
         rect(self.dc, self.r(0, top, w, 40), PANEL);
         self.icon([14, top, 24, 40], "\u{e756}", 16, MINT);
         self.write([45, top, w - 210, 40], "SSH terminal", small, WHITE, 0);
@@ -433,7 +440,11 @@ impl Painter {
     }
     unsafe fn desktop(&self, top: i32, bottom: i32, tag: HFONT) {
         let w = self.w;
-        wallpaper::paint(self.dc, self.r(0, top, w, bottom - top));
+        if CONTRAST.get() {
+            rect(self.dc, self.r(0, top, w, bottom - top), BG);
+        } else {
+            wallpaper::paint(self.dc, self.r(0, top, w, bottom - top));
+        }
         let clock = Face::new(self.h, "Segoe UI Light", 54, 300);
         let y = top + ((bottom - top) / 7).clamp(12, 75);
         self.write([0, y, w, 67], "09:41", clock.0, WHITE, DT_CENTER);
@@ -447,7 +458,7 @@ impl Painter {
             self.write([6, y + 42, 84, 21], title, tag, WHITE, DT_CENTER);
         }
         let y = bottom - 47;
-        rect(self.dc, self.r(0, y, w, 48), 0x2b211e);
+        rect(self.dc, self.r(0, y, w, 48), PANEL);
         for (i, (symbol, c)) in [
             ("\u{e782}", 0xffb661),
             ("\u{e721}", WHITE),
@@ -571,7 +582,7 @@ pub unsafe fn base(h: HWND) {
         scale(h, SIDE - 32),
         scale(h, 38),
     );
-    round(dc, frame, scale(h, 9), FIELD);
+    round(dc, frame, scale(h, 5), FIELD);
     let p = Painter { h, dc, w: 0, b: 0 };
     let key = Face::new(h, "Segoe UI", 12, 500);
     p.write([SIDE - 74, 69, 53, 38], "Ctrl+K", key.0, MUTED, DT_CENTER);

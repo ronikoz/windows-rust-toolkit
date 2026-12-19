@@ -8,9 +8,8 @@ fn main() -> std::io::Result<()> {
 }
 use network_viewer::snapshot;
 const TITLE: &str = "Network Viewer    /    Windows Rust Toolkit";
-const HEADING: &str = "Network Viewer    /    Local computer";
-const SEARCH: &str =
-    "Search process, address or state    •    Try TCP Listen, L:443, R:443 or PID:1234";
+const HEADING: &str = "Network Viewer   ·   Local";
+const SEARCH: &str = "Search process, address or state     ·     L:443   R:443   PID:1234";
 const LIST_NAME: &str = "endpoints";
 const VIEWS: [&str; 4] = ["All", "Listeners", "Established", "UDP"];
 fn in_view(r: &Value, i: usize) -> bool {

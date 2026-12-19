@@ -254,13 +254,13 @@ pub unsafe fn draw(h: HWND, l: isize) -> isize {
     let bg = if rail { RAIL } else { BASE };
     let hot = d.uItemState & (CDIS_HOT | CDIS_SELECTED) != 0;
     let fill = match () {
-        _ if id == 10 => MINT,
-        _ if active => color(0x1b3935),
+        _ if id == 10 => primary_fill(d.uItemState),
+        _ if active => ACTIVE,
         _ if hot => EDGE,
         _ if rail => RAIL,
         _ => PANEL,
     };
-    let fg = if id == 10 {
+    let fg = if id == 10 && d.uItemState & CDIS_DISABLED == 0 {
         BASE
     } else if active {
         MINT
@@ -279,8 +279,11 @@ pub unsafe fn draw(h: HWND, l: isize) -> isize {
         } else {
             fill
         },
-        12,
+        8,
     );
+    if active {
+        indicator(dc, d.rc);
+    }
     if rail {
         let glyph = match id {
             20 => "\u{e8fd}",
@@ -300,7 +303,7 @@ pub unsafe fn draw(h: HWND, l: isize) -> isize {
             ..d.rc
         },
         &text(d.hdr.hwndFrom),
-        if id == 10 { 2 } else { 0 },
+        if id == 10 || active { 2 } else { 0 },
         fg,
         if rail { DT_LEFT } else { DT_CENTER },
     );
@@ -322,7 +325,7 @@ unsafe extern "system" fn header(
         {
             let d = &*(l as *const NMCUSTOMDRAW);
             if d.dwDrawStage == CDDS_PREPAINT {
-                FillRect(d.hdc, &d.rc, brush(d.hdc, EDGE));
+                FillRect(d.hdc, &d.rc, brush(d.hdc, HEADER));
                 return CDRF_NOTIFYITEMDRAW as isize;
             }
             if d.dwDrawStage == CDDS_ITEMPREPAINT {
@@ -334,7 +337,7 @@ unsafe extern "system" fn header(
                         _ => "",
                     };
                     let save = SaveDC(d.hdc);
-                    FillRect(d.hdc, &d.rc, brush(d.hdc, EDGE));
+                    FillRect(d.hdc, &d.rc, brush(d.hdc, HEADER));
                     label(
                         d.hdc,
                         RECT {
@@ -343,7 +346,7 @@ unsafe extern "system" fn header(
                         },
                         &format!("{name}{arrow}"),
                         2,
-                        INK,
+                        if arrow.is_empty() { INK } else { MINT },
                         DT_LEFT,
                     );
                     RestoreDC(d.hdc, save);

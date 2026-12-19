@@ -266,7 +266,7 @@ pub unsafe fn draw(h: HWND, l: isize) -> isize {
                     (*row).clrTextBk = if draw.dwItemSpec.is_multiple_of(2) {
                         PANEL
                     } else {
-                        color(0x171c23)
+                        RAIL
                     };
                     (*row).clrText = INK;
                 }
@@ -327,7 +327,9 @@ unsafe fn button(draw: &NMCUSTOMDRAW, id: i32) {
     let nav = matches!(id, 10 | 17 | 20 | 40..=44 | 50);
     let active = id == 40 + d.active as i32 || (id == 45 && d.advanced);
     let primary = id == 11;
-    let fg = if matches!(id, 26..=28) {
+    let fg = if draw.uItemState & CDIS_DISABLED != 0 {
+        MUTED
+    } else if matches!(id, 26..=28) {
         match id {
             26 => color(0xff94b4),
             27 => color(0xff998e),
@@ -341,19 +343,13 @@ unsafe fn button(draw: &NMCUSTOMDRAW, id: i32) {
         INK
     };
     let bg = if primary {
-        if pressed {
-            color(0x41b69e)
-        } else if hot {
-            color(0x9bf1da)
-        } else {
-            MINT
-        }
+        primary_fill(draw.uItemState)
     } else if pressed {
-        color(0x333e4b)
+        EDGE
     } else if active {
-        color(0x1b3935)
+        ACTIVE
     } else if hot {
-        color(0x28313c)
+        HEADER
     } else if matches!(id, 26..=28) {
         match id {
             26 => color(0x371f30),
@@ -377,7 +373,10 @@ unsafe fn button(draw: &NMCUSTOMDRAW, id: i32) {
     } else {
         EDGE
     };
-    rounded(dc, r, bg, edge, 14);
+    rounded(dc, r, bg, edge, 8);
+    if nav && active {
+        indicator(dc, r);
+    }
     let title = text(draw.hdr.hwndFrom).replace('&', "");
     let icon = match id {
         40 => "\u{e71d}",
@@ -415,7 +414,7 @@ unsafe fn button(draw: &NMCUSTOMDRAW, id: i32) {
                 ..r
             },
             &title,
-            0,
+            if active { 2 } else { 0 },
             fg,
             DT_LEFT,
         );
@@ -698,7 +697,7 @@ unsafe extern "system" fn list_proc(
         {
             let draw = &*(l as *const NMCUSTOMDRAW);
             if draw.dwDrawStage == CDDS_PREPAINT {
-                FillRect(draw.hdc, &draw.rc, brush(draw.hdc, EDGE));
+                FillRect(draw.hdc, &draw.rc, brush(draw.hdc, HEADER));
                 return CDRF_NOTIFYITEMDRAW as isize;
             }
             if draw.dwDrawStage == CDDS_ITEMPREPAINT {
@@ -725,7 +724,7 @@ unsafe extern "system" fn list_proc(
                     }
                     let dc = draw.hdc;
                     let saved = SaveDC(dc);
-                    FillRect(dc, &draw.rc, brush(dc, EDGE));
+                    FillRect(dc, &draw.rc, brush(dc, HEADER));
                     label(
                         dc,
                         RECT {
@@ -734,7 +733,11 @@ unsafe extern "system" fn list_proc(
                         },
                         &title,
                         2,
-                        INK,
+                        if order.is_some_and(|(col, _)| col == idx) {
+                            MINT
+                        } else {
+                            INK
+                        },
                         DT_LEFT,
                     );
                     RestoreDC(dc, saved);

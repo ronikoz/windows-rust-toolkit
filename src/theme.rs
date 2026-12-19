@@ -6,13 +6,16 @@ use windows_sys::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
 pub const fn color(rgb: u32) -> u32 {
     (rgb & 255) << 16 | (rgb & 0xff00) | rgb >> 16
 }
-pub const RAIL: u32 = color(0x171b21);
-pub const EDGE: u32 = color(0x2c333d);
-pub const BASE: u32 = color(0x101317);
-pub const PANEL: u32 = color(0x1c2129);
+pub const BASE: u32 = color(0x101722);
+pub const RAIL: u32 = color(0x141e2c);
+pub const PANEL: u32 = color(0x192433);
+pub const EDGE: u32 = color(0x314359);
+pub const MUTED: u32 = color(0xb1c2d6);
+pub const MINT: u32 = color(0x55d6bd);
+pub const ACTIVE: u32 = color(0x193b40);
+pub const HEADER: u32 = color(0x223145);
+
 pub const INK: u32 = color(0xeef4fb);
-pub const MUTED: u32 = color(0xa6b0bf);
-pub const MINT: u32 = color(0x69e0c1);
 thread_local! {
     static DARK:Cell<bool>=const{Cell::new(false)};
     pub static PREFER_DARK:Cell<bool>=const{Cell::new(true)};
@@ -150,4 +153,27 @@ pub unsafe fn label(dc: HDC, mut rect: RECT, s: &str, f: usize, fg: u32, align: 
         DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS | align,
     );
     SelectObject(dc, old);
+}
+
+// Keep the current view identifiable independently of the text color.
+pub unsafe fn indicator(dc: HDC, rect: RECT) {
+    let bar = RECT {
+        left: rect.left + 4,
+        right: rect.left + 7,
+        top: rect.top + 7,
+        bottom: rect.bottom - 7,
+    };
+    FillRect(dc, &bar, brush(dc, MINT));
+}
+
+pub fn primary_fill(state: u32) -> u32 {
+    if state & CDIS_DISABLED != 0 {
+        EDGE
+    } else if state & CDIS_SELECTED != 0 {
+        color(0x41b69e)
+    } else if state & CDIS_HOT != 0 {
+        color(0x86e7d4)
+    } else {
+        MINT
+    }
 }

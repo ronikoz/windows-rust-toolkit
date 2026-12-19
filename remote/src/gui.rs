@@ -73,16 +73,16 @@ const TAB: i32 = 140;
 const CLOSE: i32 = 150;
 const NEXT: i32 = 160;
 const BACK: i32 = 161;
-const BG: u32 = 0x1e1815;
-const PANEL: u32 = 0x29221f;
-const FIELD: u32 = 0x3b322e;
-const ACTIVE: u32 = 0x584332;
-const ACCENT: u32 = 0xe76c47;
-const LILAC: u32 = 0xffb9ac;
-const MINT: u32 = 0xcce172;
+const BG: u32 = 0x221710;
+const PANEL: u32 = 0x332419;
+const FIELD: u32 = 0x493728;
+const ACTIVE: u32 = 0x504521;
+const ACCENT: u32 = 0xbdd655;
+const LILAC: u32 = 0xffd1a1;
+const MINT: u32 = 0xbcd555;
 const GOLD: u32 = 0x85caff;
 const WHITE: u32 = 0xfff8f5;
-const MUTED: u32 = 0xc2b3aa;
+const MUTED: u32 = 0xd3bfad;
 
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain([0]).collect()
@@ -185,8 +185,49 @@ unsafe fn visible(h: HWND, id: i32, on: bool) {
 unsafe fn scale(h: HWND, v: i32) -> i32 {
     (v * GetDpiForWindow(h) as i32 + 48) / 96
 }
+thread_local! { static CONTRAST: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+unsafe fn update_colors(h: HWND) {
+    // HIGHCONTRASTW layout without adding a dependency feature.
+    #[repr(C)]
+    struct Contrast {
+        size: u32,
+        flags: u32,
+        scheme: *mut u16,
+    }
+    let mut c = Contrast {
+        size: std::mem::size_of::<Contrast>() as u32,
+        flags: 0,
+        scheme: null_mut(),
+    };
+    let high = SystemParametersInfoW(SPI_GETHIGHCONTRAST, c.size, &mut c as *mut _ as _, 0) == 0
+        || c.flags & 1 != 0;
+    CONTRAST.set(high);
+    let caption = if high { u32::MAX } else { BG };
+    DwmSetWindowAttribute(h, DWMWA_CAPTION_COLOR as u32, &caption as *const _ as _, 4);
+    let dark = i32::from(!high);
+    DwmSetWindowAttribute(
+        h,
+        DWMWA_USE_IMMERSIVE_DARK_MODE as u32,
+        &dark as *const _ as _,
+        4,
+    );
+}
+unsafe fn ink(color: u32) -> u32 {
+    if CONTRAST.get() {
+        GetSysColor(COLOR_WINDOWTEXT)
+    } else {
+        color
+    }
+}
+unsafe fn surface(color: u32) -> u32 {
+    if CONTRAST.get() {
+        GetSysColor(COLOR_WINDOW)
+    } else {
+        color
+    }
+}
 unsafe fn brush(dc: HDC, color: u32) -> HBRUSH {
-    SetDCBrushColor(dc, color);
+    SetDCBrushColor(dc, surface(color));
     GetStockObject(DC_BRUSH) as HBRUSH
 }
 unsafe fn rect(dc: HDC, r: RECT, color: u32) {
@@ -195,7 +236,7 @@ unsafe fn rect(dc: HDC, r: RECT, color: u32) {
 unsafe fn draw_text(dc: HDC, mut r: RECT, s: &str, font: HFONT, color: u32, flags: u32) {
     let old = SelectObject(dc, font);
     SetBkMode(dc, TRANSPARENT as i32);
-    SetTextColor(dc, color);
+    SetTextColor(dc, ink(color));
     let mut t = wide(s);
     DrawTextW(
         dc,
@@ -1366,6 +1407,11 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
             paint::base(h);
             0
         }
+        WM_SETTINGCHANGE | WM_SYSCOLORCHANGE => {
+            update_colors(h);
+            RedrawWindow(h, null(), null_mut(), RDW_INVALIDATE | RDW_ALLCHILDREN);
+            DefWindowProcW(h, msg, w, l)
+        }
         WM_ERASEBKGND => 1,
         WM_MEASUREITEM => {
             (*(l as *mut MEASUREITEMSTRUCT)).itemHeight = scale(h, 39) as u32;
@@ -1389,8 +1435,8 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
                 1 | DETAIL | NAME | HOST | FOLDER | PORT | SEARCH => WHITE,
                 _ => MUTED,
             };
-            SetBkColor(dc, bg);
-            SetTextColor(dc, fg);
+            SetBkColor(dc, surface(bg));
+            SetTextColor(dc, ink(fg));
             brush(dc, bg) as isize
         }
         WM_COMMAND => {
@@ -1472,14 +1518,7 @@ unsafe fn run() -> Result<(), &'static str> {
     if h.is_null() {
         return Err("Cannot create window");
     }
-    DwmSetWindowAttribute(h, DWMWA_CAPTION_COLOR as u32, &BG as *const _ as _, 4);
-    let dark = 1i32;
-    DwmSetWindowAttribute(
-        h,
-        DWMWA_USE_IMMERSIVE_DARK_MODE as u32,
-        &dark as *const _ as _,
-        4,
-    );
+    update_colors(h);
     let mut app = App {
         #[cfg(feature = "embedded")]
         pool: sessions::Pool::default(),

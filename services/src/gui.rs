@@ -8,8 +8,8 @@ fn main() -> std::io::Result<()> {
 }
 use service_viewer::snapshot;
 const TITLE: &str = "Service Viewer    /    Windows Rust Toolkit";
-const HEADING: &str = "Service Viewer    /    Local computer";
-const SEARCH: &str = "Search by service, state, startup or PID";
+const HEADING: &str = "Service Viewer   ·   Local";
+const SEARCH: &str = "Search service, state or startup     ·     PID:1234";
 const LIST_NAME: &str = "visible services";
 const VIEWS: [&str; 4] = ["All", "Running", "Stopped", "Auto + stopped"];
 fn in_view(r: &Value, i: usize) -> bool {

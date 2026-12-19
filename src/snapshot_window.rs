@@ -263,9 +263,13 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
             child(h, 2, "STATIC", "Made by Ron Kozach", 0, [0; 4]);
             child(h, 13, "BUTTON", "System colors", WS_TABSTOP, [0; 4]);
             let fonts = theme::init_fonts();
+            // Inset text without changing the native edit controls or tab order.
+            for id in [5, 31] {
+                SendMessageW(GetDlgItem(h, id), EM_SETMARGINS, 3, 10 | (10 << 16));
+            }
             for id in [1, 2, 4, 5, 6, 7, 12, 13, 30, 31, 32, 33, 40, 41, 42, 43] {
                 let font = match id {
-                    1 => 4,
+                    1 => 1,
                     2 | 4 | 32 | 33 | 40..=43 => 2,
                     _ => 0,
                 };
@@ -295,7 +299,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
             }
             let y = desk::split(h, 20 + desk::RAIL, width, 169, bottom - 187, bottom);
             for (id, x, y, cx, cy) in [
-                (1, 20, 12, width - 340, 26),
+                (1, 20, 4, width - 340, 38),
                 (2, width - 310, 16, 166, 22),
                 (13, width - 130, 8, 150, 30),
                 (4, 20, 44, width, 20),
@@ -391,7 +395,9 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
             let (bg, edge, fg) = if IsWindowEnabled(button) == 0 {
                 (theme::RAIL, theme::EDGE, theme::MUTED)
             } else if checked {
-                (theme::color(0x153d38), theme::MINT, theme::MINT)
+                (theme::MINT, theme::MINT, theme::BASE)
+            } else if d.hdr.idFrom == 7 && !hot {
+                (theme::color(0x163b39), theme::MINT, theme::MINT)
             } else if hot {
                 (theme::EDGE, theme::MUTED, theme::INK)
             } else {
@@ -417,7 +423,15 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
                         stage if stage == CDDS_ITEMPREPAINT | CDDS_SUBITEM => {
                             let row = l as *mut NMLVCUSTOMDRAW;
                             let column = if TITLE.starts_with("Network") { 2 } else { 1 };
-                            if (*row).iSubItem == column && d.uItemState & CDIS_SELECTED == 0 {
+                            if d.uItemState & CDIS_SELECTED != 0 {
+                                return CDRF_DODEFAULT as isize;
+                            }
+                            (*row).clrTextBk = if d.dwItemSpec.is_multiple_of(2) {
+                                theme::PANEL
+                            } else {
+                                theme::color(0x151e2c)
+                            };
+                            if (*row).iSubItem == column {
                                 (*row).clrText = VIEW.with_borrow(|v| {
                                     match v
                                         .visible
@@ -487,8 +501,9 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
                             _ => theme::INK,
                         }
                     }),
-                    1 => theme::MINT,
-                    2 | 32 => theme::MUTED,
+                    1 => theme::INK,
+                    2 | 4 => theme::MUTED,
+                    32 => theme::MINT,
                     _ => theme::INK,
                 },
             );
