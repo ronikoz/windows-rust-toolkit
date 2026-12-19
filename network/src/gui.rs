@@ -8,8 +8,8 @@ fn main() -> std::io::Result<()> {
 }
 use network_viewer::snapshot;
 const TITLE: &str = "Network Viewer    /    Windows Rust Toolkit";
-const HEADING: &str = "Network Viewer   ·   Local";
-const SEARCH: &str = "Search process, address or state     ·     L:443   R:443   PID:1234";
+const HEADING: &str = "Network Viewer";
+const SEARCH: &str = "Search endpoints    ·    L:443   R:443   PID:1234";
 const LIST_NAME: &str = "endpoints";
 const VIEWS: [&str; 4] = ["All", "Listeners", "Established", "UDP"];
 fn in_view(r: &Value, i: usize) -> bool {
@@ -75,7 +75,7 @@ fn matches_query(r: &Value, q: &str) -> bool {
 }
 fn details(r: &Value, draft: bool) -> String {
     let summary = format!(
-        "{}    {}    PID {}    {}\r\nLocal: {}    Remote: {}",
+        "{}    {}    PID {}    {}\r\nLocal: {}\r\nRemote: {}",
         field(r, 0),
         field(r, 2),
         field(r, 4),

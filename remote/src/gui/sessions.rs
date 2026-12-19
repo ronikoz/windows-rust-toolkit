@@ -210,13 +210,13 @@ impl App {
             for ctl in LOGIN..=168 {
                 visible(h, ctl, ssh || !matches!(ctl, PIN | 168));
             }
+            layout(h);
             put(h, DETAIL, &format!("Sign in   /   {}", e.name));
             put(
                 h,
                 POLICY,
                 &format!(
-                    "{}    /    {}    /    {}\r\n{}",
-                    e.folder,
+                    "{}    /    {}\r\n{}",
                     kind(e),
                     e.endpoint(),
                     if ssh {

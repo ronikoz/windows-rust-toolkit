@@ -114,6 +114,10 @@ def demo(click, field, tree, drag):
     click(134)
     click(132)
     assert "Core Gateway" in field(131)
+    click(174)
+    assert "Core Gateway" in field(130) and "Design Studio" in field(131)
+    click(174)
+    assert "Design Studio" in field(130)
     drag(102, 131, 1)
     assert "Build Server" in field(131)
     click(132)
@@ -150,6 +154,10 @@ def demo(click, field, tree, drag):
 
 
 def create(click, field, tree, drag):
+    for button, protocol in [(170, "RDP"), (171, "SSH")]:
+        click(button)
+        assert field(115) == protocol and not field(113)
+        click(106)
     click(103)
     field(111, "Test")
     field(113, "user@host")

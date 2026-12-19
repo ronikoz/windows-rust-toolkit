@@ -85,6 +85,9 @@ pub unsafe fn init(h: HWND) {
         };
         SendMessageW(ctl(h, id), WM_SETFONT, fonts[f] as usize, 1);
     }
+    for id in [5, 6, 31] {
+        SendMessageW(ctl(h, id), EM_SETMARGINS, 3, 8 | (8 << 16));
+    }
     palette(h, false);
 }
 pub unsafe fn palette(h: HWND, toggle: bool) {
@@ -93,6 +96,15 @@ pub unsafe fn palette(h: HWND, toggle: bool) {
     }
     apply_palette(h, ctl(h, 13), ctl(h, 30));
 }
+// Wide cards can show profile state and policy side by side.
+fn profile_height(width: i32) -> i32 {
+    if width >= 1100 {
+        46
+    } else {
+        66
+    }
+}
+
 pub unsafe fn layout(h: HWND, w: i32, height: i32) {
     let right = w - desk::RAIL - 24;
     let width = right - LEFT;
@@ -106,28 +118,40 @@ pub unsafe fn layout(h: HWND, w: i32, height: i32) {
     }
     place(13, 10, height - 111, 174, 38);
     place(42, 20, height - 43, 170, 22);
-    place(43, LEFT, 17, 340, 18);
-    place(44, LEFT, 39, width - 158, 36);
-    place(10, right - 142, 25, 142, 40);
+    place(43, LEFT, 13, width, 18);
+    place(44, LEFT, 33, width - 158, 38);
+    place(10, right - 142, 31, 142, 40);
     let card = (width - 20) / 3;
+    let profiles = profile_height(width);
     for i in 0..3 {
-        let l = LEFT + i * (card + 10) + 12;
-        place(50 + i, l, 96, card - 21, 20);
-        place(53 + i, l, 120, card - 21, 21);
+        let l = LEFT + i * (card + 10) + 10;
+        if profiles == 46 {
+            place(50 + i, l, 94, card - 184, 22);
+            place(53 + i, l + card - 180, 94, 160, 22);
+        } else {
+            place(50 + i, l, 91, card - 20, 21);
+            place(53 + i, l, 114, card - 20, 22);
+        }
     }
-    place(45, LEFT, 164, width - 265, 20);
-    place(46, right - 245, 164, 130, 20);
-    place(5, LEFT, 188, width - 258, 29);
-    place(6, right - 245, 188, 136, 29);
-    place(11, right - 98, 185, 98, 34);
-    place(33, LEFT, 232, 192, 22);
-    place(32, LEFT + 195, 232, width - 195, 22);
-    let split = 260 + ((height - 346) * 57 / 100).max(120);
-    let split = desk::split(h, LEFT + desk::RAIL, width, 260, split, height - 43);
-    place(30, LEFT, 260, width, split - 260);
-    place(47, LEFT, split + 14, width - 160, 23);
-    place(12, right - 132, split + 8, 132, 31);
-    place(31, LEFT, split + 46, width, height - split - 89);
+    let filters = 82 + profiles + 13;
+    let port = if width < 720 { 116 } else { 144 };
+    let port_x = right - 106 - port;
+    place(45, LEFT, filters, port_x - LEFT - 12, 20);
+    place(46, port_x, filters, port, 20);
+    place(5, LEFT, filters + 23, port_x - LEFT - 12, 32);
+    place(6, port_x, filters + 23, port, 32);
+    place(11, right - 94, filters + 23, 94, 32);
+    let table = filters + 98;
+    let heading = if width < 720 { 156 } else { 192 };
+    place(33, LEFT, table - 28, heading, 22);
+    place(32, LEFT + heading + 8, table - 28, width - heading - 8, 22);
+    let bottom = height - 43;
+    let split = table + (bottom - table - 50) * 57 / 100;
+    let split = desk::split(h, LEFT + desk::RAIL, width, table, split, bottom);
+    place(30, LEFT, table, width, split - table);
+    place(47, LEFT, split + 18, width - 144, 23);
+    place(12, right - 132, split + 12, 132, 31);
+    place(31, LEFT, split + 50, width, bottom - split - 50);
     place(48, LEFT, height - 32, width, 25);
     InvalidateRect(h, null(), 1);
 }
@@ -147,9 +171,9 @@ pub unsafe fn erase(h: HWND, dc: HDC) {
             dc,
             RECT {
                 left,
-                top: 85,
+                top: 82,
                 right: left + card,
-                bottom: 152,
+                bottom: 82 + profile_height(r.right - 24 - LEFT),
             },
             PANEL,
             EDGE,

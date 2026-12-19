@@ -39,6 +39,7 @@ pub unsafe fn init(h: HWND) {
             wide(label).as_ptr() as isize,
         );
     }
+    SendMessageW(ctl(h, DETAIL), EM_SETMARGINS, 3, 10 | (10 << 16));
     palette(h);
     set(ctl(h, 46), "Last 24 hours");
     windows_sys::Win32::UI::Shell::SetWindowSubclass(ctl(h, LIST), Some(list_proc), 1, 0);
@@ -185,15 +186,16 @@ pub unsafe fn erase(h: HWND, dc: HDC) {
             brush(dc, BASE),
         );
     }
+    let search = search_top(rect.bottom);
     let left = rail + margin(rect.right);
     let right = rect.right - margin(rect.right);
     rounded(
         dc,
         RECT {
             left,
-            top: 94,
+            top: search,
             right: right - 268,
-            bottom: 135,
+            bottom: search + 41,
         },
         PANEL,
         EDGE,
@@ -203,9 +205,9 @@ pub unsafe fn erase(h: HWND, dc: HDC) {
         dc,
         RECT {
             left: left + 12,
-            top: 94,
+            top: search,
             right: left + 35,
-            bottom: 135,
+            bottom: search + 41,
         },
         "\u{e721}",
         3,
@@ -303,6 +305,14 @@ pub unsafe fn draw(h: HWND, l: isize) -> isize {
     button(draw, id);
     CDRF_SKIPDEFAULT as isize
 }
+fn search_top(height: i32) -> i32 {
+    if height < 700 {
+        76
+    } else {
+        94
+    }
+}
+
 fn sidebar(w: i32) -> i32 {
     if w < 940 {
         182
@@ -550,23 +560,29 @@ pub unsafe fn layout(h: HWND, cw: i32, ch: i32) {
     }
     place(20, 10, (ch - 110).max(480), rail - 20, 37);
     place(132, 22, ch - 42, rail - 23, 26);
-    place(134, left, 20, (width - 260).min(200), 18);
-    place(133, left, 40, width - 260, 39);
-    place(14, right - 239, 28, 105, 40);
-    place(11, right - 123, 28, 123, 40);
+    let search = search_top(ch);
+    let title = search - 46;
+    // Reserve the full metadata row, even when the result actions wrap.
+    place(134, left, title - 21, 192, 19);
+    if d.started {
+        place(120, left + 200, title - 23, width - 200, 22);
+    }
+    place(133, left, title, width - 248, 39);
+    place(14, right - 239, title, 105, 38);
+    place(11, right - 123, title, 123, 38);
     if dark() {
         hide(105);
-        place(5, left + 37, 105, width - 318, 22);
+        place(5, left + 37, search + 11, width - 318, 22);
     } else {
-        place(105, left, 104, 56, 23);
-        place(5, left + 59, 101, width - 330, 27);
+        place(105, left, search + 10, 56, 23);
+        place(5, left + 59, search + 7, width - 330, 27);
     }
-    place(46, right - 258, 94, 144, 41);
-    place(45, right - 104, 94, 104, 41);
+    place(46, right - 258, search, 144, 41);
+    place(45, right - 104, search, 104, 41);
     for id in 21..=23 {
         hide(id)
     }
-    let mut y = 154;
+    let mut y = search + if ch < 700 { 49 } else { 58 };
     if d.advanced {
         let mut x = left;
         for (id, span) in [
@@ -579,7 +595,7 @@ pub unsafe fn layout(h: HWND, cw: i32, ch: i32) {
             place(id, x, y + 23, span, if id == 1 { 320 } else { 25 });
             x += span + 10;
         }
-        y += 57;
+        y += 54;
         let half = (width - 122) / 2;
         for id in 6..=7 {
             let x = left + (id - 6) * (half + 10);
@@ -587,7 +603,7 @@ pub unsafe fn layout(h: HWND, cw: i32, ch: i32) {
             place(id, x, y + 22, half, 25);
         }
         place(16, right - 102, y + 17, 102, 32);
-        y += 61;
+        y += 58;
     } else {
         for id in [1, 2, 3, 4, 6, 7] {
             hide(id);
@@ -619,7 +635,7 @@ pub unsafe fn layout(h: HWND, cw: i32, ch: i32) {
         for id in [47, 48, 49, 135, 136] {
             hide(id)
         }
-        let stacked = width < 900;
+        let stacked = width < 840;
         let span = if stacked { width } else { width - 360 };
         let gap = 6;
         let bw = (span - 3 * gap) / 4;
@@ -628,9 +644,6 @@ pub unsafe fn layout(h: HWND, cw: i32, ch: i32) {
         }
         if stacked {
             y += 38;
-            place(120, left, y + 6, width - 350, 23);
-        } else {
-            place(120, left + 204, 18, width - 464, 22);
         }
         for id in [12, 13, 15, 18, 19] {
             hide(id)
@@ -660,22 +673,22 @@ pub unsafe fn layout(h: HWND, cw: i32, ch: i32) {
         place(
             121,
             left,
-            split + 14,
+            split + 18,
             width - if draft { 150 } else { 250 },
             23,
         );
-        place(25, right - 130, split + 8, 130, 30);
+        place(25, right - 130, split + 12, 130, 30);
         if draft {
             hide(24)
         } else {
-            place(24, right - 242, split + 8, 106, 30);
+            place(24, right - 242, split + 12, 106, 30);
         }
         place(
             DETAIL,
             left,
-            split + 46,
+            split + 49,
             width,
-            (bottom - split - 46).max(35),
+            (bottom - split - 49).max(35),
         );
     }
     InvalidateRect(h, null(), 1);

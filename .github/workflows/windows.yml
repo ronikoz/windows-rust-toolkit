@@ -53,3 +53,51 @@ jobs:
         run: |
           $event = (Get-Item "$env:RUNNER_TEMP/event-archives/*.zip").FullName
           python scripts/package-toolkit.py "$env:RUNNER_TEMP/toolkit.zip" --event $event --firewall "$env:RUNNER_TEMP/firewall.zip" --service "$env:RUNNER_TEMP/services.zip" --network "$env:RUNNER_TEMP/network.zip"
+      - name: Save the verified viewer bundle
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: Windows-Viewers-x64-preview
+          path: ${{ runner.temp }}/toolkit.zip
+          retention-days: 14
+          if-no-files-found: error
+
+  remote:
+    if: github.event_name != 'schedule'
+    runs-on: windows-2025
+    timeout-minutes: 30
+    env:
+      RUSTFLAGS: -C target-feature=+crt-static -C link-arg=/Brepro
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: 1
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Build embedded client and verify the GUI against two local SSH servers
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          python -B remote/experiments/connector-check/prepare.py
+          $manifest = "remote/embedded/Cargo.toml"
+          cargo build --locked --release --manifest-path $manifest
+          cargo test --locked --release --manifest-path $manifest
+          $fixture = @(cargo test --locked --release --manifest-path $manifest --no-run --message-format=json |
+            ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.profile.test -and $_.executable })
+          if ($fixture.Count -ne 1) { throw 'Expected exactly one local test executable' }
+          $exe = "remote/embedded/target/release/remote-workspace.exe"
+          python -B remote/lab/test-gui.py $exe
+          python -B remote/lab/test-embedded.py $exe $fixture[0].executable
+          New-Item -ItemType Directory preview
+          Copy-Item $exe, LICENSE-APACHE, LICENSE-MIT -Destination preview
+          "Unsigned interactive test build. Use only in a lab. See https://github.com/ronikoz/windows-rust-toolkit/tree/$env:GITHUB_SHA/remote" | Set-Content preview/START.txt
+      - name: Save only the client and licenses
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: Remote-Manager-Windows-x64-preview
+          path: preview/
+          retention-days: 14
+          if-no-files-found: error

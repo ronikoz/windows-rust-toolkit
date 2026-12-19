@@ -8,9 +8,9 @@ fn main() -> std::io::Result<()> {
 }
 use service_viewer::snapshot;
 const TITLE: &str = "Service Viewer    /    Windows Rust Toolkit";
-const HEADING: &str = "Service Viewer   ·   Local";
-const SEARCH: &str = "Search service, state or startup     ·     PID:1234";
-const LIST_NAME: &str = "visible services";
+const HEADING: &str = "Service Viewer";
+const SEARCH: &str = "Search services    ·    Name, state or PID:1234";
+const LIST_NAME: &str = "services";
 const VIEWS: [&str; 4] = ["All", "Running", "Stopped", "Auto + stopped"];
 fn in_view(r: &Value, i: usize) -> bool {
     match i {
@@ -76,7 +76,7 @@ fn details(r: &Value, draft: bool) -> String {
             .collect::<Vec<_>>()
             .join(", "),
     };
-    format!("{title}\r\n{status}\r\nDepends on: {deps}\r\n\r\nCheck Event Viewer → System → Service Control Manager around the incident time. A stopped service may start on demand.")
+    format!("{status}\r\n{title}\r\nDepends on: {deps}\r\n\r\nCheck Event Viewer → System → Service Control Manager around the incident time. A stopped service may start on demand.")
 }
 #[test]
 fn draft_excludes_dependencies_and_line_breaks() {

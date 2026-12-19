@@ -197,9 +197,34 @@ impl Painter {
     ) {
         let w = self.w;
         let b = self.b;
+        if matches!(id, NEW_RDP | NEW_SSH | FROM_FILE) {
+            let (icon, caption, tint) = match id {
+                NEW_RDP => ("\u{e7f8}", "RDP   ·   Windows PC or server", LILAC),
+                NEW_SSH => (
+                    "\u{e756}",
+                    "SSH   ·   Terminal with host key verification",
+                    MINT,
+                ),
+                _ => (
+                    "\u{e8e5}",
+                    "Review a desktop address from an existing file",
+                    MUTED,
+                ),
+            };
+            self.pill([0, 0, w, b], 11, if down { ACTIVE } else { PANEL });
+            self.pill([15, 13, 44, 44], 9, FIELD);
+            self.icon([15, 13, 44, 44], icon, 21, tint);
+            let heading = Face::new(self.h, "Segoe UI", 17, 600);
+            let small = Face::new(self.h, "Segoe UI", 14, 400);
+            self.write([76, 9, w - 130, 25], s, heading.0, WHITE, 0);
+            self.write([76, 35, w - 130, 23], caption, small.0, MUTED, 0);
+            self.icon([w - 49, 0, 39, b], "\u{e76c}", 14, MUTED);
+            return;
+        }
         let is_tab = (TAB..TAB + 3).contains(&id);
         let is_close = (CLOSE..CLOSE + 3).contains(&id);
-        let primary = matches!(id, ADD | SAVE | CONNECT) && !disabled;
+        let disconnect = id == CONNECT && matches!(s, "Disconnect" | "Cancel login");
+        let primary = matches!(id, ADD | SAVE | CONNECT | 165) && !disabled && !disconnect;
         let filter = (FILTER..FILTER + 4).contains(&id);
         let bg = if down {
             ACTIVE
@@ -216,7 +241,7 @@ impl Painter {
         };
         let fg = if disabled {
             MUTED
-        } else if id == REMOVE {
+        } else if id == REMOVE || disconnect {
             GOLD
         } else if primary && !down {
             BG
@@ -238,6 +263,27 @@ impl Painter {
                 if ssh { MINT } else { LILAC },
             );
             self.write([36, 0, w - 40, b], s.get(4..).unwrap_or(s), font, fg, 0);
+        } else if matches!(id, PROTOCOL | PROD) {
+            self.icon(
+                [10, 0, 28, b],
+                if id == PROD {
+                    "\u{e72e}"
+                } else if s == "SSH" {
+                    "\u{e756}"
+                } else {
+                    "\u{e7f8}"
+                },
+                16,
+                if s == "Production" { GOLD } else { LILAC },
+            );
+            self.write(
+                [46, 0, w - 90, b],
+                s,
+                font,
+                if s == "Production" { GOLD } else { WHITE },
+                0,
+            );
+            self.icon([w - 36, 0, 25, b], "\u{e8ab}", 14, MUTED);
         } else if is_close {
             self.icon([0, 0, w, b], "\u{e711}", 11, fg);
         } else if id == NEXT {
@@ -312,10 +358,16 @@ impl Painter {
                         None => "PROD",
                     }
                 } else {
-                    state.unwrap_or("Preview")
+                    state.unwrap_or("Offline")
                 },
                 tag.0,
-                if prod { GOLD } else { MINT },
+                if prod {
+                    GOLD
+                } else if state.is_some() {
+                    MINT
+                } else {
+                    MUTED
+                },
                 DT_RIGHT,
             );
         } else {
@@ -326,14 +378,20 @@ impl Painter {
             self.pill([w - 126, 6, 126, 27], 13, PANEL);
             self.write(
                 [w - 126, 6, 126, 27],
-                state.unwrap_or("Offline preview"),
+                state.unwrap_or("Disconnected"),
                 tag.0,
-                MINT,
+                if state.is_some() { MINT } else { MUTED },
                 DT_CENTER,
             );
         }
         let bottom = b - if advanced { 53 } else { 7 };
-        self.pill([0, 82, w, bottom - 82], 8, FIELD);
+        #[cfg(not(feature = "embedded"))]
+        let focused = false;
+        self.pill(
+            [0, 82, w, bottom - 82],
+            8,
+            if focused { ACCENT } else { FIELD },
+        );
         self.pill([1, 83, w - 2, bottom - 84], 7, PANEL);
         let l = 2;
         let top = 84;
@@ -363,115 +421,79 @@ impl Painter {
             }
             return;
         }
-        if ssh {
-            self.terminal(top, bottom, small.0)
+        // A saved profile must never resemble an authenticated desktop.
+        let inset = if w < 420 { 16 } else { 30 };
+        let width = w - 2 * inset;
+        let y = top + 22;
+        let heading = Face::new(self.h, "Segoe UI", 18, 600);
+        let tint = if ssh { MINT } else { LILAC };
+        self.pill([inset, y, 42, 42], 9, FIELD);
+        self.icon(
+            [inset, y, 42, 42],
+            if ssh { "\u{e756}" } else { "\u{e7f8}" },
+            21,
+            tint,
+        );
+        self.write(
+            [inset + 54, y, width - 54, 42],
+            if ssh {
+                "SSH terminal"
+            } else {
+                "Remote Desktop"
+            },
+            heading.0,
+            WHITE,
+            0,
+        );
+        let trust = if ssh {
+            "SHA256 host key"
         } else {
-            self.desktop(top, bottom, tag.0)
+            "Trusted certificate + NLA"
+        };
+        let rows = [
+            ("Destination", p[3]),
+            ("Environment", p[4]),
+            ("Verify", trust),
+            ("Folder", p[2]),
+        ];
+        let count = if advanced { 4 } else { 3 };
+        let stride = ((bottom - y - 75) / count).clamp(40, 62);
+        for (i, (label, value)) in rows.into_iter().take(count as usize).enumerate() {
+            let pos = y + 60 + i as i32 * stride;
+            self.pill([inset, pos, width, 1], 0, FIELD);
+            self.write([inset, pos + 4, width, 18], label, tag.0, MUTED, 0);
+            self.write(
+                [inset, pos + 21, width, 22],
+                value,
+                small.0,
+                if i == 1 && prod { GOLD } else { WHITE },
+                0,
+            );
+        }
+        let end = y + 60 + count * stride;
+        if bottom - end >= 46 {
+            self.write(
+                [inset, end, width, 40],
+                "No session is running.",
+                small.0,
+                MUTED,
+                0,
+            );
         }
         RestoreDC(self.dc, saved);
         if advanced {
-            self.icon([0, b - 45, 24, 40], "\u{e72e}", 16, LILAC);
             self.write(
-                [30, b - 45, w - 38, 40],
+                [0, b - 45, w, 40],
                 if ssh {
-                    if cfg!(feature = "embedded") {
-                        "SHA256 host key pin required"
-                    } else {
-                        "Known host required   /   Forwarding off"
-                    }
+                    "Password login   ·   Forwarding off"
                 } else {
-                    if cfg!(feature = "embedded") {
-                        "Trusted TLS certificate and NLA required"
-                    } else {
-                        "Check certificate and sharing in MSTSC"
-                    }
+                    "Clipboard and device sharing off"
                 },
                 small.0,
                 MUTED,
                 0,
             );
         }
-    }
-
-    unsafe fn terminal(&self, top: i32, bottom: i32, small: HFONT) {
-        let w = self.w;
-        let mono = Face::new(self.h, "Consolas", 16, 400);
-        rect(self.dc, self.r(0, top, w, bottom - top), BG);
-        rect(self.dc, self.r(0, top, w, 40), PANEL);
-        self.icon([14, top, 24, 40], "\u{e756}", 16, MINT);
-        self.write([45, top, w - 210, 40], "SSH terminal", small, WHITE, 0);
-        self.write(
-            [w - 182, top, 162, 40],
-            "Sample transcript",
-            small,
-            MUTED,
-            DT_RIGHT,
-        );
-        let mut y = top + 63;
-        let lines = [
-            ("#  Preview only · sample output", MUTED),
-            ("", WHITE),
-            ("demo@lab  ~  $  hostnamectl --static", MINT),
-            ("lab", WHITE),
-            ("", WHITE),
-            ("demo@lab  ~  $  uptime -p", MINT),
-            ("up 3 days, 6 hours, 42 minutes", WHITE),
-            ("", WHITE),
-            ("demo@lab  ~  $  df -h /", MINT),
-            ("Device      Size   Used   Free   Use%", LILAC),
-            ("/dev/vda1    80G    24G    56G    30%", WHITE),
-            ("", WHITE),
-            ("demo@lab  ~  $  ▍", MINT),
-        ];
-        for (line, c) in lines {
-            if y + 25 > bottom - 45 {
-                break;
-            }
-            self.write([25, y, w - 50, 24], line, mono.0, c, 0);
-            y += 24;
-        }
-        self.write(
-            [25, bottom - 45, w - 44, 36],
-            "Read only     /     No shell or transport attached",
-            small,
-            MUTED,
-            0,
-        );
-    }
-    unsafe fn desktop(&self, top: i32, bottom: i32, tag: HFONT) {
-        let w = self.w;
-        if CONTRAST.get() {
-            rect(self.dc, self.r(0, top, w, bottom - top), BG);
-        } else {
-            wallpaper::paint(self.dc, self.r(0, top, w, bottom - top));
-        }
-        let clock = Face::new(self.h, "Segoe UI Light", 54, 300);
-        let y = top + ((bottom - top) / 7).clamp(12, 75);
-        self.write([0, y, w, 67], "09:41", clock.0, WHITE, DT_CENTER);
-        self.write([0, y + 67, w, 22], "Desktop preview", tag, WHITE, DT_CENTER);
-        for (i, (icon, title)) in [("\u{e7f8}", "This PC"), ("\u{e8b7}", "Projects")]
-            .into_iter()
-            .enumerate()
-        {
-            let y = top + 22 + i as i32 * 79;
-            self.icon([18, y, 60, 40], icon, 30, WHITE);
-            self.write([6, y + 42, 84, 21], title, tag, WHITE, DT_CENTER);
-        }
-        let y = bottom - 47;
-        rect(self.dc, self.r(0, y, w, 48), PANEL);
-        for (i, (symbol, c)) in [
-            ("\u{e782}", 0xffb661),
-            ("\u{e721}", WHITE),
-            ("\u{e8b7}", GOLD),
-            ("\u{e774}", MINT),
-            ("\u{e756}", LILAC),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            self.icon([w / 2 - 109 + 44 * i as i32, y, 42, 45], symbol, 21, c);
-        }
-        self.write([w - 100, y, 80, 44], "09:41", tag, WHITE, DT_RIGHT);
     }
 }
 

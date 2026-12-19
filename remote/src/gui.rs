@@ -64,8 +64,11 @@ const GUIDE: i32 = 26;
 mod model;
 #[path = "gui/paint.rs"]
 mod paint;
-#[path = "gui/wallpaper.rs"]
-mod wallpaper;
+const NEW_RDP: i32 = 170;
+const NEW_SSH: i32 = 171;
+const FROM_FILE: i32 = 172;
+const RESET_SEARCH: i32 = 173;
+const SWAP: i32 = 174;
 use model::{Row, Workspace};
 const SIDE: i32 = 284;
 const CANVAS: i32 = 130;
@@ -263,6 +266,7 @@ unsafe fn layout(h: HWND) {
             1,
         );
     };
+    place(2, SIDE + 26, 20, 244, 25);
     place(1, 18, 8, SIDE - 36, 48);
     place(SEARCH, 46, 77, SIDE - 119, 23);
     let mut left = 16;
@@ -273,7 +277,7 @@ unsafe fn layout(h: HWND) {
     place(COUNT, 22, 163, 133, 20);
     place(ONLY, 155, 155, 112, 30);
     place(LIST, 12, 192, SIDE - 24, b - 300);
-    place(EMPTY, 18, 200, SIDE - 36, 80);
+    place(EMPTY, 18, 200, SIDE - 36, 70);
     place(
         ADD,
         17,
@@ -302,15 +306,18 @@ unsafe fn layout(h: HWND) {
     let pane = if split { (full - 16) / 2 } else { full };
     place(CANVAS, x, 76, pane, b - 184);
     place(SECOND, x + pane + 16, 76, pane, b - 184);
+    place(SWAP, x + 234, b - 98, 116, 36);
     place(STAR, x, b - 98, 118, 36);
     place(SPLIT, x + 126, b - 98, 100, 36);
     place(CONNECT, x + full - 157, b - 98, 157, 36);
 
+    let full = full.min(690);
+    let login = GetWindowLongW(GetDlgItem(h, 165), GWL_STYLE) as u32 & WS_VISIBLE != 0;
     #[cfg(feature = "embedded")]
     {
         for k in 0..3 {
-            place(166 + k, x, 169 + k * 84, full, 22);
-            place(162 + k, x, 195 + k * 84, full, 34);
+            place(166 + k, x, 243 + k * 79, full, 22);
+            place(162 + k, x, 267 + k * 79, full, 34);
         }
         place(165, x, b - 103, 141, 36);
     }
@@ -324,17 +331,35 @@ unsafe fn layout(h: HWND) {
     place(HOST, x, 327, full - 119, 32);
     place(7, x + full - 107, 303, 107, 20);
     place(PORT, x + full - 107, 327, 107, 32);
-    place(8, x, 377, 127, 20);
-    place(PROTOCOL, x, 401, 127, 35);
-    place(9, x + 141, 377, full - 141, 20);
-    place(PROD, x + 141, 401, full - 141, 35);
-    place(GUIDE, x, 165, full, 260);
-    place(POLICY, x, 453, full, b - 548);
-    place(EDIT, x + 234, b - 98, 110, 36);
+    let half = (full - 14) / 2;
+    place(8, x, 377, half, 20);
+    place(PROTOCOL, x, 401, half, 35);
+    place(9, x + half + 14, 377, half, 20);
+    place(PROD, x + half + 14, 401, half, 35);
+    place(GUIDE, x, 154, full, 42);
+    let cards = full.min(690);
+    for (i, id) in [NEW_RDP, NEW_SSH, FROM_FILE].into_iter().enumerate() {
+        place(id, x, 208 + i as i32 * 80, cards, 70);
+    }
+    place(RESET_SEARCH, 18, 280, SIDE - 36, 36);
+    if login {
+        place(POLICY, x, 160, full, 80);
+    } else {
+        place(POLICY, x, 453, full, b - 558);
+    }
+    let show_edit = !split || full >= 650;
+    EnableWindow(GetDlgItem(h, EDIT), show_edit as i32);
+    place(
+        EDIT,
+        x + if split { 358 } else { 234 },
+        b - 98,
+        if show_edit { 110 } else { 0 },
+        36,
+    );
     place(SAVE, x, b - 103, 141, 36);
     place(CANCEL, x + 151, b - 103, 104, 36);
     place(REMOVE, x + full - 104, b - 103, 104, 36);
-    place(STATUS, x, b - 49, full, 40);
+    place(STATUS, x, b - 49, w - x - 26, 40);
     InvalidateRect(h, null(), 1);
 }
 
@@ -381,6 +406,7 @@ impl App {
         button(STAR, "Favorite")?;
         button(ONLY, "Favorites")?;
         button(SPLIT, "Split view")?;
+        button(SWAP, "Swap  F6")?;
         button(CONNECT, "Open client")?;
         for i in 0..3 {
             button(TAB + i, "")?;
@@ -439,6 +465,10 @@ impl App {
         )?;
         label(EMPTY, "")?;
         label(GUIDE, "")?;
+        button(NEW_RDP, "New Windows desktop")?;
+        button(NEW_SSH, "New SSH terminal")?;
+        button(FROM_FILE, "Import .rdp file")?;
+        button(RESET_SEARCH, "Show all profiles")?;
         label(DETAIL, "")?;
         label(ENV, "")?;
         for (i, id, title, max) in [
@@ -483,7 +513,7 @@ impl App {
             } else {
                 #[cfg(feature = "embedded")]
                 {
-                    "Connect in this tab   ·   Ctrl+Alt+Home releases remote input"
+                    "Ctrl+K   Search      Ctrl+N   New profile      Ctrl+I   Import .rdp"
                 }
                 #[cfg(not(feature = "embedded"))]
                 "Preview tabs   ·   Open launches a separate Windows client"
@@ -601,14 +631,15 @@ impl App {
                 self.data.connections.len()
             ),
         );
+
         visible(h, EMPTY, self.ids.is_empty());
         put(
             h,
             EMPTY,
             if self.data.connections.is_empty() {
-                "No profiles yet. Choose New profile to add a desktop or SSH server."
+                "Your saved connections will appear here."
             } else {
-                "No matches. Clear search, turn off favorites and select All."
+                "No matches. Try a different name or clear the filters."
             },
         );
         visible(h, LIST, !self.ids.is_empty());
@@ -620,14 +651,22 @@ impl App {
         let e = self.selected.and_then(|i| self.data.connections.get(i));
         let present = e.is_some() || editing;
         visible(h, GUIDE, !present);
+        for id in [NEW_RDP, NEW_SSH, FROM_FILE] {
+            visible(h, id, !present);
+        }
+        visible(
+            h,
+            RESET_SEARCH,
+            self.ids.is_empty() && !editing && !self.data.connections.is_empty(),
+        );
         if !present {
             put(
                 h,
                 GUIDE,
                 if self.data.connections.is_empty() {
-                    "1     Choose New profile or press Ctrl+N.\r\n\r\n2     Enter a name, folder and address.\r\n\r\n3     Choose RDP for a Windows desktop or SSH for a terminal. Leave the port blank for the default.\r\n\r\n4     Mark production systems and save with Ctrl+S."
+                    "Choose a connection type. You can review the destination before signing in."
                 } else {
-                    "Select a desktop or terminal in the sidebar to open its offline preview.\r\n\r\nPress Ctrl+F to select your search text, then press Backspace to clear it. Choose All to reset the protocol filter."
+                    "Open a saved connection from the sidebar or add a new one here."
                 },
             );
         }
@@ -647,6 +686,7 @@ impl App {
         visible(h, REMOVE, self.page == Page::Edit);
         visible(h, CANVAS, !editing && present);
         visible(h, SECOND, !editing && present && self.secondary.is_some());
+        visible(h, SWAP, !editing && present && self.secondary.is_some());
         for id in [STAR, SPLIT, CONNECT] {
             visible(h, id, !editing && present);
         }
@@ -708,7 +748,7 @@ impl App {
         }
         layout(h);
         visible(h, DETAIL, editing || !present);
-        visible(h, POLICY, editing || !present);
+        visible(h, POLICY, editing);
         visible(h, RELOAD, !editing && !self.demo);
         for id in [SAVE, CANCEL] {
             visible(h, id, editing)
@@ -731,7 +771,7 @@ impl App {
                 Page::New => "New profile",
                 Page::Edit => "Edit profile",
                 Page::View if present => "Profile details",
-                _ if self.data.connections.is_empty() => "Get started",
+                _ if self.data.connections.is_empty() => "Add your first connection",
                 _ => "Choose a profile",
             },
         );
@@ -755,6 +795,16 @@ impl App {
     unsafe fn hint(&self) {
         let editing = self.page != Page::View;
         let h = self.hwnd;
+        visible(h, 2, self.workspace.tabs.is_empty());
+        put(
+            h,
+            2,
+            if self.demo {
+                "Demo workspace"
+            } else {
+                "Connections"
+            },
+        );
         for slot in 0..3 {
             let entry = self.workspace.tabs.get(self.workspace.start + slot);
             for id in [TAB + slot as i32, CLOSE + slot as i32] {
@@ -1038,7 +1088,7 @@ impl App {
         let editing = self.page != Page::View;
         #[cfg(feature = "embedded")]
         {
-            if matches!(id, ADD | EDIT | IMPORT | SPLIT | SECOND | MODE) {
+            if matches!(id, ADD | EDIT | IMPORT | SPLIT | SECOND | SWAP | MODE) {
                 self.unfocus();
             }
             if self.page == Page::Login {
@@ -1072,7 +1122,7 @@ impl App {
                     self.refresh(Some(i));
                 }
             }
-            SECOND if event == 0 => {
+            SECOND | SWAP if event == 0 => {
                 if let Some(i) = self.secondary {
                     self.activate(i);
                 }
@@ -1093,15 +1143,22 @@ impl App {
                         put(
                             h,
                             STATUS,
-                            "Actions apply to the left pane. Click the right pane to swap.",
+                            "Left pane controls input   ·   F6 swaps panes   ·   Ctrl+Alt+Home releases input",
                         );
                     } else {
-                        put(h, STATUS, "Single preview");
+                        put(h, STATUS, "Single pane");
                     }
                     self.show();
                 }
             }
-            IMPORT => {
+            RESET_SEARCH => {
+                self.only = false;
+                self.filter = 0;
+                put(h, SEARCH, "");
+                self.refresh(self.selected);
+                SetFocus(GetDlgItem(h, LIST));
+            }
+            IMPORT | FROM_FILE => {
                 if let Some(e) = pick(h)? {
                     self.review_import(e)?;
                 }
@@ -1223,9 +1280,9 @@ kind(e),e.folder,e.name,e.endpoint());
                 self.filter = id - FILTER;
                 self.refresh(self.selected);
             }
-            ADD | EDIT => {
+            ADD | NEW_RDP | NEW_SSH | EDIT => {
                 self.previous = self.selected;
-                self.page = if id == ADD {
+                self.page = if id != EDIT {
                     self.selected = None;
                     Page::New
                 } else if self.selected.is_some() {
@@ -1234,6 +1291,10 @@ kind(e),e.folder,e.name,e.endpoint());
                     return Ok(());
                 };
                 self.show();
+                if matches!(id, NEW_SSH | NEW_RDP) {
+                    put(h, PROTOCOL, if id == NEW_SSH { "SSH" } else { "RDP" });
+                    self.hint();
+                }
                 SetFocus(GetDlgItem(h, NAME));
                 SendMessageW(GetDlgItem(h, NAME), EM_SETSEL, 0, -1);
                 put(
@@ -1610,6 +1671,8 @@ unsafe fn run() -> Result<(), &'static str> {
                 (VK_E, true) => EDIT,
                 (VK_M, true) => MODE,
                 (VK_N, true) => ADD,
+                (VK_I, true) => IMPORT,
+                (VK_F6, false) => SECOND,
                 (VK_S, true) => SAVE,
                 (VK_F5, false) => RELOAD,
                 (VK_ESCAPE, false) => CANCEL,
