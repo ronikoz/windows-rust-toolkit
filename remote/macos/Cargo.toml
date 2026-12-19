@@ -7,7 +7,8 @@ publish=false
 license="MIT OR Apache-2.0"
 
 [features]
-engines=["dep:vt100","dep:russh", "dep:tokio", "dep:base64", "dep:ironrdp-blocking", "dep:ironrdp-session", "dep:ironrdp-graphics", "dep:ironrdp-pdu", "dep:sspi", "dep:rustls", "dep:rustls-platform-verifier", "dep:x509-parser", "dep:zeroize", "dep:ironrdp-connector"]
+ssh=["dep:vt100","dep:russh","dep:tokio","dep:base64","dep:zeroize"]
+engines=["ssh", "dep:ironrdp-blocking", "dep:ironrdp-session", "dep:ironrdp-graphics", "dep:ironrdp-pdu", "dep:sspi", "dep:rustls", "dep:rustls-platform-verifier", "dep:x509-parser", "dep:zeroize", "dep:ironrdp-connector"]
 
 [dependencies]
 vt100 = { optional=true, version="=0.16.2" }
@@ -36,4 +37,4 @@ windows-sys={version="=0.59.0", features=["Win32_Security_Cryptography"]}
 
 [[example]]
 name="remote-ssh"
-required-features=["engines"]
+required-features=["ssh"]

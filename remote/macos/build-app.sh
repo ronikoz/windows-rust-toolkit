@@ -9,7 +9,7 @@ echo "Output $out"
 bundle="$out/Remote Manager.app"
 bin="$bundle/Contents/MacOS"
 mkdir -p "$bin"
-cargo build --locked --target "$target" --features engines --example remote-ssh
+cargo build --locked --target "$target" --features ssh --example remote-ssh
 cp "$CARGO_TARGET_DIR/$target/debug/examples/remote-ssh" "$bin/"
 swiftc -O -framework AppKit app/Main.swift -o "$bin/RemoteManager"
 cp app/Info.plist "$bundle/Contents/"
@@ -21,7 +21,7 @@ ditto -c -k --keepParent "$bundle" "$out/Remote-Manager-macOS-$target.zip"
 if [[ ${1:-} == --test ]]; then
   export SSH_FIXTURE
   SSH_FIXTURE=$(cargo test --target "$target" --locked --features engines --lib --no-run --message-format=json |
-    python3 -c 'import sys,json; print(next(o["executable"] for o in map(json.loads,sys.stdin) if o.get("executable")))')
+    python3 -c 'import sys,json; print([o["executable"] for o in map(json.loads,sys.stdin) if o.get("executable")][0])')
   mkdir "$out/test"
   cp "$bin/RemoteManager" "$out/test/"
   cp "$bin/remote-ssh" "$out/test/client"

@@ -12,10 +12,10 @@ pub mod rdp_file;
 #[cfg(feature = "engines")]
 #[path = "../../src/gui/rdp_session.rs"]
 pub mod rdp_session;
-#[cfg(feature = "engines")]
+#[cfg(feature = "ssh")]
 #[path = "../../src/gui/transport.rs"]
 pub mod sessions;
-#[cfg(feature = "engines")]
+#[cfg(feature = "ssh")]
 #[path = "../../src/gui/ssh_session.rs"]
 pub mod ssh_session;
 

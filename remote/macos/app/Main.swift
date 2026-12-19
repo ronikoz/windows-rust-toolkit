@@ -49,6 +49,8 @@ final class Terminal: NSTextView {
 
 final class Pane: NSView {
     let terminal = Terminal(frame: .zero)
+    let viewport = NSScrollView()
+    let destination = NSTextField(labelWithString: "")
     let title = NSTextField(labelWithString: "")
     let status = NSTextField(labelWithString: "")
     let action = NSButton(title: "Connect", target: nil, action: nil)
@@ -78,7 +80,7 @@ final class Pane: NSView {
         action.bezelStyle = .rounded
         action.target = self
         action.action = #selector(toggle)
-        for view in [title, status, action, terminal] as [NSView] { addSubview(view) }
+        for view in [title, status, action, viewport, destination] as [NSView] { addSubview(view) }
         for (field, label) in zip(fields, ["Host", "Port", "Username", "Password", "Verified SHA256:… host key fingerprint"]) {
             field.placeholderString = label
             field.setAccessibilityLabel("\(name) \(label)")
@@ -88,6 +90,18 @@ final class Pane: NSView {
         }
         port.stringValue = "22"
         fingerprint.toolTip = "Verify the complete SHA256 fingerprint independently before connecting."
+        destination.font = .monospacedSystemFont(ofSize: 13, weight: .medium)
+        destination.textColor = .secondaryLabelColor
+        destination.lineBreakMode = .byTruncatingMiddle
+        viewport.hasHorizontalScroller = true
+        viewport.hasVerticalScroller = true
+        viewport.autohidesScrollers = true
+        viewport.wantsLayer = true
+        viewport.layer?.cornerRadius = 9
+        viewport.documentView = terminal
+        terminal.isVerticallyResizable = false
+        terminal.isHorizontallyResizable = false
+        terminal.textContainer?.widthTracksTextView = false
         terminal.isEditable = false
         terminal.isSelectable = true
         terminal.isRichText = false
@@ -100,7 +114,6 @@ final class Pane: NSView {
         terminal.setAccessibilityLabel("\(name) SSH terminal")
         terminal.transmit = { [weak self] text in
             guard let self = self, self.live else { return }
-            if CommandLine.arguments.contains("--self-test") { print("Key", self.title.stringValue, text.utf8.count) }
             self.send(["input": text])
         }
         terminal.focusChanged = { [weak self] in
@@ -128,8 +141,13 @@ final class Pane: NSView {
         user.frame = NSRect(x: 16, y: 85, width: w / 2 - 4, height: 24)
         password.frame = NSRect(x: 20 + w / 2, y: 85, width: w / 2 - 4, height: 24)
         fingerprint.frame = NSRect(x: 16, y: 117, width: w, height: 24)
-        terminal.frame = NSRect(x: 16, y: 155, width: w, height: bounds.height - 171)
-        let size = min(22, (w - 26) / 49, (terminal.bounds.height - 34) / 33)
+        destination.frame = NSRect(x: 18, y: 51, width: w - 4, height: 22)
+        let top: CGFloat = live ? 88 : 155
+        viewport.frame = NSRect(x: 16, y: top, width: w, height: bounds.height - top - 16)
+        let size = max(13, min(18, (w - 26) / 49, (viewport.bounds.height - 34) / 33))
+        let area = NSSize(width: max(w, 50 * size + 26), height: max(viewport.bounds.height, 34 * size + 34))
+        terminal.frame = NSRect(origin: .zero, size: area)
+        terminal.textContainer?.containerSize = area
         let font = NSFont.monospacedSystemFont(ofSize: floor(size), weight: .regular)
         if terminal.font != font { terminal.font = font }
     }
@@ -139,7 +157,11 @@ final class Pane: NSView {
         status.textColor = live ? accent : .secondaryLabelColor
         action.title = process == nil ? "Connect" : "Disconnect"
         action.isEnabled = !closing
-        for field in fields { field.isEnabled = process == nil }
+        for field in fields { field.isEnabled = process == nil; field.isHidden = live }
+        destination.isHidden = !live
+        destination.stringValue = host.stringValue == "Loopback" && CommandLine.arguments.contains("--self-test") ? "fixture @ localhost   /   Echo server" : "\(user.stringValue)@\(host.stringValue) : \(port.stringValue)"
+        destination.toolTip = destination.stringValue
+        needsLayout = true
     }
 
     @objc func toggle() {
@@ -221,6 +243,7 @@ final class Pane: NSView {
         } else if json["status"] == "live", !closing {
             live = true
             update("●  Live")
+            terminal.scrollToBeginningOfDocument(nil)
             // A background login must never steal keyboard focus.
         } else if json["status"] == "closed" {
             disconnect()
@@ -241,8 +264,8 @@ final class Pane: NSView {
 }
 
 final class Controller: NSObject, NSApplicationDelegate {
-    let left = Pane("Left", .systemTeal)
-    let right = Pane("Right", .systemBlue)
+    let left = Pane("SSH  /  01", .systemTeal)
+    let right = Pane("SSH  /  02", .systemBlue)
     let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1340, height: 660),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable],
                           backing: .buffered, defer: false)
@@ -251,7 +274,7 @@ final class Controller: NSObject, NSApplicationDelegate {
     var leaked = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        window.title = "Remote Manager   ·   SSH   /   80 × 24"
+        window.title = "Remote Manager   ·   SSH   /   80 × 24   ·   Made by Ron Kozach"
         window.appearance = NSAppearance(named: .darkAqua)
         window.backgroundColor = NSColor(white: 0.085, alpha: 1)
         window.contentMinSize = NSSize(width: 1020, height: 550)
@@ -322,7 +345,7 @@ final class Controller: NSObject, NSApplicationDelegate {
         if stage == 1 && (!left.live || !right.live) { fail("early disconnect") }
         if leaked { fail("cross-pane echo") }
         if Date() > deadline {
-            print("Synthetic terminal diagnostics", left.terminal.string.debugDescription, right.terminal.string.debugDescription)
+            print("Terminal lengths", left.terminal.string.count, right.terminal.string.count)
             fflush(stdout)
             fail("timeout")
         }
