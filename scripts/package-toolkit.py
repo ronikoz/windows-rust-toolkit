@@ -1,4 +1,4 @@
-"""Combine four verified same-revision archives. Never execute or extract input files."""
+"""Combine five verified same-revision archives. Never execute or extract input files."""
 from pathlib import Path
 import argparse
 import hashlib
@@ -7,6 +7,7 @@ import subprocess
 import zipfile
 
 TOOLS = {
+    "resource": {"resource-viewer.exe", "resource-snapshot.exe"},
     "event": {"event-viewer.exe", "event-viewer-poc.exe"},
     "firewall": {"firewall-viewer.exe"},
     "service": {"service-viewer.exe", "service-snapshot.exe"},

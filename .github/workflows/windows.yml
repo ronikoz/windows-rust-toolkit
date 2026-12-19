@@ -1,7 +1,7 @@
 name: Windows verification
 on:
   push:
-    branches: [main, 'codex/**']
+    branches: [main, 'codex/**', release/desktop-preview]
   pull_request:
   workflow_dispatch:
   schedule:
@@ -48,17 +48,26 @@ jobs:
       - name: Verify network package
         shell: pwsh
         run: python firewall/package-preview.py "$env:RUNNER_TEMP/network.zip" --release --network
+      - name: Verify resource package
+        shell: pwsh
+        run: python firewall/package-preview.py "$env:RUNNER_TEMP/resource.zip" --release --resource
       - name: Verify combined toolkit
         shell: pwsh
         run: |
           $event = (Get-Item "$env:RUNNER_TEMP/event-archives/*.zip").FullName
-          python scripts/package-toolkit.py "$env:RUNNER_TEMP/toolkit.zip" --event $event --firewall "$env:RUNNER_TEMP/firewall.zip" --service "$env:RUNNER_TEMP/services.zip" --network "$env:RUNNER_TEMP/network.zip"
+          python scripts/package-toolkit.py "$env:RUNNER_TEMP/toolkit.zip" --resource "$env:RUNNER_TEMP/resource.zip" --event $event --firewall "$env:RUNNER_TEMP/firewall.zip" --service "$env:RUNNER_TEMP/services.zip" --network "$env:RUNNER_TEMP/network.zip"
       - name: Save the verified viewer bundle
         if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: Windows-Viewers-x64-preview
-          path: ${{ runner.temp }}/toolkit.zip
+          path: |
+            ${{ runner.temp }}/toolkit.zip
+            ${{ runner.temp }}/resource.zip
+            ${{ runner.temp }}/event-archives/*.zip
+            ${{ runner.temp }}/firewall.zip
+            ${{ runner.temp }}/services.zip
+            ${{ runner.temp }}/network.zip
           retention-days: 14
           if-no-files-found: error
 
@@ -68,7 +77,6 @@ jobs:
     timeout-minutes: 30
     env:
       RUSTFLAGS: -C target-feature=+crt-static -C link-arg=/Brepro
-      CARGO_PROFILE_RELEASE_OPT_LEVEL: 1
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -92,7 +100,9 @@ jobs:
           python -B remote/lab/test-embedded.py $exe $fixture[0].executable
           New-Item -ItemType Directory preview
           Copy-Item $exe, LICENSE-APACHE, LICENSE-MIT -Destination preview
-          "Unsigned interactive test build. Use only in a lab. See https://github.com/ronikoz/windows-rust-toolkit/tree/$env:GITHUB_SHA/remote" | Set-Content preview/START.txt
+          Copy-Item remote/embedded/Cargo.lock preview
+          Copy-Item remote/README.md preview
+          "Unsigned interactive alpha. Use only in a lab. See https://github.com/ronikoz/windows-rust-toolkit/tree/$env:GITHUB_SHA/remote" | Set-Content preview/START.txt
       - name: Save only the client and licenses
         if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

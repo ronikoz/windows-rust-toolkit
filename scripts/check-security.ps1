@@ -5,7 +5,7 @@ $ErrorActionPreference='Stop'
 $PSNativeCommandUseErrorActionPreference=$true
 & $Leaks git . --redact --no-banner
 & $Leaks git . --pre-commit --staged --redact --no-banner
-$products=@('.', 'firewall', 'services', 'network', 'remote/embedded', 'remote/macos')
+$products=@('.', 'firewall', 'services', 'network', 'resource', 'remote/embedded', 'remote/macos')
 $expected=@($products | ForEach-Object { if($_ -eq '.'){'Cargo.lock'}else{"$_/Cargo.lock"} })
 $tracked=@(git ls-files -- Cargo.lock '*/Cargo.lock')
 if(Compare-Object $expected $tracked){throw 'Review Cargo.lock coverage before changing the active package list'}
@@ -14,6 +14,8 @@ foreach($dir in $products){
     cargo fmt --manifest-path "$dir/Cargo.toml" --check
     cargo metadata --format-version 1 --manifest-path "$dir/Cargo.toml" --filter-platform x86_64-pc-windows-msvc --all-features --locked --offline | Out-Null
 }
+cargo clippy --locked --offline --release --manifest-path resource/Cargo.toml --all-targets -- -D warnings
+cargo test --locked --offline --release --manifest-path resource/Cargo.toml
 python scripts/package-inventory.py | Out-Null
 cargo clippy --locked --offline --release --all-targets -- -D warnings
 cargo test --locked --offline --release

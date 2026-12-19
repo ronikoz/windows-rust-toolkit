@@ -1,0 +1,14 @@
+Resource Viewer | Windows x64
+
+Keep Windows protections enabled. Verify the release checksum before use.
+No installation, administrator access or network access is required.
+
+Open resource-viewer.exe. Each refresh takes two readings roughly one second
+apart. All sorts by CPU. Select CPU active or I/O active to reduce the list.
+Use Process tree to see verified parent links. Try PID:1234 or Parent:1234
+with your own PIDs. F5 takes another sample. A dash means unavailable.
+
+Process transfers include pipes and other non-disk I/O. Physical disk rates
+in the inspector apply to the entire PC. A ticket draft is local text.
+Review it before copying. The sidebar can open a trusted sibling viewer
+only after confirmation. Review the target path and search text first.

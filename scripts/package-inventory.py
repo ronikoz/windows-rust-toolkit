@@ -45,5 +45,5 @@ def inventory(project):
 
 
 if __name__ == "__main__":
-    print(json.dumps({p: inventory(p) for p in (".", "firewall", "services", "network")},
+    print(json.dumps({p: inventory(p) for p in (".", "firewall", "services", "network", "resource")},
                      sort_keys=True, indent=2))

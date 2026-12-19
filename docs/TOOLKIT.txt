@@ -4,6 +4,7 @@ Unsigned prerelease. Verify the ZIP checksum, extract into a new trusted
 folder and keep Windows security controls enabled. No installer is needed.
 
 Choose a question
+* What is using CPU or memory? Open resource-viewer.exe
 * Who owns this port? Open network-viewer.exe
 * Is the service running? Open service-viewer.exe
 * Is there a matching rule? Open firewall-viewer.exe

@@ -153,6 +153,49 @@ def demo(click, field, tree, drag):
     assert field(22) == "Choose a profile"
 
 
+def groups(click, field, tree, drag):
+    click(175)
+    field(112, "Lab//invalid")
+    click(105)
+    assert "levels" in field(20)
+    field(112, "Sites/North")
+    click(105)
+    assert tree() == 2 and "created" in field(20)
+    click(103)
+    assert field(112) == "Sites/North"
+    field(111, "First")
+    field(113, "first.example.invalid")
+    click(105)
+    click(175)
+    field(112, "sites/north")
+    click(105)
+    assert "already exists" in field(20)
+    click(106)
+    click(175)
+    field(112, "Sites/South")
+    click(105)
+    assert tree() == 4
+    click(103)
+    assert field(112) == "Sites/South"
+    field(111, "Second")
+    field(113, "second.example.invalid")
+    click(105)
+    click(175)
+    field(112, "Archive")
+    click(105)
+    assert tree() == 6
+
+
+def reload_groups(click, field, tree, drag):
+    assert tree() == 6
+    assert tree(1) == 2 and tree(1) == 6
+    tree(3)
+    click(104)
+    field(112, "Sites/South")
+    click(105)
+    assert tree() == 6 and "Sites/South" in field(130)
+
+
 def create(click, field, tree, drag):
     for button, protocol in [(170, "RDP"), (171, "SSH")]:
         click(button)
@@ -227,8 +270,14 @@ if __name__ == "__main__":
         source.write_text("full address:s:server.example.invalid:3391\nusername:s:discard\n", encoding="utf-16")
         run(root, [str(source)], imported)
         assert not path.exists()
+        (root / "groups").mkdir()
+        run(root / "groups", [], groups)
+        run(root / "groups", [], reload_groups)
+        grouped = json.loads((root / "groups" / path.relative_to(root)).read_bytes())
+        assert grouped["folders"] == ["Sites/North", "Sites/South", "Archive"]
+        assert [entry["folder"] for entry in grouped["connections"]] == ["Sites/South"] * 2
         run(root, [], create)
         assert json.loads(path.read_bytes())["connections"][0]["protocol"] == "ssh"
         run(root, [], edit)
         assert json.loads(path.with_name("previous.json").read_bytes())["connections"][0]["name"] == "Test"
-    print("GUI drag, split, favorites, launch cancellation, demo, filters, validation, save, reload, backup and stale edit checks passed")
+    print("GUI folders, reload, grouping, drag, split, favorites, launch cancellation, demo, filters, validation, save, reload, backup and stale edit checks passed")
