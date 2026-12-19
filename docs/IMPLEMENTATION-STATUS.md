@@ -1,5 +1,14 @@
 # Implementation status
 
+## Interface preview · 2026-12-19
+
+[Windows CI](https://github.com/ronikoz/windows-rust-toolkit/actions/runs/50532629671) and [Apple Silicon CI](https://github.com/ronikoz/windows-rust-toolkit/actions/runs/50532629673) passed on revision 730e1b5. Use the [preview guide](PREVIEWS.md) for temporary artifacts. Tagged releases are unchanged.
+
+- Windows Remote Manager passed 27 Rust tests. Its separate GUI harness runs the ignored fixture. The downloaded executable passed first-run protocol selection, swap, profile editing, split SSH input isolation, RDP downgrade rejection and disconnect tests. No production host was used.
+- The downloaded viewer bundle passed Event Viewer checks against Get-WinEvent. The first private-desktop run timed out waiting for event rows. A repeat passed. The original harness clicked the error preset before checking channel readiness and assumed recent errors existed. Neither condition was established as the cause. The harness now waits for readiness and uses all recent levels. Three successive runs passed across all four extracted viewers. The test still requires recent local events.
+- AppKit sign-in and split-screen images are runner captures. Two loopback SSH servers echoed independent markers and the second remained usable when the first closed. Interactive RDP login, physical keyboard layouts, accessibility and actual shells remain open.
+- Resource Viewer changes are local only. No released package includes it.
+
 ## Native UI verification · 2026-12-19
 
 [Apple Silicon CI](https://github.com/ronikoz/windows-rust-toolkit/actions/runs/50530956203) built the Swift AppKit window and Rust worker. The split test passed with separate authenticated loopback servers and independent shutdown. A first run exposed a Rust stdin lock held across the session. A later run exposed an early exit while parsing Cargo's output. Both paths now run in CI. The combined engine test still warns about deprecated Tokio descriptor registration in async-dnssd. The SSH-only app excludes that dependency. Do not infer RDP readiness.

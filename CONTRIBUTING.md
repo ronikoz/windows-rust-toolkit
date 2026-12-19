@@ -6,7 +6,7 @@ Run `python scripts/test-workspace.py <extracted-folder> <new-log-path>` on Wind
 
 ## Choose a contribution
 
-- **Test** one [README walkthrough](README.md) with keyboard navigation or high contrast. [Report a reproducible issue](https://github.com/ronikoz/windows-rust-toolkit/issues/new?template=bug.md) using fictional data.
+- **Test** one [illustrated walkthrough](docs/WALKTHROUGH.md) with keyboard navigation or high contrast. [Report a reproducible issue](https://github.com/ronikoz/windows-rust-toolkit/issues/new?template=bug.md) using fictional data.
 - **Improve a guide** by naming the exact button, the expected result and what to try if nothing appears. Use only synthetic screenshots.
 - **Propose a feature** by describing the operator’s question and a read-only Windows reference for the answer. [Discuss larger changes first](https://github.com/ronikoz/windows-rust-toolkit/issues/new?template=idea.md).
 - **Write code** in a fork on a short-lived branch. Keep the change focused on one workflow. Add a test that demonstrates the edge case and explain any new dependency. Open a pull request against main.
@@ -19,6 +19,8 @@ Run `python scripts/test-workspace.py <extracted-folder> <new-log-path>` on Wind
 | Firewall Viewer | firewall/Cargo.toml | Get-NetFirewallRule and associated filters |
 | Service Viewer | services/Cargo.toml | Win32_Service and Get-Service |
 | Network Viewer | network/Cargo.toml | Get-NetTCPConnection, Get-NetUDPEndpoint and numeric netstat |
+| Remote Manager on Windows | remote/embedded/Cargo.toml | [GUI and loopback tests](remote/README.md) |
+| Remote Manager on Mac | remote/macos/Cargo.toml | [AppKit and split SSH checks](docs/REMOTE-MANAGER-MACOS.md) |
 
 Service and Network share src/snapshot_window.rs. Run both GUI suites after changing that file. Keep screenshots, traces and CLI output with real endpoints out of issues and commits.
 

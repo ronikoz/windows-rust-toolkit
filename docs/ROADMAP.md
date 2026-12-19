@@ -4,6 +4,12 @@
 
 [Windows x64 downloads](../README.md#download-for-windows-x64) include four viewers. [Resource Viewer and the new layouts](../README.md#viewer-previews) remain in local development. [Remote Manager](../README.md#remote-manager) is available as a [standalone Windows Alpha 2](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-v0.1.0-alpha.2/Remote-Manager-v0.1.0-alpha.2-windows-x64-unsigned.zip) with loopback SSH evidence. Windows desktop sign-in and successful mixed sessions still need independent validation. [The native macOS preview](REMOTE-MANAGER-MACOS.md) builds on Apple Silicon and tests two independent AppKit SSH panes. Next validate real shells, accessibility and keyboard layouts.
 
+## Next validation work
+
+1. Run Remote Manager against a disposable Windows desktop and a real SSH shell. Verify keyboard ownership, reconnect and independent disconnect.
+2. Test the redesigned interfaces at 125%, 150% and 200% scaling. Include high contrast, keyboard-only navigation, Narrator and VoiceOver.
+3. Review dependency warnings, refresh release evidence and package each approved build with a distinct tag. Keep interactive clients separate from the read-only viewer bundle.
+
 ## Earlier milestones
 
 The entries below record earlier development decisions and test results. See the links above for current availability.

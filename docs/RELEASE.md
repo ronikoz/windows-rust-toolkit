@@ -4,13 +4,13 @@
 
 From a clean commit, build the individual candidates first. Run `python scripts/package-toolkit.py toolkit.zip --event event.zip --service services.zip --network network.zip --firewall firewall.zip` with the actual ZIP paths. Check the revision and hashes, test the extracted folder with scripts/test-workspace.py, and publish a separate SHA256SUMS.txt with each archive. Roll back by closing the apps and extracting the previous verified release into a new directory.
 
-Each tool has its own ZIP, tag series and checksum file. Firewall Viewer uses firewall-v0.1.0-rc.1. Event Viewer retains v0.1.0-rc.4. Existing releases are immutable by convention. Do not reuse tags or attach a newer binary to an older release.
+Each tool has its own ZIP, tag series and checksum file. Use the [download table](../README.md#download-for-windows-x64) to identify the current tag for each product. Existing releases are immutable by convention. Do not reuse tags or attach a newer binary to an older release.
 
 ## Continuous checks
 
 [Windows verification](../.github/workflows/windows.yml) runs on main and codex branch pushes, pull requests, manual dispatch and Mondays at 05:17 UTC. A Windows runner checks out full history with read-only contents access and without persistent checkout credentials. The workflow cannot publish releases. Review the workflow and build scripts before running untrusted changes. This workflow does not configure branch protection.
 
-[ci-windows.ps1](../scripts/ci-windows.ps1) retrieves pinned scanner archives, verifies their SHA-256 hashes, fetches locked dependencies and runs [check-security.ps1](../scripts/check-security.ps1). Checks include Gitleaks, RustSec, crate archive hashes, formatting, Clippy, native tests and builds. Warnings fail the native audit. The two development-only lockfiles allow maintenance warnings. Review them separately. A weekly failure needs triage even when no source changed.
+[ci-windows.ps1](../scripts/ci-windows.ps1) retrieves pinned scanner archives, verifies their SHA-256 hashes, fetches locked dependencies and runs [check-security.ps1](../scripts/check-security.ps1). Checks include Gitleaks, RustSec, crate archive hashes, formatting, Clippy, native tests and builds. Warnings fail the native audit. All six tracked lockfiles are included. Compiler deprecations in transitive dependencies are distinct from RustSec findings. [Preview artifacts](PREVIEWS.md) expire after 14 days. They do not update release assets. A weekly failure needs triage even when no source changed.
 
 To add another product, include its locked manifest in both scripts and the inventory generator. Add its own test, portable build and notice checks. Keep host-dependent checks separate from CI.
 

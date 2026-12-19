@@ -13,6 +13,8 @@
 
 **On a Mac?** [Get the Apple Silicon SSH test build](docs/REMOTE-MANAGER-MACOS.md). GitHub sign-in is required. The Mac ZIP in the older Alpha 2 release contains source only.
 
+**Testing the redesigned interfaces?** [Choose a preview build](docs/PREVIEWS.md) for Windows or macOS. These temporary builds include changes made after the tagged releases above.
+
 <details>
 <summary>Download just one Windows viewer</summary>
 
@@ -82,9 +84,20 @@ In **Resource Viewer**, select a process and press **F5** a few times. Read the 
 
 The Windows alpha brings RDP desktops and SSH terminals into one tabbed workspace. It uses IronRDP and russh directly. **Remote sessions are interactive.** Commands and clicks can change the remote machine. Use an authorized test system.
 
+**Windows preview** · Choose **New Windows desktop**, **New SSH terminal** or **Import .rdp file** on first launch. A disconnected profile shows its destination, environment and trust requirements. Press **F6** or choose **Swap** to change sides while input is local.
+
+![Windows development build comparing two disconnected demo profiles](docs/guide/remote-overview.png)
+
+<details>
+<summary>See the published Alpha 2 interface during a loopback test</summary>
+
 ![Two authenticated loopback SSH sessions in split view. Only the left server received the test character Z.](docs/guide/remote-ssh.png)
 
+</details>
+
 ### From a profile to a session
+
+[See the first-run screens and keyboard shortcuts](docs/PREVIEWS.md#remote-manager-on-windows).
 
 1. **Create or import.** Choose **New profile** or **Import .rdp**. Review the folder, target, protocol, port and production marker. Import reads a direct desktop address and port from a local UTF-8 or UTF-16LE file up to 256 KiB. It discards credentials and device settings and rejects unsupported gateway, RemoteApp and signed configurations. Saving a profile does not connect.
 2. **Organize.** Star a favorite with **Ctrl+D**, drag a disconnected profile to a folder or rearrange the tabs. A tab initially shows a preview. Demo mode uses temporary profiles and cannot connect.
@@ -128,7 +141,7 @@ A future VPN profile could check the expected adapter, DNS and route before conn
 | Suggest an IT workflow | [Discuss an idea](https://github.com/ronikoz/windows-rust-toolkit/issues/new?template=idea.md) | Describe one troubleshooting question, the evidence needed and a safe way to verify it |
 | Contribute code | [Read the contributor guide](CONTRIBUTING.md) | Pick one tool, add a small regression test, then open a focused pull request |
 
-**For a useful report**, include the exact release tag, the viewer, your Windows version, the steps you tried and the smallest example that reproduces the problem. For preview ideas, label the request as a proposal so maintainers can separate it from release bugs.
+**For a useful report**, include the exact release tag, the tool, your operating system version, the steps you tried and the smallest example that reproduces the problem. For preview ideas, label the request as a proposal so maintainers can separate it from release bugs.
 
 Good first tests include keyboard-only navigation, high contrast, 150% scaling and IPv6 filtering. Use fictional examples. **Never post a customer log, full endpoint list or unredacted screenshot.** [Report a vulnerability privately](https://github.com/ronikoz/windows-rust-toolkit/security/advisories/new).
 

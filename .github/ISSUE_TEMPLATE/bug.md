@@ -1,11 +1,11 @@
 ---
 name: Report a bug
-about: Help reproduce a problem with a portable Windows tool
+about: Help reproduce a problem with a viewer or Remote Manager
 ---
 
 For a suspected vulnerability, [report privately](https://github.com/ronikoz/windows-rust-toolkit/security/advisories/new). Public issues must use synthetic data.
 
-## Tool, version and Windows build
+## Tool, release tag or commit, OS and architecture
 
 Include display scaling, high contrast or keyboard details if relevant.
 

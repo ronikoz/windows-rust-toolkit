@@ -76,7 +76,10 @@ def check(out,folder,desk):
   try:
    h=wait(lambda:find('EventToolkitWindow',None),app)
    wait(lambda:visible(h),'visible')
-   if app=='event':click(h,47)
+   if app=='event':
+    # The window can appear before channel enumeration finishes.
+    wait(lambda:'Run query' in read(child(h,32)), 'event channel readiness')
+    click(h,49)  # Inspect all recent levels, including healthy systems without errors.
    table=child(h,30)
    wait(lambda:send(table,4100,0,0)>0,app+' rows')
    time.sleep(.3)

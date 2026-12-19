@@ -6,9 +6,11 @@ The [native workflow](https://github.com/ronikoz/windows-rust-toolkit/actions?qu
 
 ![Two independent SSH sessions in the AppKit window using synthetic loopback echo servers](guide/remote-mac.png)
 
+![Independent account and verification fields](guide/remote-mac-login.png)
+
 1. Use an authorized test account. Obtain the server's complete SHA256 fingerprint from a trusted administrator independently of the connection.
 2. Enter the hostname, port, username, password and fingerprint on the left. Connect. Wait for **Live**, then click the terminal before typing.
-3. Repeat on the right. Confirm the highlighted pane and destination before entering commands. A new connection does not take keyboard focus.
+3. Repeat on the right. Use **⌘1** and **⌘2** to switch sides. Confirm the highlighted pane and destination before entering commands. A new connection does not take keyboard focus.
 4. Disconnect one pane and verify the other is still responsive. Disconnect both before closing the window.
 
 The app sends keystrokes to real systems. The test servers only echo bytes. Use test systems and keep secrets out of screenshots. Passwords pass through a secure input field and process memory. They are sent to the worker through a pipe and are absent from process arguments and profiles. Full memory erasure is unverified.
