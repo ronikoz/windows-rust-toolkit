@@ -84,6 +84,8 @@ def run(root, args, check):
                 raise AssertionError("Missing confirmation")
             y = 12
             if row is not None:
+                # Selection can scroll the source offscreen on small desktops.
+                assert send(control(102), 0x197, row) == 0  # LB_SETTOPINDEX
                 y += (row - send(control(102), 0x18e)) * send(control(102), 0x1a1)
                 assert y > 0
             src = control(source)
