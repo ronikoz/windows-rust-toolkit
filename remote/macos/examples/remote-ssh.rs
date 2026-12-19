@@ -95,7 +95,9 @@ fn session(req: Request) -> io::Result<()> {
     Ok(())
 }
 fn main() {
-    if let Some(req) = frame(&mut io::stdin().lock()).and_then(|line| request(&line)) {
+    // Drop stdin's guard before the session input thread acquires it.
+    let login = frame(&mut io::stdin().lock()).and_then(|line| request(&line));
+    if let Some(req) = login {
         let _ = session(req);
     }
     let _ = send(serde_json::json!({"status":"closed"}));
