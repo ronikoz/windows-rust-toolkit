@@ -1,6 +1,15 @@
 # Remote Manager for macOS
 
-**Planning only.** The first test must establish the Mac architecture, OS and toolchain. There is no tested Mac executable yet. A Mac client can exercise the same protocol servers later, but cannot close Windows-specific input, DPI or virtual CPU issues.
+**M1 in progress.** The local developer kit shares profile parsing, search, folder and tab state, the RDP decoder and Rust protocol workers with the Windows alpha. No Mac app has been released.
+
+| Evidence | Scope |
+|---|---|
+| Passed | Apple Silicon `cargo check` for the offline catalogue, search, tab model and RDP file decoder. This checks Rust code without linking an Apple executable. |
+| Passed on Windows | 18 tests under the Mac manifest with the protocol workers enabled. These include SSH loopback and RDP rejection tests. |
+| Blocked here | The Apple-target engine build reached `aws-lc-sys` and stopped at the native C compiler requirement. |
+| Pending on Mac | Establish the actual machine architecture, compile and link natively, run both engine test suites, and validate user interaction. |
+
+Mac results cannot close Windows-specific input, DPI or virtual CPU issues.
 
 ## First deliverable
 

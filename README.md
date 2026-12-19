@@ -9,7 +9,7 @@
 | [Windows x64 prereleases](#download-for-windows-x64) | Toolkit RC2 bundles Network, Service, Firewall and Event Viewer. Individual downloads are below. |
 | [Viewer previews](#viewer-previews) | Resource Viewer and the new Overview and Advanced layouts are in local testing. |
 | [Remote Manager](#remote-manager) | A separate Windows alpha for interactive SSH and RDP. Local testing only. |
-| [macOS](#macos-and-vpn-plans) | Planning for Remote Manager. No Mac download yet. |
+| [macOS](#macos-and-vpn-plans) | Early portability work for Remote Manager. No Mac app download yet. |
 
 ## Download for Windows x64
 
@@ -178,7 +178,7 @@ The alpha limits workers to four, including sessions still closing. SSH uses an 
 
 ## macOS and VPN plans
 
-The [macOS plan](docs/REMOTE-MANAGER-MACOS.md) starts with a native Mac workspace around the Rust engines. The first milestone is two isolated SSH panes. RDP, Retina input mapping, keyboard focus, VoiceOver and mixed-session tests follow. There is no tested Mac binary.
+The [macOS port](docs/REMOTE-MANAGER-MACOS.md) has started locally. Catalogue search, tree and tab state, and the direct RDP file parser passed an Apple Silicon compile check. Native linking and execution are unverified. The first UI milestone is two isolated SSH panes. RDP, Retina input mapping, keyboard focus, VoiceOver and mixed-session tests follow. There is no tested Mac binary.
 
 A future VPN profile could check the expected adapter, DNS and route before connecting. A VPN can affect other apps and sessions. Automatic tunnel changes and per-session route isolation remain design work.
 

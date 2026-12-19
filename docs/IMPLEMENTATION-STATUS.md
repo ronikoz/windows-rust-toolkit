@@ -2,7 +2,7 @@
 
 ## Current status
 
-[Windows x64 downloads](../README.md#download-for-windows-x64) include four viewers. [Resource Viewer and the new layouts](../README.md#viewer-previews) remain in local development. [Remote Manager](../README.md#remote-manager) is an interactive alpha with loopback SSH evidence. Windows desktop sign-in and successful mixed sessions still need independent validation. [macOS work](REMOTE-MANAGER-MACOS.md) is at the planning stage.
+[Windows x64 downloads](../README.md#download-for-windows-x64) include four viewers. [Resource Viewer and the new layouts](../README.md#viewer-previews) remain in local development. [Remote Manager](../README.md#remote-manager) is an interactive alpha with loopback SSH evidence. Windows desktop sign-in and successful mixed sessions still need independent validation. [macOS work](REMOTE-MANAGER-MACOS.md) has begun with a cross-target compile check.
 
 ## Earlier milestones
 
