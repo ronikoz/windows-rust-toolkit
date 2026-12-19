@@ -5,7 +5,7 @@ $ErrorActionPreference='Stop'
 $PSNativeCommandUseErrorActionPreference=$true
 & $Leaks git . --redact --no-banner
 & $Leaks git . --pre-commit --staged --redact --no-banner
-$products=@('.', 'firewall', 'services', 'network')
+$products=@('.', 'firewall', 'services', 'network', 'remote/embedded', 'remote/macos')
 $expected=@($products | ForEach-Object { if($_ -eq '.'){'Cargo.lock'}else{"$_/Cargo.lock"} })
 $tracked=@(git ls-files -- Cargo.lock '*/Cargo.lock')
 if(Compare-Object $expected $tracked){throw 'Review Cargo.lock coverage before changing the active package list'}
