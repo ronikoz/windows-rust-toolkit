@@ -1,5 +1,13 @@
 # Windows Rust Toolkit roadmap
 
+## Current status
+
+[Windows x64 downloads](../README.md#download-for-windows-x64) include four viewers. [Resource Viewer and the new layouts](../README.md#viewer-previews) remain in local development. [Remote Manager](../README.md#remote-manager) is an interactive alpha with loopback SSH evidence. Windows desktop sign-in and successful mixed sessions still need independent validation. [macOS work](REMOTE-MANAGER-MACOS.md) is at the planning stage.
+
+## Earlier milestones
+
+The entries below record earlier development decisions and test results. See the links above for current availability.
+
 Event Viewer is the first standalone tool. **Firewall Viewer is second**, ahead of Resource Monitor. Win32 remains the supported local beta throughout the comparison. Each milestone requires recorded evidence before changing defaults.
 
 | Stage | Deliverable | Decision |

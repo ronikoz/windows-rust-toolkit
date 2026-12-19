@@ -1,8 +1,15 @@
 # Windows Rust Toolkit
 
-Four portable, read-only Windows tools by [Ron Kozach](https://github.com/ronikoz). Start with the question on your ticket. Each app works independently as a standard user.
+**Investigate a Windows problem without changing the machine.** Four portable Rust viewers by [Ron Kozach](https://github.com/ronikoz) help IT teams trace a symptom from a port to its process, service, firewall rules and event history. Start as a standard user. Each viewer runs independently.
 
-[Downloads](#download-for-windows-x64) · [Network](#network-viewer) · [Services](#service-viewer) · [Firewall](#firewall-viewer) · [Events](#event-viewer) · **[Contribute](#contribute)** · [Privacy](#what-stays-on-your-pc)
+[Download for Windows](#download-for-windows-x64) · [Walkthrough](#follow-a-finding-across-viewers) · [Network](#network-viewer) · [Services](#service-viewer) · [Firewall](#firewall-viewer) · [Events](#event-viewer) · **[Contribute](#contribute)**
+
+| Availability | What you can use |
+|---|---|
+| [Windows x64 prereleases](#download-for-windows-x64) | Toolkit RC2 bundles Network, Service, Firewall and Event Viewer. Individual downloads are below. |
+| [Viewer previews](#viewer-previews) | Resource Viewer and the new Overview and Advanced layouts are in local testing. |
+| [Remote Manager](#remote-manager) | A separate Windows alpha for interactive SSH and RDP. Local testing only. |
+| [macOS](#macos-and-vpn-plans) | Planning for Remote Manager. No Mac download yet. |
 
 ## Download for Windows x64
 
@@ -134,6 +141,48 @@ Press **F8** or choose **Next similar**. In this example the selection moves fro
 
 ---
 
+## Viewer previews
+
+**Development screenshots.** Resource Viewer, the new layouts and Remote Manager are outside the published RC2 bundle. The sections below describe local builds. Their source and executables are not part of this documentation update.
+
+In **Resource Viewer**, select a process and press **F5** a few times. Read the CPU and memory trend from left to right. Each point represents a refresh. Check the PID and creation time before comparing samples because Windows can reuse a PID. Process I/O can include network traffic, so use the machine-wide disk counters for a separate check.
+
+![Resource Viewer showing a selected process and its sample history](docs/guide/views/resource-overview.png)
+
+**Overview** answers the immediate question. **Advanced** exposes identifiers, timestamps and underlying measurements. **Ctrl+M** switches views without changing permissions or redacting the data. [Compare both views across all five viewers](docs/VIEW-MODES.md).
+
+## Remote Manager
+
+The Windows alpha brings RDP desktops and SSH terminals into one tabbed workspace. It uses IronRDP and russh directly. **Remote sessions are interactive.** Commands and clicks can change the remote machine. Use an authorized test system.
+
+![Two authenticated loopback SSH sessions in split view. Only the left server received the test character Z.](docs/guide/remote-ssh.png)
+
+### From a profile to a session
+
+1. **Create or import.** Choose **New profile** or **Import .rdp**. Review the folder, target, protocol, port and production marker. Import reads a direct desktop address and port from a local UTF-8 or UTF-16LE file up to 256 KiB. It discards credentials and device settings and rejects unsupported gateway, RemoteApp and signed configurations. Saving a profile does not connect.
+2. **Organize.** Star a favorite with **Ctrl+D**, drag a disconnected profile to a folder or rearrange the tabs. A tab initially shows a preview. Demo mode uses temporary profiles and cannot connect.
+3. **Verify the destination.** Select **Connect**, check the environment and enter credentials in the sign-in form. SSH uses password authentication and requires an independently verified SHA256 host-key fingerprint. RDP requires a trusted certificate matching the server name and Network Level Authentication (NLA).
+4. **Work side by side.** Choose **Split view**. Click the right pane to swap sides, then click the left session to send input. Check the target and **Live · Input** marker before typing. **Ctrl+Alt+Home** returns control to the workspace.
+5. **Disconnect.** Use **Disconnect** or close the tab. A disconnected Windows desktop can remain signed in. Sign out inside the remote desktop when the task requires it.
+
+### What has been tested?
+
+| Check | Evidence from the local Windows alpha |
+|---|---|
+| SSH | Two authenticated loopback sessions with independent echo servers. Pane switching, input isolation, disconnect and wrong-key rejection passed. The servers did not run a shell. |
+| RDP | Negotiation, rejection of a downgrade and invalid TLS peer, input encoding, desktop size limits and pointer mapping passed automated checks. |
+| Mixed sessions | Both SSH sessions survived a rejected RDP connection. Successful Windows desktop login alongside a live SSH shell still needs an independent PC. |
+| Remaining checks | Real shell applications, Windows sign-in and reactivation, reconnects, keyboard layouts, peripherals, display scaling and accessibility. |
+
+The alpha limits workers to four, including sessions still closing. SSH uses an 80×24 terminal with limited styling and no scrollback. RDP clipboard, audio, drive and USB redirection are unavailable. Profile metadata, favorites and a previous catalogue are stored locally in plaintext under `%LOCALAPPDATA%\WindowsRustToolkit\RemoteManager`. Passwords are excluded from saved profiles. Keep secrets out of names, screenshots and issue reports.
+
+## macOS and VPN plans
+
+The [macOS plan](docs/REMOTE-MANAGER-MACOS.md) starts with a native Mac workspace around the Rust engines. The first milestone is two isolated SSH panes. RDP, Retina input mapping, keyboard focus, VoiceOver and mixed-session tests follow. There is no tested Mac binary.
+
+A future VPN profile could check the expected adapter, DNS and route before connecting. A VPN can affect other apps and sessions. Automatic tunnel changes and per-session route isolation remain design work.
+
+
 ## Contribute
 
 **You can help without writing Rust.** Try a walkthrough on a second Windows PC. If a step is confusing, tell us where you stopped and what you expected to see.
@@ -145,19 +194,21 @@ Press **F8** or choose **Next similar**. In this example the selection moves fro
 | Suggest an IT workflow | [Discuss an idea](https://github.com/ronikoz/windows-rust-toolkit/issues/new?template=idea.md) | Describe one troubleshooting question, the evidence needed and a safe way to verify it |
 | Contribute code | [Read the contributor guide](CONTRIBUTING.md) | Pick one tool, add a small regression test, then open a focused pull request |
 
+**For a useful report**, include the exact release tag, the viewer, your Windows version, the steps you tried and the smallest example that reproduces the problem. For preview ideas, label the request as a proposal so maintainers can separate it from release bugs.
+
 Good first tests include keyboard-only navigation, high contrast, 150% scaling and IPv6 filtering. Use fictional examples. **Never post a customer log, full endpoint list or unredacted screenshot.** [Report a vulnerability privately](https://github.com/ronikoz/windows-rust-toolkit/security/advisories/new).
 
 ---
 
 ## What stays on your PC?
 
-All four apps read local Windows data. They leave service settings, firewall policy and logs unchanged. They never upload records or submit tickets. Windows may restrict access to logs, policy details, services and process names. Network Viewer performs no DNS lookups or probes. If a field is unavailable, check the account’s access before interpreting a missing result.
+The four downloadable viewers read local Windows data. They leave service settings, firewall policy and logs unchanged. They never upload records or submit tickets. Windows may restrict access to logs, policy details, services and process names. Network Viewer performs no DNS lookups or probes. If a field is unavailable, check the account’s access before interpreting a missing result.
 
 Exports and copied ticket drafts can contain sensitive information. Review them before sharing. For a bug report, use synthetic examples and include the app version, Windows build and steps to reproduce. [Report a security issue privately](https://github.com/ronikoz/windows-rust-toolkit/security/advisories/new).
 
 ## Technical reference
 
-All four programs are native Rust executables for Windows x64. Event Viewer uses the Windows Event Log API. Firewall Viewer reads local policy through `INetFwPolicy2`. Service Viewer queries the local Service Control Manager. Network Viewer reads numeric endpoint tables through Windows IP Helper. All four use bounded in-memory data and native Win32 controls. The tools share a Win32 theme and controls, with separate collectors and release packages.
+The four downloadable viewers are native Rust executables for Windows x64. Event Viewer uses the Windows Event Log API. Firewall Viewer reads local policy through `INetFwPolicy2`. Service Viewer queries the local Service Control Manager. Network Viewer reads numeric endpoint tables through Windows IP Helper. All four use bounded in-memory data and native Win32 controls. The tools share a Win32 theme and controls, with separate collectors and release packages.
 
 | Need | Guide |
 |---|---|
