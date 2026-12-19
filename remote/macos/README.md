@@ -1,6 +1,6 @@
 # Remote Manager · Mac developer kit
 
-This is an early source build for engineers. There is no Mac app bundle yet. Run the checks in a disposable development directory. They create local build artifacts and fetch missing Rust dependencies, including two checksum-verified archives. No elevated permissions or changes to certificate trust are required.
+This is an early source build for engineers. For the native split-screen app see the [AppKit build and test guide](../../docs/REMOTE-MANAGER-MACOS.md). The original offline kit predates the GUI. Run the checks in a disposable development directory. They create local build artifacts and fetch missing Rust dependencies, including two checksum-verified archives. No elevated permissions or changes to certificate trust are required.
 
 ## Offline kit
 
@@ -33,6 +33,6 @@ A successful run prints the OS and Rust architecture, exercises synthetic profil
 
 The Mac manifest reuses catalogue validation, search, tree and tab state, and the bounded RDP decoder from the Windows client. The default CLI only processes bundled synthetic profiles or a direct RDP configuration from standard input. It never connects or saves. Avoid piping private files into build logs because the destination address is printed.
 
-The optional `engines` feature compiles the same IronRDP and russh workers and cancellation contract. The worker code is separate from Win32 controls, credential entry and filesystem access. The Mac UI, local storage, file picker, key mapping and secure prompt are pending. Do not treat a cross-target check as evidence of native execution.
+The optional `engines` feature compiles the same IronRDP and russh workers and cancellation contract. The worker code is separate from Win32 controls, credential entry and filesystem access. The AppKit client builds the SSH-only feature with secure password entry. Local storage, file picker and full keyboard coverage are pending. Do not treat a cross-target check as evidence of native execution.
 
 When reporting a test, include macOS version, CPU architecture, Rust host, the failing step and a redacted diagnostic. Remove usernames, paths, server names, fingerprints and authentication data.
