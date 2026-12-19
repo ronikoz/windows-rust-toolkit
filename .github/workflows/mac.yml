@@ -32,4 +32,4 @@ jobs:
           if-no-files-found: error
           path: |
             remote/macos/target-ui.*/*.zip
-            remote/macos/target-ui.*/test/split.png
+            remote/macos/target-ui.*/test/*.png

@@ -1,21 +1,21 @@
 import AppKit
 import Darwin
 
+final class SessionWindow: NSWindow {
+    var refreshFocus: (() -> Void)?
+
+    override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
+        let accepted = super.makeFirstResponder(responder)
+        refreshFocus?()
+        return accepted
+    }
+
+    override func becomeKey() { super.becomeKey(); refreshFocus?() }
+    override func resignKey() { super.resignKey(); refreshFocus?() }
+}
+
 final class Terminal: NSTextView {
     var transmit: ((String) -> Void)?
-    var focusChanged: (() -> Void)?
-
-    override func becomeFirstResponder() -> Bool {
-        let ok = super.becomeFirstResponder()
-        focusChanged?()
-        return ok
-    }
-
-    override func resignFirstResponder() -> Bool {
-        let ok = super.resignFirstResponder()
-        focusChanged?()
-        return ok
-    }
 
     override func keyDown(with event: NSEvent) {
         if event.modifierFlags.contains(.command) {
@@ -57,6 +57,13 @@ final class Pane: NSView {
     let host = NSTextField(), port = NSTextField(), user = NSTextField()
     let password = NSSecureTextField()
     let fingerprint = NSTextField()
+    private let shortcut = NSTextField(labelWithString: "")
+    private let heading = NSTextField(labelWithString: "Connect to a server")
+    private let guidance = NSTextField(labelWithString: "Verify the SHA256 fingerprint independently before connecting.")
+    private let feedback = NSTextField(labelWithString: "")
+    private let labels = ["Host", "Port", "Username", "Password", "Host key fingerprint"].map {
+        NSTextField(labelWithString: $0)
+    }
     let accent: NSColor
     private let writer = DispatchQueue(label: "ssh.stdin")
     private var process: Process?
@@ -67,7 +74,7 @@ final class Pane: NSView {
     var observe: ((String) -> Void)?
     var fields: [NSTextField] { [host, port, user, password, fingerprint] }
 
-    init(_ name: String, _ color: NSColor) {
+    init(_ name: String, key: String, _ color: NSColor) {
         accent = color
         super.init(frame: .zero)
         wantsLayer = true
@@ -81,13 +88,28 @@ final class Pane: NSView {
         action.target = self
         action.action = #selector(toggle)
         for view in [title, status, action, viewport, destination] as [NSView] { addSubview(view) }
-        for (field, label) in zip(fields, ["Host", "Port", "Username", "Password", "Verified SHA256:… host key fingerprint"]) {
-            field.placeholderString = label
+        shortcut.stringValue = "⌘" + key
+        shortcut.toolTip = "Focus this terminal or its login form"
+        shortcut.font = .systemFont(ofSize: 12, weight: .medium)
+        heading.font = .systemFont(ofSize: 22, weight: .semibold)
+        guidance.font = .systemFont(ofSize: 12)
+        guidance.textColor = .secondaryLabelColor
+        feedback.font = .systemFont(ofSize: 13, weight: .medium)
+        feedback.textColor = .systemOrange
+        for item in labels + [heading, guidance, feedback, shortcut] { addSubview(item) }
+        for (index, field) in fields.enumerated() {
+            let caption = labels[index]
+            let label = caption.stringValue
+            caption.font = .systemFont(ofSize: 12, weight: .medium)
+            caption.textColor = .secondaryLabelColor
+            field.font = .systemFont(ofSize: 14)
+            field.placeholderString = ["Hostname or IP address", "22", "Remote account", "Required", "SHA256:…"][index]
             field.setAccessibilityLabel("\(name) \(label)")
             field.bezelStyle = .roundedBezel
             field.usesSingleLineMode = true
             addSubview(field)
         }
+        fingerprint.font = .monospacedSystemFont(ofSize: 13, weight: .regular)
         port.stringValue = "22"
         fingerprint.toolTip = "Verify the complete SHA256 fingerprint independently before connecting."
         destination.font = .monospacedSystemFont(ofSize: 13, weight: .medium)
@@ -116,9 +138,6 @@ final class Pane: NSView {
             guard let self = self, self.live else { return }
             self.send(["input": text])
         }
-        terminal.focusChanged = { [weak self] in
-            DispatchQueue.main.async { self?.highlight() }
-        }
         update("Ready")
     }
 
@@ -126,24 +145,46 @@ final class Pane: NSView {
     override var isFlipped: Bool { true }
 
     func highlight() {
-        layer?.borderColor = accent.cgColor
-        layer?.borderWidth = window?.firstResponder === terminal ? 2 : 0
+        let responder = window?.firstResponder
+        let typing = live && responder === terminal
+        let editing = !live && responder != nil && fields.contains {
+            responder === $0 || responder === $0.currentEditor()
+        }
+        let active = window?.isKeyWindow == true && (typing || editing || responder === action)
+        layer?.borderColor = active ? accent.cgColor : NSColor(white: 0.23, alpha: 1).cgColor
+        layer?.borderWidth = active ? 2 : 1
+        shortcut.textColor = active ? accent : .secondaryLabelColor
+        if live { status.stringValue = active && typing ? "●  Live · Keyboard active" : "●  Live" }
     }
 
     override func layout() {
         super.layout()
         let w = bounds.width - 32
-        title.frame = NSRect(x: 16, y: 17, width: 110, height: 22)
-        status.frame = NSRect(x: 128, y: 19, width: w - 230, height: 20)
-        action.frame = NSRect(x: w - 96, y: 10, width: 116, height: 32)
-        host.frame = NSRect(x: 16, y: 53, width: w - 84, height: 24)
-        port.frame = NSRect(x: w - 60, y: 53, width: 76, height: 24)
-        user.frame = NSRect(x: 16, y: 85, width: w / 2 - 4, height: 24)
-        password.frame = NSRect(x: 20 + w / 2, y: 85, width: w / 2 - 4, height: 24)
-        fingerprint.frame = NSRect(x: 16, y: 117, width: w, height: 24)
-        destination.frame = NSRect(x: 18, y: 51, width: w - 4, height: 22)
-        let top: CGFloat = live ? 88 : 155
-        viewport.frame = NSRect(x: 16, y: top, width: w, height: bounds.height - top - 16)
+        title.frame = NSRect(x: 18, y: 16, width: 84, height: 22)
+        shortcut.frame = NSRect(x: 104, y: 18, width: 36, height: 18)
+        status.frame = NSRect(x: 142, y: 18, width: max(0, w - 250), height: 20)
+        destination.frame = NSRect(x: 18, y: 49, width: max(0, w - 4), height: 22)
+
+        let width = max(0, min(440, w - 32))
+        let x = floor((bounds.width - width) / 2)
+        let y = viewport.isHidden ? max(62, floor((bounds.height - 332) / 2)) : 54
+        heading.frame = NSRect(x: x, y: y, width: width, height: 30)
+        let half = floor((width - 14) / 2)
+        host.frame = NSRect(x: x, y: y + 66, width: max(0, width - 94), height: 28)
+        port.frame = NSRect(x: x + width - 80, y: y + 66, width: 80, height: 28)
+        user.frame = NSRect(x: x, y: y + 134, width: max(0, half), height: 28)
+        password.frame = user.frame.offsetBy(dx: half + 14, dy: 0)
+        fingerprint.frame = NSRect(x: x, y: y + 202, width: width, height: 28)
+        for (label, field) in zip(labels, fields) {
+            label.frame = NSRect(x: field.frame.minX, y: field.frame.minY - 21, width: field.frame.width, height: 18)
+        }
+        guidance.frame = NSRect(x: x, y: y + 236, width: width, height: 20)
+        feedback.frame = NSRect(x: x, y: y + 278, width: max(0, width - 120), height: 22)
+        action.frame = live ? NSRect(x: w - 96, y: 10, width: 116, height: 32)
+                            : NSRect(x: x + width - 110, y: y + 270, width: 116, height: 34)
+        guard !viewport.isHidden else { return }
+        let top: CGFloat = live ? 80 : y + 322
+        viewport.frame = NSRect(x: 16, y: top, width: max(0, w), height: max(0, bounds.height - top - 16))
         let size = max(13, min(18, (w - 26) / 49, (viewport.bounds.height - 34) / 33))
         let area = NSSize(width: max(w, 50 * size + 26), height: max(viewport.bounds.height, 34 * size + 34))
         terminal.frame = NSRect(origin: .zero, size: area)
@@ -152,8 +193,12 @@ final class Pane: NSView {
         if terminal.font != font { terminal.font = font }
     }
 
-    private func update(_ message: String) {
+    private func update(_ message: String, issue: String = "") {
+        feedback.stringValue = issue
         status.stringValue = message
+        viewport.isHidden = !live && terminal.string.isEmpty
+        for item in labels + [heading, guidance, feedback] { item.isHidden = live }
+        highlight()
         status.textColor = live ? accent : .secondaryLabelColor
         action.title = process == nil ? "Connect" : "Disconnect"
         action.isEnabled = !closing
@@ -166,10 +211,15 @@ final class Pane: NSView {
 
     @objc func toggle() {
         if process != nil { disconnect(); return }
-        guard !host.stringValue.isEmpty, !user.stringValue.isEmpty, !password.stringValue.isEmpty,
-              let number = Int(port.stringValue), (1...65535).contains(number),
-              fingerprint.stringValue.hasPrefix("SHA256:"), fingerprint.stringValue.count > 7
-        else { update("Check host, port, user and key"); return }
+        guard !host.stringValue.isEmpty else { update("Check login", issue: "Enter a host."); return }
+        guard let number = Int(port.stringValue), (1...65535).contains(number) else {
+            update("Check login", issue: "Use a port from 1 to 65535."); return
+        }
+        guard !user.stringValue.isEmpty else { update("Check login", issue: "Enter a username."); return }
+        guard !password.stringValue.isEmpty else { update("Check login", issue: "Enter a password."); return }
+        guard fingerprint.stringValue.hasPrefix("SHA256:"), fingerprint.stringValue.count > 7 else {
+            update("Check login", issue: "Enter the verified SHA256: fingerprint."); return
+        }
         let config: [String: Any] = ["host": host.stringValue, "port": number,
             "user": user.stringValue, "password": password.stringValue, "fingerprint": fingerprint.stringValue]
         password.stringValue = ""
@@ -184,7 +234,7 @@ final class Pane: NSView {
         child.standardInput = incoming
         child.standardOutput = outgoing
         child.standardError = FileHandle.nullDevice
-        do { try child.run() } catch { update("Cannot launch remote-ssh"); return }
+        do { try child.run() } catch { update("Launch failed", issue: "Cannot launch remote-ssh."); return }
         process = child
         input = incoming.fileHandleForWriting
         cleanExit = false
@@ -213,7 +263,7 @@ final class Pane: NSView {
                 pane.closing = false
                 pane.input = nil
                 pane.process = nil
-                pane.update(pane.cleanExit ? "Closed" : "Session ended unexpectedly")
+                pane.update(pane.cleanExit ? "Closed" : "Session ended", issue: pane.cleanExit ? "" : "Unexpected exit. Check login and host.")
             }
         }
     }
@@ -264,9 +314,9 @@ final class Pane: NSView {
 }
 
 final class Controller: NSObject, NSApplicationDelegate {
-    let left = Pane("SSH  /  01", .systemTeal)
-    let right = Pane("SSH  /  02", .systemBlue)
-    let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1340, height: 660),
+    let left = Pane("SSH  01", key: "1", .systemTeal)
+    let right = Pane("SSH  02", key: "2", .systemBlue)
+    let window = SessionWindow(contentRect: NSRect(x: 0, y: 0, width: 1340, height: 660),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable],
                           backing: .buffered, defer: false)
     var stage = 0
@@ -303,6 +353,18 @@ final class Controller: NSObject, NSApplicationDelegate {
         for (name, key) in [("Cut","x"), ("Copy","c"), ("Paste","v"), ("Select All","a")] {
             edit.addItem(withTitle: name, action: NSSelectorFromString(key == "a" ? "selectAll:" : name.lowercased() + ":"), keyEquivalent: key)
         }
+        let sessions = NSMenu(title: "Session")
+        menu.addItem(withTitle: "Session", action: nil, keyEquivalent: "").submenu = sessions
+        for (index, pane) in [left, right].enumerated() {
+            let item = sessions.addItem(withTitle: "Focus " + pane.title.stringValue,
+                                        action: #selector(focusSession(_:)), keyEquivalent: String(index + 1))
+            item.target = self
+            item.tag = index
+        }
+        window.refreshFocus = { [weak self] in
+            self?.left.highlight()
+            self?.right.highlight()
+        }
         NSApp.mainMenu = menu
         window.center()
         window.makeKeyAndOrderFront(nil)
@@ -313,6 +375,7 @@ final class Controller: NSObject, NSApplicationDelegate {
             fputs("Self-test watchdog timeout\n", stderr)
             _exit(1)
         }
+        capture("login.png")
         left.observe = { [weak self] text in
             if text.contains("RIGHT73") || text.contains("ALIVE") { self?.leaked = true }
         }
@@ -325,6 +388,17 @@ final class Controller: NSObject, NSApplicationDelegate {
         }
         deadline = Date().addingTimeInterval(20)
         Timer.scheduledTimer(timeInterval: 0.05, target: self, selector: #selector(check(_:)), userInfo: nil, repeats: true)
+    }
+
+    @objc private func focusSession(_ sender: NSMenuItem) {
+        let pane = sender.tag == 0 ? left : right
+        if pane.live {
+            window.makeFirstResponder(pane.terminal)
+        } else if pane.host.isEnabled {
+            window.makeFirstResponder(pane.host)
+        } else {
+            NSSound.beep()
+        }
     }
 
     func typeMarker(_ text: String, into pane: Pane) {
@@ -375,14 +449,14 @@ final class Controller: NSObject, NSApplicationDelegate {
         stage += 1
     }
 
-    func capture() {
+    func capture(_ name: String = "split.png") {
         guard let view = window.contentView else { fail("content view") }
         view.layoutSubtreeIfNeeded()
         window.display()
         guard let bitmap: NSBitmapImageRep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { fail("bitmap") }
         view.cacheDisplay(in: view.bounds, to: bitmap)
         guard let png = bitmap.representation(using: .png, properties: [:]) else { fail("PNG") }
-        do { try png.write(to: URL(fileURLWithPath: "split.png"), options: .atomic) }
+        do { try png.write(to: URL(fileURLWithPath: name), options: .atomic) }
         catch { fail("write split.png") }
     }
 
