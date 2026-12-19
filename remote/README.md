@@ -1,14 +1,20 @@
 # Remote Manager
 
-**Embedded session preview · Windows x64 · Made by Ron Kozach**
+**Alpha 3 · Made by Ron Kozach** · [Windows x64](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-rc.3/Remote-Manager-v0.1.0-alpha.3-windows-x64-unsigned.zip) · [Apple Silicon](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-rc.3/Remote-Manager-v0.1.0-alpha.3-macos-arm64.zip) · [SHA-256](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-rc.3/SHA256SUMS.txt)
 
-**[Download Remote Manager for Windows x64](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-v0.1.0-alpha.2/Remote-Manager-v0.1.0-alpha.2-windows-x64-unsigned.zip)** · [SHA-256 checksums](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-v0.1.0-alpha.2/SHA256SUMS.txt) · [Release notes](https://github.com/ronikoz/windows-rust-toolkit/releases/tag/remote-v0.1.0-alpha.2)
+Use only in an authorized lab. Extract the unsigned Windows archive and run `remote-workspace.exe` as a standard user. On Mac follow the [AppKit guide](../docs/REMOTE-MANAGER-MACOS.md). Desktop login on a separate Windows Server and physical peripheral testing remain open.
 
-Unsigned Alpha 2 for authorized lab use. Extract the ZIP and launch `remote-workspace.exe` as a standard user. Remote Manager is separate from the read-only RC2 bundle.
+Back up your Windows catalogue before saving folders. Older clients may reject the additional folders field.
 
-Open **remote-workspace.exe** for the embedded build. This unsigned alpha is for isolated testing. Desktop login on a separate Windows Server and physical peripheral testing remain open.
+### Group connections on Windows
 
-![Two real SSH sessions connected to local test servers](../docs/guide/remote-ssh.png)
+1. Choose **New folder** or press **Ctrl+Shift+N**. Enter `Sites/London` to create a nested group. Press **Create folder**. Empty folders persist after restart.
+2. Select the folder and choose **New profile**. Enter a name, protocol and destination, then save with **Ctrl+S**. Use **Choose** to select an existing folder in the editor.
+3. Drag a disconnected profile onto another folder and review the move, or change **Folder** in **Edit profile**. Only the local catalogue changes. No session starts automatically.
+
+![Creating the Sites/London folder](../docs/guide/remote-folder.png)
+
+![RDP and SSH connections grouped under London before sign-in](../docs/guide/remote-overview.png)
 
 ## Import a Windows desktop
 

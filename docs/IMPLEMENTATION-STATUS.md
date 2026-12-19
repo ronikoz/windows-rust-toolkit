@@ -1,5 +1,14 @@
 # Implementation status
 
+## RC3 and Remote Manager Alpha 3 · 2026-12-19
+
+Release source [e07c530](https://github.com/ronikoz/windows-rust-toolkit/commit/e07c5304711b131e8c3cd353567a2499a0db8cd0). [Windows CI](https://github.com/ronikoz/windows-rust-toolkit/actions/runs/50535655151) and [Apple Silicon CI](https://github.com/ronikoz/windows-rust-toolkit/actions/runs/50535655172) passed. Use [versioned downloads](../README.md#download-for-windows-x64) for evaluation.
+
+- Windows folders persist when empty, accept nested paths and support moves. The drag test originally assumed that a row remained visible after changing panes. Scrolling to the source before dragging fixed the small-desktop test.
+- Native AppKit checks exercised flat groups, saving and reloading endpoints, clearing credentials and independent SSH panes. Both platforms used loopback echo servers. Independent RDP login, real shells, mixed sessions, physical peripherals and Mac launch under local device policy remain unverified.
+- The extracted five-viewer bundle passed palette, resize, divider and Escape checks. Event details and the live interval matched Get-WinEvent. Services matched 347 visible entries. Network had zero missing stable keys and no unresolved extra keys after netstat. The GUI test now reads the port before the line break in the redesigned details and passed on rerun. Firewall views, search, ticket and refresh passed. Resource returned two populated samples. Counts are machine-specific.
+- Use a new extraction directory. Back up catalogues before upgrading. To roll back, close the apps, reopen the previous verified build and restore its matching catalogue. No viewer installs services.
+
 ## Interface preview · 2026-12-19
 
 [Windows CI](https://github.com/ronikoz/windows-rust-toolkit/actions/runs/50532629671) and [Apple Silicon CI](https://github.com/ronikoz/windows-rust-toolkit/actions/runs/50532629673) passed on revision 730e1b5. Use the [preview guide](PREVIEWS.md) for temporary artifacts. Tagged releases are unchanged.

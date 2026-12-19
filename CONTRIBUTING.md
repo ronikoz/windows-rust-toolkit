@@ -19,6 +19,7 @@ Run `python scripts/test-workspace.py <extracted-folder> <new-log-path>` on Wind
 | Firewall Viewer | firewall/Cargo.toml | Get-NetFirewallRule and associated filters |
 | Service Viewer | services/Cargo.toml | Win32_Service and Get-Service |
 | Network Viewer | network/Cargo.toml | Get-NetTCPConnection, Get-NetUDPEndpoint and numeric netstat |
+| Resource Viewer | resource/Cargo.toml | Compare PID and process start time over the same sampling interval |
 | Remote Manager on Windows | remote/embedded/Cargo.toml | [GUI and loopback tests](remote/README.md) |
 | Remote Manager on Mac | remote/macos/Cargo.toml | [AppKit and split SSH checks](docs/REMOTE-MANAGER-MACOS.md) |
 

@@ -55,7 +55,7 @@ try{
  Invoke-Button 13
  Set-Field 5 'TCP Listen'
  if(!(Count-Rows) -or (Read-Field 31) -notmatch 'TCP listener'){throw 'No TCP listener'}
- $port=[regex]::Match((Read-Field 31),'Local: [^ ]+:(\d+) ').Groups[1].Value
+ $port=[regex]::Match((Read-Field 31),'Local: \S+:(\d+)\r?\nRemote:').Groups[1].Value
  if(!$port){throw 'No local port'}
  Set-Field 5 "TCP Listen L:$port"
  if(!(Count-Rows)){throw 'Local search failed'}

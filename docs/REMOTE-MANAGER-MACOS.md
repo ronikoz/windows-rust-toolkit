@@ -2,7 +2,9 @@
 
 ## Try the SSH preview
 
-The [native workflow](https://github.com/ronikoz/windows-rust-toolkit/actions?query=workflow%3A%22Native+Remote+Manager%22) builds an Apple Silicon development app. Sign in to GitHub, select a successful run and download **Remote-Manager-macOS** under **Artifacts**. Expand the artifact and then the app ZIP inside it. Artifacts expire after 14 days. The build uses local ad hoc signing and has no Developer ID or notarization. If your Mac blocks it, build locally under your organization’s policy. Keep Gatekeeper enabled.
+[Download Alpha 3 for Apple Silicon](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-rc.3/Remote-Manager-v0.1.0-alpha.3-macos-arm64.zip). Extract the ZIP and open Remote Manager.app. The build uses ad hoc signing without Developer ID or notarization. Keep Gatekeeper enabled. If launch is blocked, build locally under your organization’s policy.
+
+Choose **+ Folder** to create a group. Enter a host, port and username and choose **Save**. Both panes use the same library at `~/Library/Application Support/Remote Manager/connections.json`. Switching endpoints clears credentials and the fingerprint. Verify each endpoint independently.
 
 ![Two independent SSH sessions in the AppKit window using synthetic loopback echo servers](guide/remote-mac.png)
 
@@ -32,7 +34,7 @@ The native job builds and tests the Rust engine, compiles AppKit, verifies the a
 
 An early test authenticated both sessions but received no keyboard input. The initial login read held the stdin lock while the input thread waited. Releasing that guard before starting the session restored input. Keep the split test in the release gate.
 
-Swift owns native controls, focus and lifecycle. Each pane runs its own Rust process for host verification, authentication and VT parsing. This avoids shared terminal state and isolates shutdown. Process overhead is unmeasured. The current display is fixed at 80 × 24 with plain text. Full-screen editors, non-US input, physical keyboard focus, VoiceOver, Retina scaling, real shell servers and long-running resource use need hands-on checks. The Mac GUI has no RDP, profile storage or file import yet. Windows validation remains separate.
+Swift owns native controls, focus and lifecycle. Each pane runs its own Rust process for host verification, authentication and VT parsing. This avoids shared terminal state and isolates shutdown. Process overhead is unmeasured. The current display is fixed at 80 × 24 with plain text. Full-screen editors, non-US input, physical keyboard focus, VoiceOver, Retina scaling, real shell servers and long-running resource use need hands-on checks. The Mac GUI has no RDP or file import yet. Windows validation remains separate.
 
 ## Next steps
 

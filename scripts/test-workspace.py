@@ -71,7 +71,7 @@ def check(out,folder,desk):
  assert u.GetUserObjectInformationW(H(hd),2,actual,c.sizeof(actual),c.byref(n))
  assert actual.value==desk
  print('Isolated desktop confirmed',file=out,flush=True)
- for app in ['network','service','firewall','event']:
+ for app in ['network','service','firewall','event','resource']:
   p=launch(desk,[folder/(app+'-viewer.exe')])
   try:
    h=wait(lambda:find('EventToolkitWindow',None),app)

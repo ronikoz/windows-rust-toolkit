@@ -6,11 +6,11 @@ Use a lab machine. Sign in to GitHub, follow the workflow link, choose a **succe
 
 | Platform | Workflow | Artifact | Launch |
 |---|---|---|---|
-| Windows x64 | [Windows verification](https://github.com/ronikoz/windows-rust-toolkit/actions/workflows/windows.yml?query=branch%3Amain) | Windows-Viewers-x64-preview | Expand the inner toolkit.zip and keep the four viewers together |
+| Windows x64 | [Windows verification](https://github.com/ronikoz/windows-rust-toolkit/actions/workflows/windows.yml?query=branch%3Amain) | Windows-Viewers-x64-preview | Expand the inner toolkit.zip and keep the five viewers together |
 | Windows x64 | [Windows verification](https://github.com/ronikoz/windows-rust-toolkit/actions/workflows/windows.yml?query=branch%3Amain) | Remote-Manager-Windows-x64-preview | Extract and open `remote-workspace.exe` |
 | Apple Silicon | [Native Remote Manager](https://github.com/ronikoz/windows-rust-toolkit/actions/workflows/mac.yml?query=branch%3Amain) | Remote-Manager-macOS | Expand the inner ZIP on a Mac and open Remote Manager.app |
 
-Windows previews are unsigned. The Mac build is ad hoc signed and unnotarized. Keep operating system protections enabled. Resource Viewer remains a local prototype.
+Windows previews are unsigned. The Mac build is ad hoc signed and unnotarized. Keep operating system protections enabled.
 
 ## Remote Manager on Windows
 

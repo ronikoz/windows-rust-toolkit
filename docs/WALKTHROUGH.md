@@ -21,6 +21,8 @@ The tools pass a search term on the command line, visible to local process inspe
 
 ## Network Viewer
 
+![Network Viewer with synthetic data](guide/network-viewer.png)
+
 **Read the timing before comparing results.** Each refresh reads TCP and UDP for IPv4 and IPv6 in succession. The details and ticket draft show the total time for those four reads in microseconds. A port can close and reopen under the same process ID. Press **F5** to recheck and compare creation times in Windows before reporting a missing endpoint. [How we test snapshots](ENDPOINTS.md)
 
 **A user cannot reach Atlas Sync on TCP port 8443. Is anything listening?**
@@ -46,6 +48,8 @@ A dash means no peer is shown. **Unavailable** means the app could not establish
 
 ## Service Viewer
 
+![Service Viewer with synthetic data](guide/service-viewer.png)
+
 **The sync job stopped. Is its service running?** Open Service Viewer, press **Ctrl+F** and type the service name from the incident. Try **EventLog** for a local example. Press **F5** for a fresh snapshot.
 
 ![Fictional Atlas Sync service stopped with automatic startup. Its dependency Atlas Queue is running.](guide/services.png)
@@ -57,6 +61,8 @@ Windows can hide entire services or individual fields. A dash under PID means no
 ---
 
 ## Firewall Viewer
+
+![Firewall Viewer with synthetic data](guide/firewall-viewer.png)
 
 **Is there a rule for this service?**
 
@@ -87,6 +93,8 @@ Choose **Ticket draft**, press **Ctrl+C**, then paste into your ticket editor. V
 ---
 
 ## Event Viewer
+
+![Event Viewer with synthetic data](guide/event-viewer.png)
 
 **Did the same error happen twice?**
 
