@@ -1,0 +1,40 @@
+[workspace]
+[package]
+name="remote-workspace"
+version="0.1.0"
+edition="2021"
+publish=false
+license="MIT OR Apache-2.0"
+
+[[bin]]
+name="remote-workspace"
+path="../src/gui.rs"
+
+[features]
+default=["embedded"]
+embedded=[]
+
+[dependencies]
+windows={version="=0.61.3",features=["Win32_Storage_FileSystem"]}
+remote-manager={path="..", features=["gui"]}
+windows-sys="=0.59.0"
+serde_json="=1.0.157"
+russh = { version = "=0.66.2", default-features = false, features = ["ring","cipher-aes-gcm"] }
+tokio={version="1", features=["rt","time","io-util","net","sync","macros"]}
+vt100="0.16"
+
+base64 = "0.23"
+ironrdp-blocking = "=0.14.0"
+ironrdp-session = "=0.15.0"
+ironrdp-graphics = "=0.12.0"
+ironrdp-pdu = "=0.12.0"
+sspi = "=0.24.0"
+rustls = "0.23"
+rustls-platform-verifier = "0.7"
+x509-parser = "0.18"
+zeroize = "1"
+ironrdp-connector = "=0.14.0"
+
+[patch.crates-io]
+winscard = { path = "../experiments/connector-check/generated/winscard-0.5.0" }
+async-dnssd = { path = "../experiments/connector-check/generated/async-dnssd-0.5.1" }

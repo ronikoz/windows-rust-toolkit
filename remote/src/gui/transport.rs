@@ -1,0 +1,51 @@
+use std::sync::mpsc::{Receiver, TryRecvError};
+use zeroize::Zeroizing;
+pub struct Request {
+    pub host: String,
+    pub port: u16,
+    pub user: String,
+    pub password: Zeroizing<String>,
+    pub pin: String,
+}
+pub enum Input {
+    Text(Vec<u8>),
+    Key { scan: u16, down: bool },
+    Pointer { x: u16, y: u16, buttons: u8 },
+    Stop,
+}
+pub enum Output {
+    Connected,
+    Screen {
+        width: u16,
+        height: u16,
+        bgra: Vec<u8>,
+    },
+    Terminal(Vec<u8>),
+    End(&'static str),
+}
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
+};
+// Cancellation cannot wait behind a full mouse or keyboard queue.
+pub struct Inbox {
+    pub(crate) rx: Receiver<Input>,
+    pub(crate) cancelled: Arc<AtomicBool>,
+}
+impl Inbox {
+    pub fn try_recv(&self) -> Result<Input, TryRecvError> {
+        if self.cancelled.load(Ordering::Acquire) {
+            return Err(TryRecvError::Disconnected);
+        }
+        self.rx.try_recv()
+    }
+}
+#[cfg(test)]
+impl From<Receiver<Input>> for Inbox {
+    fn from(rx: Receiver<Input>) -> Self {
+        Self {
+            rx,
+            cancelled: Arc::default(),
+        }
+    }
+}

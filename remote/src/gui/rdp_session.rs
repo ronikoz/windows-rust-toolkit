@@ -1,0 +1,776 @@
+use super::sessions::{Inbox, Input, Output, Request};
+use base64::{engine::general_purpose::STANDARD, Engine as _};
+use ironrdp_blocking as driver;
+use ironrdp_connector::{self as c, ClientConnectorState, Credentials};
+use ironrdp_graphics::image_processing::PixelFormat;
+use ironrdp_pdu::input::{
+    fast_path::{FastPathInputEvent as Event, KeyboardFlags as K},
+    mouse::PointerFlags as F,
+    MousePdu,
+};
+use ironrdp_pdu::{
+    gcc, nego::SecurityProtocol as Protocol, rdp::capability_sets::MajorPlatformType,
+};
+use ironrdp_session::{image::DecodedImage, ActiveStageBuilder, ActiveStageOutput as StageOutput};
+use rustls_platform_verifier::ConfigVerifierExt;
+use std::{
+    io::{self, Read},
+    sync::{
+        mpsc::{SyncSender, TryRecvError, TrySendError},
+        Mutex,
+    },
+};
+use std::{
+    io::{ErrorKind, Write},
+    net::{TcpStream, ToSocketAddrs},
+    time::{Duration, Instant},
+};
+type Session<T> = Result<T, &'static str>;
+
+type Stream = rustls::StreamOwned<rustls::ClientConnection, Transport>;
+
+struct NoAuxiliaryNetwork;
+impl sspi::network_client::NetworkClient for NoAuxiliaryNetwork {
+    fn send(&self, _: &sspi::NetworkRequest) -> sspi::Result<Vec<u8>> {
+        Err(sspi::Error::new(
+            sspi::ErrorKind::UnsupportedFunction,
+            "Auxiliary authentication network disabled",
+        ))
+    }
+}
+
+// This pinned connector still requires the legacy flag in struct literals.
+#[allow(deprecated)]
+fn config(user: &str) -> c::Config {
+    c::Config {
+        credentials: Credentials::UsernamePassword {
+            username: user.rsplit_once('\\').map_or(user, |(_, name)| name).into(),
+            password: String::new(),
+        },
+        domain: user.rsplit_once('\\').map(|(domain, _)| domain.into()),
+        enable_tls: false,
+        enable_credssp: true,
+        enable_standard_rdp_security: false,
+        keyboard_type: gcc::KeyboardType::IBM_ENHANCED,
+        keyboard_subtype: 0,
+        keyboard_layout: 0,
+        keyboard_functional_keys_count: 12,
+        connection_type: gcc::ConnectionType::Lan,
+        ime_file_name: String::new(),
+        dig_product_id: String::new(),
+        desktop_size: c::DesktopSize {
+            width: 1920,
+            height: 1080,
+        },
+        monitor_layout: None,
+        bitmap: None,
+        client_build: 0,
+        client_name: "RemoteManager".into(),
+        client_dir: String::new(),
+        platform: if cfg!(target_os = "macos") {
+            MajorPlatformType::MACINTOSH
+        } else {
+            MajorPlatformType::WINDOWS
+        },
+        enable_server_pointer: false,
+        request_data: None,
+        autologon: false,
+        enable_audio_playback: false,
+        enable_audio_capture: false,
+        redirect_multiple_audio_devices: false,
+        audio_playback_mode: Some(c::AudioPlaybackMode::Disabled),
+        compression_type: None,
+        pointer_software_rendering: false,
+        multitransport_flags: None,
+        support_dyn_vc_gfx_protocol: false,
+        rdp_version: gcc::RdpVersion::V5_PLUS,
+        performance_flags: Default::default(),
+        desktop_scale_factor: 0,
+        desktop_physical_size: None,
+        desktop_orientation: None,
+        device_scale_factor: None,
+        monitor_extended_layout: None,
+        relative_mouse_input: false,
+        hardware_id: None,
+        license_cache: None,
+        timezone_info: Default::default(),
+        dynamic_time_zone: None,
+        alternate_shell: String::new(),
+        work_dir: String::new(),
+        remote_application_mode: false,
+        rail_support_level: ironrdp_pdu::rdp::capability_sets::RailSupportLevel::empty(),
+    }
+}
+
+fn binding(leaf: &[u8], pin: &[u8]) -> Session<Vec<u8>> {
+    if !pin.is_empty() && leaf != pin {
+        return Err("leaf pin mismatch");
+    }
+    let (rest, cert) = x509_parser::parse_x509_certificate(leaf).map_err(|_| "certificate DER")?;
+    let key = &cert.public_key().subject_public_key;
+    if !rest.is_empty() || key.unused_bits != 0 || key.data.is_empty() {
+        return Err("certificate key");
+    }
+    Ok(key.data.to_vec())
+}
+
+fn tls(mut tcp: Transport, host: &str, pin: &[u8]) -> Session<(Stream, Vec<u8>)> {
+    let cfg = rustls::ClientConfig::with_platform_verifier().map_err(|_| "Platform verifier")?;
+    let mut conn = rustls::ClientConnection::new(
+        cfg.into(),
+        host.to_owned().try_into().map_err(|_| "DNS name")?,
+    )
+    .map_err(|_| "TLS init")?;
+    while conn.is_handshaking() {
+        conn.complete_io(&mut tcp)
+            .map_err(|_| "TLS handshake or platform trust/name verification")?;
+    }
+    let leaf = conn
+        .peer_certificates()
+        .and_then(|v| v.first())
+        .ok_or("missing leaf")?;
+    let key = binding(leaf.as_ref(), pin)?;
+    Ok((Stream::new(conn, tcp), key))
+}
+
+fn negotiate(
+    framed: &mut driver::Framed<Transport>,
+    connector: &mut c::ClientConnector,
+) -> Session<driver::ShouldUpgrade> {
+    let upgrade = driver::connect_begin(framed, connector).map_err(|_| "X.224 negotiation")?;
+    if !matches!(connector.state,ClientConnectorState::EnhancedSecurityUpgrade{selected_protocol,..} if allowed(selected_protocol))
+    {
+        return Err("NLA required");
+    }
+    Ok(upgrade)
+}
+
+fn allowed(p: Protocol) -> bool {
+    p == Protocol::HYBRID || p == Protocol::HYBRID_EX
+}
+
+// The blocking connector requires Sync. Only the session thread owns this receiver.
+struct Transport {
+    tcp: TcpStream,
+    rx: Mutex<Inbox>,
+    deadline: Option<Instant>,
+}
+
+// Never replay input typed before authentication into the remote desktop.
+fn pending(rx: &Inbox) -> bool {
+    for _ in 0..64 {
+        match rx.try_recv() {
+            Ok(Input::Stop) | Err(TryRecvError::Disconnected) => return false,
+            Err(TryRecvError::Empty) => break,
+            _ => {}
+        }
+    }
+    true
+}
+impl Transport {
+    fn check(&mut self) -> io::Result<()> {
+        if let Some(deadline) = self.deadline {
+            if Instant::now() >= deadline
+                || !pending(self.rx.get_mut().map_err(|_| ErrorKind::BrokenPipe)?)
+            {
+                return Err(ErrorKind::ConnectionAborted.into());
+            }
+        }
+        Ok(())
+    }
+}
+impl Read for Transport {
+    fn read(&mut self, b: &mut [u8]) -> io::Result<usize> {
+        loop {
+            self.check()?;
+            match self.tcp.read(b) {
+                Err(e)
+                    if self.deadline.is_some()
+                        && matches!(e.kind(), ErrorKind::TimedOut | ErrorKind::WouldBlock) =>
+                {
+                    continue
+                }
+                result => return result,
+            }
+        }
+    }
+}
+impl Write for Transport {
+    fn write(&mut self, b: &[u8]) -> io::Result<usize> {
+        self.check()?;
+        self.tcp.write(b)
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        self.tcp.flush()
+    }
+}
+
+fn decode_pin(value: &str) -> Session<Vec<u8>> {
+    if value.is_empty() {
+        return Ok(Vec::new());
+    }
+    if value.len() > 131072 {
+        return Err("Invalid RDP certificate pin");
+    }
+    STANDARD
+        .decode(value)
+        .map_err(|_| "Expected base64 DER leaf certificate")
+}
+
+pub fn run(req: Request, rx: Inbox, tx: SyncSender<Output>) -> Result<(), &'static str> {
+    if !pending(&rx) {
+        return Ok(());
+    }
+    let Request {
+        host,
+        port,
+        user,
+        password,
+        pin,
+    } = req;
+    if port == 0
+        || host.is_empty()
+        || user.trim().is_empty()
+        || user.contains('\0')
+        || user.split('\\').any(str::is_empty)
+        || user.matches('\\').count() > 1
+        || password.is_empty()
+        || password.contains('\0')
+    {
+        return Err("Invalid RDP endpoint or credentials");
+    }
+    let pin = decode_pin(&pin)?;
+    let addresses = (host.as_str(), port)
+        .to_socket_addrs()
+        .map_err(|_| "RDP name resolution")?;
+    let mut socket = None;
+    for address in addresses.take(4) {
+        if !pending(&rx) {
+            return Ok(());
+        }
+        if let Ok(tcp) = TcpStream::connect_timeout(&address, Duration::from_secs(3)) {
+            socket = Some(tcp);
+            break;
+        }
+    }
+    let tcp = socket.ok_or("RDP connection failed")?;
+    tcp.set_nodelay(true)
+        .and_then(|_| tcp.set_read_timeout(Some(Duration::from_millis(150))))
+        .and_then(|_| tcp.set_write_timeout(Some(Duration::from_secs(5))))
+        .map_err(|_| "RDP socket setup")?;
+    let mut connector = c::ClientConnector::new(
+        config(&user),
+        tcp.local_addr().map_err(|_| "RDP local address")?,
+    );
+    let mut framed = driver::Framed::new(Transport {
+        tcp,
+        rx: Mutex::new(rx),
+        deadline: Some(Instant::now() + Duration::from_secs(40)),
+    });
+    let upgrade = negotiate(&mut framed, &mut connector)?;
+    let (tcp, left) = framed.into_inner();
+    if !left.is_empty() {
+        return Err("Unexpected pre-TLS data");
+    }
+    let (mut stream, key) = tls(tcp, &host, &pin)?;
+    let upgraded = driver::mark_as_upgraded(upgrade, &mut connector);
+    if !connector.should_perform_credssp() {
+        return Err("CredSSP required");
+    }
+    stream.sock.check().map_err(|_| "RDP cancelled")?;
+    let Credentials::UsernamePassword {
+        password: secret, ..
+    } = &mut connector.config.credentials
+    else {
+        return Err("Unexpected credentials");
+    };
+    // The connector requires an owned String. Keep that copy inside authentication.
+    secret.push_str(password.as_str());
+    drop(password);
+    let mut framed = driver::Framed::new(stream);
+    let r = driver::connect_finalize(
+        upgraded,
+        connector,
+        &mut framed,
+        &mut NoAuxiliaryNetwork,
+        host.as_str().into(),
+        key,
+        None,
+    )
+    .and_then(c::ConnectionOutcome::into_connected)
+    .map_err(|_| "CredSSP or RDP activation failed")?;
+    let socket = &mut framed.get_inner_mut().0.sock;
+    socket.check().map_err(|_| "RDP cancelled")?;
+    socket.deadline = None;
+    socket
+        .tcp
+        .set_read_timeout(Some(Duration::from_millis(12)))
+        .map_err(|_| "RDP frame timeout")?;
+    render(framed, r, tx)
+}
+
+fn events(input: Input, held: &mut u8, width: u16, height: u16) -> Session<Vec<Event>> {
+    let mut out = Vec::new();
+    match input {
+        Input::Key { scan, down } => {
+            let mut flags = if down { K::empty() } else { K::RELEASE };
+            match scan >> 8 {
+                0 => {}
+                1 | 0xe0 => flags |= K::EXTENDED,
+                0xe1 => flags |= K::EXTENDED1,
+                _ => return Err("Unsupported scan code"),
+            }
+            out.push(Event::KeyboardEvent(flags, scan as u8));
+        }
+        Input::Pointer { x, y, buttons } => {
+            let mouse = |flags| {
+                Event::MouseEvent(MousePdu {
+                    flags,
+                    number_of_wheel_rotation_units: 0,
+                    x_position: x.min(width - 1),
+                    y_position: y.min(height - 1),
+                })
+            };
+            out.push(mouse(F::MOVE));
+            for (bit, flag) in [(1, F::LEFT_BUTTON), (2, F::RIGHT_BUTTON)] {
+                if (*held ^ buttons) & bit != 0 {
+                    out.push(mouse(if buttons & bit != 0 {
+                        flag | F::DOWN
+                    } else {
+                        flag
+                    }));
+                }
+            }
+            *held = buttons & 3;
+        }
+        Input::Text(bytes) => {
+            if bytes.len() > 4096 {
+                return Err("RDP text too long");
+            }
+            for unit in std::str::from_utf8(&bytes)
+                .map_err(|_| "Invalid UTF-8")?
+                .encode_utf16()
+            {
+                out.push(Event::UnicodeKeyboardEvent(K::empty(), unit));
+                out.push(Event::UnicodeKeyboardEvent(K::RELEASE, unit));
+            }
+        }
+        Input::Stop => {}
+    }
+    Ok(out)
+}
+
+use c::{
+    connection_activation::{ConnectionActivationFactory, ConnectionActivationState as Activation},
+    Sequence,
+};
+use ironrdp_pdu::{
+    input::{scan_code, unicode, InputEvent, InputEventPdu, ScanCodePdu, UnicodePdu},
+    rdp::{
+        capability_sets::InputFlags,
+        headers::{encode_share_data, ShareDataPdu},
+    },
+};
+
+fn fast_input(flags: InputFlags) -> bool {
+    flags.intersects(InputFlags::FASTPATH_INPUT | InputFlags::FASTPATH_INPUT_2)
+}
+
+fn slow_event(event: &Event) -> Session<InputEvent> {
+    use scan_code::KeyboardFlags as S;
+    Ok(match event {
+        Event::MouseEvent(m) => InputEvent::Mouse(*m),
+        Event::KeyboardEvent(k, code) => {
+            let mut flags = S::empty();
+            flags.set(S::EXTENDED, k.contains(K::EXTENDED));
+            flags.set(S::EXTENDED_1, k.contains(K::EXTENDED1));
+            flags.set(S::RELEASE, k.contains(K::RELEASE));
+            InputEvent::ScanCode(ScanCodePdu {
+                flags,
+                key_code: u16::from(*code),
+            })
+        }
+        Event::UnicodeKeyboardEvent(k, unit) => {
+            let mut flags = unicode::KeyboardFlags::empty();
+            flags.set(unicode::KeyboardFlags::RELEASE, k.contains(K::RELEASE));
+            InputEvent::Unicode(UnicodePdu {
+                flags,
+                unicode_code: *unit,
+            })
+        }
+        _ => return Err("Unsupported RDP input"),
+    })
+}
+
+fn desktop(width: u16, height: u16) -> Session<DecodedImage> {
+    if width == 0 || height == 0 || width > 1920 || height > 1080 {
+        return Err("Unsupported RDP desktop size");
+    }
+    Ok(DecodedImage::new(PixelFormat::BgrA32, width, height))
+}
+
+// Windows may renegotiate the desktop during sign-in without closing TLS.
+fn reactivate(
+    framed: &mut driver::Framed<Stream>,
+    factory: &ConnectionActivationFactory,
+    stage: &mut ironrdp_session::ActiveStage,
+) -> Session<(u16, u16, u32, InputFlags)> {
+    let mut seq = factory.create();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    for _ in 0..64 {
+        match seq.connection_activation_state() {
+            Activation::Finalized {
+                desktop_size,
+                share_id,
+                input_flags,
+                static_channel_chunk_size,
+                enable_server_pointer,
+                pointer_software_rendering,
+                ..
+            } => {
+                if !stage.reactivate(
+                    factory.io_channel_id(),
+                    factory.user_channel_id(),
+                    share_id,
+                    enable_server_pointer,
+                    pointer_software_rendering,
+                    static_channel_chunk_size,
+                ) {
+                    return Err("Invalid RDP channel size");
+                }
+                return Ok((
+                    desktop_size.width,
+                    desktop_size.height,
+                    share_id,
+                    input_flags,
+                ));
+            }
+            Activation::Redirected { .. } => return Err("RDP redirection refused"),
+            _ => {}
+        }
+        if Instant::now() >= deadline {
+            return Err("RDP reactivation timed out");
+        }
+        let mut buf = Default::default();
+        let written = if let Some(hint) = seq.next_pdu_hint() {
+            let data = match framed.read_by_hint(hint) {
+                Ok(data) => data,
+                Err(e) if matches!(e.kind(), ErrorKind::TimedOut | ErrorKind::WouldBlock) => {
+                    continue
+                }
+                Err(_) => return Err("RDP reactivation read"),
+            };
+            seq.step(&data, None, &mut buf)
+        } else {
+            seq.step_no_input(&mut buf)
+        }
+        .map_err(|_| "RDP reactivation failed")?;
+        if !written.is_nothing() {
+            framed
+                .write_all(buf.filled())
+                .map_err(|_| "RDP reactivation write")?;
+            framed
+                .get_inner_mut()
+                .0
+                .flush()
+                .map_err(|_| "RDP reactivation flush")?;
+        }
+    }
+    Err("RDP reactivation limit")
+}
+
+fn apply(
+    framed: &mut driver::Framed<Stream>,
+    outputs: Vec<StageOutput>,
+    dirty: &mut bool,
+) -> Session<()> {
+    let mut wrote = false;
+    for output in outputs {
+        match output {
+            StageOutput::ResponseFrame(bytes) => {
+                framed.write_all(&bytes).map_err(|_| "RDP write")?;
+                wrote = true;
+            }
+            StageOutput::GraphicsUpdate(_) => *dirty = true,
+            StageOutput::Terminate(_)
+            | StageOutput::ServerRedirection(_)
+            | StageOutput::DeactivateAll => return Err("RDP session ended or changed"),
+            _ => {}
+        }
+    }
+    if wrote {
+        framed.get_inner_mut().0.flush().map_err(|_| "RDP flush")?;
+    }
+    Ok(())
+}
+
+fn render(
+    mut framed: driver::Framed<Stream>,
+    r: c::ConnectionResult,
+    tx: SyncSender<Output>,
+) -> Session<()> {
+    let (mut width, mut height) = (r.desktop_size.width, r.desktop_size.height);
+    let mut image = desktop(width, height)?;
+    let mut flags = r.input_flags;
+    let mut share = r.share_id;
+    // NLA-only session, no legacy encryption or multitransport. Avoid retaining
+    // the connector's credential-bearing config for subsequent activations.
+    drop(r.activation_factory);
+    let factory = ConnectionActivationFactory::new(config(""), r.io_channel_id, r.user_channel_id);
+    let mut stage = ActiveStageBuilder {
+        static_channels: r.static_channels,
+        user_channel_id: r.user_channel_id,
+        io_channel_id: r.io_channel_id,
+        message_channel_id: r.message_channel_id,
+        share_id: r.share_id,
+        compression_type: r.compression_type,
+        enable_server_pointer: r.enable_server_pointer,
+        pointer_software_rendering: r.pointer_software_rendering,
+    }
+    .build();
+    match tx.try_send(Output::Connected) {
+        Ok(()) => {}
+        Err(TrySendError::Disconnected(_)) => return Ok(()),
+        Err(TrySendError::Full(_)) => return Err("RDP output queue full at activation"),
+    }
+    let mut held = 0;
+    let mut dirty = false;
+    let mut next_frame = Instant::now();
+    loop {
+        // Bound input work per PDU so continuous mouse motion cannot starve paint.
+        let mut batch = Vec::new();
+        let rx = framed
+            .get_inner_mut()
+            .0
+            .sock
+            .rx
+            .get_mut()
+            .map_err(|_| "RDP input unavailable")?;
+        for _ in 0..48 {
+            match rx.try_recv() {
+                Ok(Input::Stop) | Err(TryRecvError::Disconnected) => return Ok(()),
+                Err(TryRecvError::Empty) => break,
+                Ok(input) => batch.extend(events(input, &mut held, width, height)?),
+            }
+            if batch.len() >= 128 {
+                break;
+            }
+        }
+        if !batch.is_empty() && !fast_input(flags) {
+            for chunk in batch.chunks(48) {
+                let inputs = chunk.iter().map(slow_event).collect::<Session<Vec<_>>>()?;
+                let mut buf = Default::default();
+                encode_share_data(
+                    r.user_channel_id,
+                    r.io_channel_id,
+                    share,
+                    ShareDataPdu::Input(InputEventPdu(inputs)),
+                    &mut buf,
+                )
+                .map_err(|_| "RDP slow input encoding")?;
+                framed
+                    .write_all(buf.filled())
+                    .map_err(|_| "RDP input write")?;
+            }
+            framed
+                .get_inner_mut()
+                .0
+                .flush()
+                .map_err(|_| "RDP input flush")?;
+        } else if !batch.is_empty() {
+            let outputs = stage
+                .process_fastpath_input(&mut image, &batch)
+                .map_err(|_| "RDP input encoding")?;
+            apply(&mut framed, outputs, &mut dirty)?;
+        }
+        if dirty && Instant::now() >= next_frame {
+            // Retry the newest complete image even if no other update arrives.
+            match tx.try_send(Output::Screen {
+                width,
+                height,
+                bgra: image.data().to_vec(),
+            }) {
+                Ok(()) => dirty = false,
+                Err(TrySendError::Full(_)) => {}
+                Err(TrySendError::Disconnected(_)) => return Ok(()),
+            }
+            next_frame = Instant::now() + Duration::from_millis(33);
+        }
+        let (action, data) = match framed.read_pdu() {
+            Ok(pdu) => pdu,
+            Err(e) if matches!(e.kind(), ErrorKind::TimedOut | ErrorKind::WouldBlock) => continue,
+            Err(_) => return Err("RDP read"),
+        };
+        let outputs = stage
+            .process(&mut image, action, &data, None)
+            .map_err(|_| "RDP frame decode")?;
+        let mut outputs = outputs;
+        let mut reset = false;
+        outputs.retain(|out| {
+            if matches!(out, StageOutput::DeactivateAll) {
+                reset = true;
+                false
+            } else {
+                true
+            }
+        });
+        apply(&mut framed, outputs, &mut dirty)?;
+        if reset {
+            // Reuse setup polling so Stop and disconnect interrupt reactivation.
+            framed.get_inner_mut().0.sock.deadline = Some(Instant::now() + Duration::from_secs(30));
+            (width, height, share, flags) = reactivate(&mut framed, &factory, &mut stage)?;
+            framed.get_inner_mut().0.sock.deadline = None;
+            image = desktop(width, height)?;
+            dirty = false;
+            held = 0;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn negotiated_input_path() {
+        assert!(!fast_input(InputFlags::empty()));
+        assert!(fast_input(InputFlags::FASTPATH_INPUT));
+        assert!(fast_input(InputFlags::FASTPATH_INPUT_2));
+        let InputEvent::ScanCode(key) =
+            slow_event(&Event::KeyboardEvent(K::EXTENDED | K::RELEASE, 0x4d)).unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(key.key_code, 0x4d);
+        assert_eq!(key.flags.bits(), 0x8100);
+        let InputEvent::Unicode(unit) =
+            slow_event(&Event::UnicodeKeyboardEvent(K::RELEASE, 65)).unwrap()
+        else {
+            panic!()
+        };
+        assert_eq!(unit.flags.bits(), 0x8000);
+    }
+    #[test]
+    fn activation_size_limits() {
+        assert!(desktop(0, 600).is_err());
+        assert!(desktop(1921, 1080).is_err());
+        assert_eq!(desktop(80, 60).unwrap().data().len(), 80 * 60 * 4);
+    }
+    #[test]
+    fn nla_only() {
+        assert!(allowed(Protocol::HYBRID) && allowed(Protocol::HYBRID_EX));
+        assert!(!allowed(Protocol::empty()));
+        assert!(!allowed(Protocol::SSL));
+        assert!(!allowed(Protocol::SSL | Protocol::HYBRID));
+        let cfg = config("LAB\\operator");
+        assert!(cfg.enable_credssp && !cfg.enable_tls && !cfg.enable_standard_rdp_security);
+        assert_eq!(cfg.domain.as_deref(), Some("LAB"));
+    }
+    #[test]
+    fn pin_is_additional_and_fails_closed() {
+        assert_eq!(decode_pin("AQI=").unwrap(), vec![1, 2]);
+        assert!(decode_pin(" ").is_err());
+        assert_eq!(binding(&[1], &[2]).unwrap_err(), "leaf pin mismatch");
+        assert!(binding(&[1], &[]).is_err());
+    }
+    #[test]
+    fn stop_and_disconnect_cancel_setup() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let rx = Inbox::from(rx);
+        assert!(pending(&rx));
+        assert!(tx.send(Input::Stop).is_ok());
+        assert!(!pending(&rx));
+        drop(tx);
+        assert!(!pending(&rx));
+    }
+    #[test]
+    fn pointer_edges_and_bounds() {
+        let mut held = 0;
+        let mut at = |buttons| {
+            events(
+                Input::Pointer {
+                    x: 100,
+                    y: 80,
+                    buttons,
+                },
+                &mut held,
+                100,
+                80,
+            )
+            .unwrap()
+        };
+        let press = at(1);
+        assert!(
+            matches!(&press[..],[Event::MouseEvent(m),Event::MouseEvent(b)] if m.flags==F::MOVE && m.x_position==99 && m.y_position==79 && b.flags==(F::LEFT_BUTTON|F::DOWN))
+        );
+        assert_eq!(at(1).len(), 1);
+        assert!(
+            matches!(&at(2)[..],[_,Event::MouseEvent(l),Event::MouseEvent(r)] if l.flags==F::LEFT_BUTTON && r.flags==(F::RIGHT_BUTTON|F::DOWN))
+        );
+        assert!(matches!(&at(0)[..],[_,Event::MouseEvent(r)] if r.flags==F::RIGHT_BUTTON));
+    }
+    #[test]
+    fn keyboard_edges() {
+        let key = events(
+            Input::Key {
+                scan: 0x14d,
+                down: false,
+            },
+            &mut 0,
+            1,
+            1,
+        )
+        .unwrap();
+        assert!(
+            matches!(&key[..],[Event::KeyboardEvent(flags,0x4d)] if *flags==(K::EXTENDED|K::RELEASE))
+        );
+        assert_eq!(
+            events(Input::Text("a\u{1f600}".as_bytes().to_vec()), &mut 0, 1, 1)
+                .unwrap()
+                .len(),
+            6
+        );
+        assert!(events(Input::Text(vec![255]), &mut 0, 1, 1).is_err());
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn nla_upgrade_starts_tls_and_rejects_invalid_peer() {
+    use std::{net::TcpListener, thread};
+    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let peer = thread::spawn(move || {
+        let (mut socket, _) = listener.accept().unwrap();
+        socket
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let mut header = [0u8; 4];
+        socket.read_exact(&mut header).unwrap();
+        let len = u16::from_be_bytes([header[2], header[3]]);
+        let mut hello = vec![0; len as usize - 4];
+        socket.read_exact(&mut hello).unwrap();
+        socket
+            .write_all(&[3, 0, 0, 19, 14, 208, 0, 0, 0, 0, 0, 2, 0, 8, 0, 2, 0, 0, 0])
+            .unwrap();
+        let mut record = [0u8; 5];
+        socket.read_exact(&mut record).unwrap();
+        assert_eq!(record[0], 22);
+        socket.write_all(&[21, 3, 3, 0, 2, 2, 40]).unwrap();
+    });
+    let (_input, rx) = std::sync::mpsc::channel();
+    let (tx, out) = std::sync::mpsc::sync_channel(1);
+    let req = Request {
+        host: "127.0.0.1".into(),
+        port,
+        user: "fixture".into(),
+        password: zeroize::Zeroizing::new("synthetic".into()),
+        pin: String::new(),
+    };
+    let status = run(req, rx.into(), tx);
+    peer.join().unwrap();
+    assert_eq!(
+        status,
+        Err("TLS handshake or platform trust/name verification")
+    );
+    assert!(out.try_recv().is_err());
+}

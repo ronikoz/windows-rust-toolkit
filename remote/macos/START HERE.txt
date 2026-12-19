@@ -1,0 +1,30 @@
+Remote Manager for macOS  /  Native test kit
+Ron Kozach • M1 developer preview
+
+1. Extract the whole ZIP to a new local folder. Keep the vendor and remote
+   folders together. Allow several GB of free space for compilation.
+2. On your Mac, open Run Mac Checks.command. If Finder cannot open the
+   launcher, open Terminal in the extracted folder and run
+   /bin/bash "Run Mac Checks.command"
+   Follow your organization's security policy. Do not disable Gatekeeper.
+3. Wait for the PASS or INCOMPLETE result. The first build may take several
+   minutes. Review and share only Report.*.txt. Keep Build-log.* private.
+   A failed step can be retried from the same folder.
+
+Requires macOS, a native stable Rust toolchain with Cargo and Apple's Xcode
+command line tools including the macOS SDK. Use a native terminal on Apple
+Silicon. The Windows reference build used Rust 1.100.1. No toolchains, VPN
+profiles or trust changes are installed by this kit.
+
+All locked Cargo dependencies and both source patches are included. Cargo
+runs offline. The tests use synthetic data, ephemeral loopback SSH servers,
+and an RDP peer that intentionally fails negotiation. No real account, SSH
+key, server password or external target is needed. A concurrent SSH test
+sends different markers to both servers and verifies the second session
+still works after the first closes. Neither fixture executes a shell.
+
+This is a source and test kit. There is no GUI or signed .app yet. A PASS
+covers the native command-line build and tests only. Interactive shell,
+AppKit split-pane focus and successful RDP logon require separate validation.
+Original project licenses are at the root. Third-party sources retain
+their own notices and licenses in vendor and the generated patch folders.

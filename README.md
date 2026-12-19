@@ -1,5 +1,9 @@
 # Windows Rust Toolkit
 
+**[Download Remote Manager for Windows x64](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-v0.1.0-alpha.2/Remote-Manager-v0.1.0-alpha.2-windows-x64-unsigned.zip)** · [SHA-256 checksums](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-v0.1.0-alpha.2/SHA256SUMS.txt) · [Release notes](https://github.com/ronikoz/windows-rust-toolkit/releases/tag/remote-v0.1.0-alpha.2)
+
+Unsigned Alpha 2 for authorized lab use. Extract the ZIP and launch `remote-workspace.exe` as a standard user. Remote Manager is separate from the read-only RC2 bundle.
+
 **Investigate a Windows problem without changing the machine.** Four portable Rust viewers by [Ron Kozach](https://github.com/ronikoz) help IT teams trace a symptom from a port to its process, service, firewall rules and event history. Start as a standard user. Each viewer runs independently.
 
 [Download for Windows](#download-for-windows-x64) · [Walkthrough](#follow-a-finding-across-viewers) · [Network](#network-viewer) · [Services](#service-viewer) · [Firewall](#firewall-viewer) · [Events](#event-viewer) · **[Contribute](#contribute)**
@@ -8,12 +12,14 @@
 |---|---|
 | [Windows x64 prereleases](#download-for-windows-x64) | Toolkit RC2 bundles Network, Service, Firewall and Event Viewer. Individual downloads are below. |
 | [Viewer previews](#viewer-previews) | Resource Viewer and the new Overview and Advanced layouts are in local testing. |
-| [Remote Manager](#remote-manager) | A separate Windows alpha for interactive SSH and RDP. Local testing only. |
-| [macOS](#macos-and-vpn-plans) | Early portability work for Remote Manager. No Mac app download yet. |
+| [Remote Manager](#remote-manager) | [Download Remote Manager for Windows x64](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-v0.1.0-alpha.2/Remote-Manager-v0.1.0-alpha.2-windows-x64-unsigned.zip) for embedded SSH and RDP. Interactive lab alpha. |
+| [macOS](#macos-and-vpn-plans) | [Mac offline developer kit](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-v0.1.0-alpha.2/Remote-Manager-Mac-Offline-M1.zip) for native checks. Source only. |
 
 ## Download for Windows x64
 
 **[Download all four viewers together](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-rc.2/Windows-Rust-Toolkit-v0.1.0-rc.2-windows-x64-unsigned.zip)** · [SHA-256](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-rc.2/SHA256SUMS.txt)
+
+For interactive sessions, **[Download Remote Manager for Windows x64](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-v0.1.0-alpha.2/Remote-Manager-v0.1.0-alpha.2-windows-x64-unsigned.zip)** and follow the [setup guide](#remote-manager).
 
 Choose the bundle to follow a finding between tools. For one task, pick a standalone download below.
 
@@ -143,7 +149,7 @@ Press **F8** or choose **Next similar**. In this example the selection moves fro
 
 ## Viewer previews
 
-**Development screenshots.** Resource Viewer, the new layouts and Remote Manager are outside the published RC2 bundle. The sections below describe local builds. Their source and executables are not part of this documentation update.
+**Development screenshots.** Resource Viewer and the new layouts remain local previews outside the RC2 bundle.
 
 In **Resource Viewer**, select a process and press **F5** a few times. Read the CPU and memory trend from left to right. Each point represents a refresh. Check the PID and creation time before comparing samples because Windows can reuse a PID. Process I/O can include network traffic, so use the machine-wide disk counters for a separate check.
 
@@ -152,6 +158,18 @@ In **Resource Viewer**, select a process and press **F5** a few times. Read the 
 **Overview** answers the immediate question. **Advanced** exposes identifiers, timestamps and underlying measurements. **Ctrl+M** switches views without changing permissions or redacting the data. [Compare both views across all five viewers](docs/VIEW-MODES.md).
 
 ## Remote Manager
+
+**[Download Remote Manager for Windows x64](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-v0.1.0-alpha.2/Remote-Manager-v0.1.0-alpha.2-windows-x64-unsigned.zip)** · [SHA-256 checksums](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-v0.1.0-alpha.2/SHA256SUMS.txt) · [Release notes](https://github.com/ronikoz/windows-rust-toolkit/releases/tag/remote-v0.1.0-alpha.2)
+
+Unsigned Alpha 2 for authorized lab use. Extract the ZIP and launch `remote-workspace.exe` as a standard user. Remote Manager is separate from the read-only RC2 bundle.
+
+Before opening the executable, compare the ZIP hash with the Windows entry in the checksum file. From PowerShell in the download folder, run
+
+```powershell
+Get-FileHash .\Remote-Manager-v0.1.0-alpha.2-windows-x64-unsigned.zip -Algorithm SHA256
+```
+
+[Source, build and test instructions](remote/README.md)
 
 The Windows alpha brings RDP desktops and SSH terminals into one tabbed workspace. It uses IronRDP and russh directly. **Remote sessions are interactive.** Commands and clicks can change the remote machine. Use an authorized test system.
 
@@ -178,7 +196,11 @@ The alpha limits workers to four, including sessions still closing. SSH uses an 
 
 ## macOS and VPN plans
 
-The [macOS port](docs/REMOTE-MANAGER-MACOS.md) has started locally. Catalogue search, tree and tab state, and the direct RDP file parser passed an Apple Silicon compile check. Native linking and execution are unverified. The first UI milestone is two isolated SSH panes. RDP, Retina input mapping, keyboard focus, VoiceOver and mixed-session tests follow. There is no tested Mac binary.
+**[Mac offline developer kit](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-v0.1.0-alpha.2/Remote-Manager-Mac-Offline-M1.zip)** · [SHA-256 checksums](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-v0.1.0-alpha.2/SHA256SUMS.txt)
+
+This is source code with bundled dependencies. On a Mac with Rust and Xcode Command Line Tools installed, extract the whole ZIP and open **Run Mac Checks.command**. Read [the test guide](remote/macos/README.md) if a check fails. There is no Mac GUI yet.
+
+See the [macOS plan](docs/REMOTE-MANAGER-MACOS.md). Catalogue search, tree and tab state, and the direct RDP file parser passed an Apple Silicon compile check. Native linking and execution are unverified. The first UI milestone is two isolated SSH panes. RDP, Retina input mapping, keyboard focus, VoiceOver and mixed-session tests follow. There is no tested Mac binary.
 
 A future VPN profile could check the expected adapter, DNS and route before connecting. A VPN can affect other apps and sessions. Automatic tunnel changes and per-session route isolation remain design work.
 

@@ -2,7 +2,7 @@
 
 ## Current status
 
-[Windows x64 downloads](../README.md#download-for-windows-x64) include four viewers. [Resource Viewer and the new layouts](../README.md#viewer-previews) remain in local development. [Remote Manager](../README.md#remote-manager) is an interactive alpha with loopback SSH evidence. Windows desktop sign-in and successful mixed sessions still need independent validation. [macOS work](REMOTE-MANAGER-MACOS.md) has begun with a cross-target compile check.
+[Windows x64 downloads](../README.md#download-for-windows-x64) include four viewers. [Resource Viewer and the new layouts](../README.md#viewer-previews) remain in local development. [Remote Manager](../README.md#remote-manager) is available as a [standalone Windows Alpha 2](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-v0.1.0-alpha.2/Remote-Manager-v0.1.0-alpha.2-windows-x64-unsigned.zip) with loopback SSH evidence. Windows desktop sign-in and successful mixed sessions still need independent validation. [macOS work](REMOTE-MANAGER-MACOS.md) includes a [Mac offline developer kit](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-v0.1.0-alpha.2/Remote-Manager-Mac-Offline-M1.zip) for native validation. No Mac executable is available.
 
 ## Earlier milestones
 

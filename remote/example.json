@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "connections": [
+    {"folder":"Lab/Windows","name":"Desktop","protocol":"rdp","host":"desktop.example.invalid","production":true},
+    {"folder":"Lab/Linux","name":"Console","protocol":"ssh","host":"2001:db8::1"}
+  ]
+}

@@ -1,0 +1,226 @@
+"""Windows GUI smoke test. Own processes only, each using synthetic LOCALAPPDATA."""
+import ctypes as c
+from ctypes import wintypes as w
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import time
+
+ui = c.WinDLL("user32", use_last_error=True)
+ui.GetDlgItem.argtypes = [w.HWND, c.c_int]
+ui.GetDlgItem.restype = w.HWND
+ui.GetWindowThreadProcessId.argtypes = [w.HWND, c.POINTER(w.DWORD)]
+ui.GetClassNameW.argtypes = [w.HWND, w.LPWSTR, c.c_int]
+ui.SendMessageTimeoutW.argtypes = [w.HWND, w.UINT, w.WPARAM, w.LPARAM,
+                                   w.UINT, w.UINT, c.POINTER(c.c_size_t)]
+callback = c.WINFUNCTYPE(w.BOOL, w.HWND, w.LPARAM)
+
+
+def send(hwnd, msg, a=0, b=0):
+    result = c.c_size_t()
+    if not hwnd or not ui.SendMessageTimeoutW(hwnd, msg, a, b, 2, 2500, c.byref(result)):
+        raise RuntimeError(f"Missing control or timeout for message {msg}")
+    return result.value
+
+
+def run(root, args, check):
+    startup = subprocess.STARTUPINFO()
+    startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+    startup.wShowWindow = 4 if args else 0
+    p = subprocess.Popen([sys.argv[1], *args], env=dict(os.environ, LOCALAPPDATA=str(root)),
+                         startupinfo=startup)
+    found = []
+
+    @callback
+    def find(hwnd, _):
+        pid = w.DWORD()
+        ui.GetWindowThreadProcessId(hwnd, c.byref(pid))
+        if pid.value == p.pid:
+            name = c.create_unicode_buffer(128)
+            ui.GetClassNameW(hwnd, name, len(name))
+            if name.value == "WrtRemoteProfiles" and ui.GetDlgItem(hwnd, 108):
+                found.append(hwnd)
+        return True
+
+    try:
+        for _ in range(100):
+            ui.EnumWindows(find, 0)
+            if found:
+                break
+            time.sleep(.05)
+        if not found:
+            raise RuntimeError("Window not ready")
+        h = found[0]
+        def control(i):
+            return ui.GetDlgItem(h, i)
+        def click(i):
+            send(control(i), 0xF5)  # BM_CLICK
+        def field(i, value=None):
+            buf = c.create_unicode_buffer(2048 if value is None else value)
+            if value is None:
+                send(control(i), 13, len(buf), c.addressof(buf))
+            else:
+                send(control(i), 12, 0, c.addressof(buf))
+            return buf.value
+        def tree(index=None):
+            if index is not None:
+                assert send(control(102), 0x186, index) == index
+                send(h, 0x111, (1 << 16) | 102, control(102))
+            return send(control(102), 0x18B)
+        def drag(source, target, row=None):
+            if target is None:
+                assert ui.PostMessageW(c.c_void_p(h), 0x111, 135, 0)
+                ui.GetLastActivePopup.argtypes = [w.HWND]
+                ui.GetLastActivePopup.restype = w.HWND
+                for _ in range(60):
+                    popup = ui.GetLastActivePopup(h)
+                    if popup and popup != h and ui.GetDlgItem(popup, 7):
+                        send(ui.GetDlgItem(popup, 7), 0xf5)
+                        return
+                    time.sleep(.03)
+                raise AssertionError("Missing confirmation")
+            y = 12
+            if row is not None:
+                y += (row - send(control(102), 0x18e)) * send(control(102), 0x1a1)
+                assert y > 0
+            src = control(source)
+            point = w.POINT(12, 12)
+            ui.MapWindowPoints(c.c_void_p(control(target)), c.c_void_p(src), c.byref(point), 1)
+            end = (point.x & 65535) | ((point.y & 65535) << 16)
+            for msg, flags, pos in [(513, 1, 12 | (y << 16)), (512, 1, end), (514, 0, end)]:
+                assert ui.PostMessageW(c.c_void_p(src), msg, flags, pos)
+            time.sleep(.35)
+        click.parent = h
+        click.control = control
+        check(click, field, tree, drag)
+        send(h, 16)
+        if p.wait(timeout=5):
+            raise RuntimeError("Window failed on exit")
+    finally:
+        if p.poll() is None:
+            p.kill()
+            p.wait()
+
+
+def demo(click, field, tree, drag):
+    assert field(21) == "7 of 7 profiles" and tree() == 11
+    assert "Design Studio" in field(130)
+    click(133)
+    click(134)
+    assert field(21) == "1 of 7 profiles"
+    click(134)
+    click(132)
+    assert "Core Gateway" in field(131)
+    drag(102, 131, 1)
+    assert "Build Server" in field(131)
+    click(132)
+    drag(140, 141)
+    assert "Design Studio" in field(141)
+    drag(141, 140)
+    assert "Design Studio" in field(140)
+    assert tree(0) == 8 and tree(0) == 11
+    click(141)
+    assert "Core Gateway" in field(130) and "Production" in field(130)
+    click(109)
+    assert "host key" in field(23) and "Advanced" in field(130)
+    click(123)
+    assert field(21) == "2 of 7 profiles"
+    click(120)
+    field(101, "db8")
+    assert field(21) == "1 of 7 profiles" and "Core Gateway" in field(130)
+    tree(2)
+    assert "Console" in field(130) and "22" in field(130)
+    click(160)
+    assert "Design Studio" in field(130)
+    click(104)
+    field(111, "Demo changed")
+    click(141)
+    click(150)
+    assert field(111) == "Demo changed"
+    click(105)
+    assert "Demo changed" in field(130)
+    click(150)
+    assert "Core Gateway" in field(130)
+    for _ in range(3):
+        click(150)
+    assert field(22) == "Choose a profile"
+
+
+def create(click, field, tree, drag):
+    click(103)
+    field(111, "Test")
+    field(113, "user@host")
+    click(105)
+    assert "hostname" in field(20)
+    field(113, "2001:db8::a")
+    field(114, "65536")
+    click(105)
+    assert "65535" in field(20)
+    field(114, "")
+    click(115)
+    click(116)
+    click(105)
+    assert field(114) == "22" and field(24) == "PRODUCTION"
+
+
+    click(133)
+
+
+def edit(click, field, tree, drag):
+    assert "Starred" in field(133)
+    if field(135) == "Connect":
+        click(135)
+        assert "Sign in" in field(22)
+        field(162, "fixture")
+        field(163, "synthetic")
+        click(165)
+        assert "SHA256" in field(20)
+        click(106)
+        assert field(135) == "Connect"
+    else:
+        drag(135, None)
+    assert "Client started" not in field(20)
+    assert field(111) == "Test"
+    click(104)
+    field(111, "New name")
+    click(105)
+    assert field(111) == "New name"
+    click(104)
+    data = json.loads(path.read_bytes())
+    data["connections"][0]["name"] = "Concurrent edit"
+    path.write_text(json.dumps(data), encoding="utf8")
+    field(111, "Stale")
+    click(105)
+    assert "changed on disk" in field(20)
+    click(106)
+    click(108)
+    assert field(111) == "Concurrent edit"
+
+
+def imported(click, field, tree, drag):
+    assert field(113) == "server.example.invalid" and field(114) == "3391"
+    assert field(115) == "RDP" and field(112) == "Imported"
+    assert not path.exists()
+    click(106)
+
+
+if __name__ == "__main__":
+    if not __debug__:
+        raise RuntimeError("Run with assertions enabled")
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        path = root / "WindowsRustToolkit/RemoteManager/profiles.json"
+        run(root, ["--demo"], demo)
+        assert not path.exists()
+        source = root / "sample.rdp"
+        source.write_text("full address:s:server.example.invalid:3391\nusername:s:discard\n", encoding="utf-16")
+        run(root, [str(source)], imported)
+        assert not path.exists()
+        run(root, [], create)
+        assert json.loads(path.read_bytes())["connections"][0]["protocol"] == "ssh"
+        run(root, [], edit)
+        assert json.loads(path.with_name("previous.json").read_bytes())["connections"][0]["name"] == "Test"
+    print("GUI drag, split, favorites, launch cancellation, demo, filters, validation, save, reload, backup and stale edit checks passed")

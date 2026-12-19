@@ -1,0 +1,54 @@
+{
+  "version": 1,
+  "connections": [
+    {
+      "folder": "Studio/Windows",
+      "name": "Design Studio",
+      "protocol": "rdp",
+      "host": "studio.example.invalid",
+      "production": false
+    },
+    {
+      "folder": "Infrastructure",
+      "name": "Core Gateway",
+      "protocol": "ssh",
+      "host": "gateway.example.invalid",
+      "production": true
+    },
+    {
+      "folder": "Infrastructure",
+      "name": "Build Server",
+      "protocol": "ssh",
+      "host": "build.example.invalid",
+      "production": false
+    },
+    {
+      "folder": "Infrastructure",
+      "name": "Directory",
+      "protocol": "rdp",
+      "host": "directory.example.invalid",
+      "production": true
+    },
+    {
+      "folder": "Studio/Windows",
+      "name": "Test Station",
+      "protocol": "rdp",
+      "host": "test.example.invalid",
+      "production": false
+    },
+    {
+      "folder": "Studio/Linux",
+      "name": "Console",
+      "protocol": "ssh",
+      "host": "2001:db8::1",
+      "production": false
+    },
+    {
+      "folder": "Studio/Linux",
+      "name": "Sandbox",
+      "protocol": "ssh",
+      "host": "sandbox.example.invalid",
+      "production": false
+    }
+  ]
+}

@@ -1,0 +1,62 @@
+# Remote Manager
+
+**Embedded session preview · Windows x64 · Made by Ron Kozach**
+
+**[Download Remote Manager for Windows x64](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-v0.1.0-alpha.2/Remote-Manager-v0.1.0-alpha.2-windows-x64-unsigned.zip)** · [SHA-256 checksums](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-v0.1.0-alpha.2/SHA256SUMS.txt) · [Release notes](https://github.com/ronikoz/windows-rust-toolkit/releases/tag/remote-v0.1.0-alpha.2)
+
+Unsigned Alpha 2 for authorized lab use. Extract the ZIP and launch `remote-workspace.exe` as a standard user. Remote Manager is separate from the read-only RC2 bundle.
+
+Open **remote-workspace.exe** for the embedded build. This unsigned alpha is for isolated testing. Desktop login on a separate Windows Server and physical peripheral testing remain open.
+
+![Two real SSH sessions connected to local test servers](../docs/guide/remote-ssh.png)
+
+## Import a Windows desktop
+
+Choose **Import .rdp** or drop a local .rdp file onto the EXE in File Explorer. Review the host, port, name, folder and production flag. **Save profile** writes the profile. **Cancel** discards it. Import never opens a connection.
+
+Only a direct desktop endpoint is imported. The name comes from the filename. The importer ignores credentials, usernames, display preferences and device mappings. It rejects ambiguous addresses, unsupported gateways, RemoteApp and signed configurations. Choose a regular local file on a fixed disk, up to 256 KiB, in UTF-8 or UTF-16LE. Files in synced folders may need a local copy.
+
+## Connect inside a tab
+
+1. Select a profile or choose **New profile** and enter its name, folder and address. Pick RDP or SSH. A blank port uses 3389 or 22.
+2. Choose **Connect**. Check the address and environment. Enter credentials only in the sign-in form. The app never saves the password to your profile.
+3. For RDP, use a server name that matches its trusted certificate and an account accepted by the server. IronRDP requires NLA. The client does not provide a certificate bypass or gateway support.
+4. For SSH, obtain the server’s SHA256 host key fingerprint independently from its administrator. Paste the complete `SHA256:…` value. This version uses password authentication and a fixed 80×24 terminal. It does not use your SSH agent or forwarding.
+5. Confirm the destination. Wait for **Live**, then click in the left pane to send input. **Ctrl+Alt+Home** releases input to the local workspace. Use **Disconnect** or close the tab to end the connection. Disconnecting does not log off a Windows desktop.
+
+### Arrange sessions
+
+- Choose **Split view** to compare two tabs. Click the right pane to bring it to the left before typing. Connect each profile separately. Only the active left pane receives input.
+- Drag a profile to a pane or tab. Drag tabs to reorder them. Moving a disconnected profile to a folder asks for confirmation.
+- **Ctrl+D** toggles a favorite. **Ctrl+Tab** cycles tabs and **Ctrl+W** closes the active tab when input is local.
+- The limit is four workers including connections still closing. Leave other tabs open as previews. Closing the application stops all workers.
+- `remote-workspace.exe --demo` uses temporary sample profiles and disables connections.
+
+### Limits and local data
+
+The terminal renders text and cursor position without full color or scrollback. RDP scales the desktop into the pane and supports basic scan codes and mouse input. Dynamic resizing, audio, clipboard, drives and USB redirection are unavailable. Test non-US keyboards and shortcuts in a disposable environment. Verify the exact target before connecting.
+
+Profiles, favorites and one previous catalogue are plaintext metadata under `%LOCALAPPDATA%\WindowsRustToolkit\RemoteManager`. Keep secrets out of names and folders. Passwords pass through native edit controls and protocol libraries in memory. Full memory erasure is unverified. No VPN is configured or started.
+
+## macOS adaptation
+
+[Mac client milestones and read-only preflight](../docs/REMOTE-MANAGER-MACOS.md). [Developer kit and native checks](macos/README.md). The Windows executable runs on Windows only.
+
+## Build and test the embedded client
+
+Use the Windows MSVC toolchain and Python from the repository root. The embedded workspace uses a separate lockfile and the lab's integrity-checked dependency preparation. Keep generated dependencies out of source control.
+
+```powershell
+python -B remote/experiments/connector-check/prepare.py
+$manifest = "remote/embedded/Cargo.toml"
+cargo build --release --locked --manifest-path $manifest
+cargo test --release --locked --manifest-path $manifest
+cargo clippy --release --locked --manifest-path $manifest --all-targets -- -D warnings
+$targetDir = (cargo metadata --manifest-path $manifest --no-deps --format-version 1 | ConvertFrom-Json).target_directory
+$exe = Join-Path $targetDir 'release/remote-workspace.exe'
+python -B remote/lab/test-gui.py $exe
+$test = cargo test --release --locked --manifest-path $manifest --no-run --message-format=json | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.profile.test -and $_.executable } | Select-Object -First 1
+python -B remote/lab/test-embedded.py $exe $test.executable
+```
+
+The last test launches the test-only echo fixture twice on ephemeral loopback ports and a local RDP negotiation fixture. The servers cannot execute commands. The harness confirms only its own synthetic destinations. Keep the test executable out of release packages.
