@@ -1,30 +1,45 @@
 # Remote Manager for macOS
 
-**M1 in progress.** The [Mac offline developer kit](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-v0.1.0-alpha.2/Remote-Manager-Mac-Offline-M1.zip) shares profile parsing, search, folder and tab state, the RDP decoder and Rust protocol workers with the Windows alpha. No Mac app has been released.
+## Try the SSH preview
 
-| Evidence | Scope |
-|---|---|
-| Passed | Apple Silicon `cargo check` for the offline catalogue, search, tab model and RDP file decoder. This checks Rust code without linking an Apple executable. |
-| Passed on Windows | 19 tests under the Mac manifest with the protocol workers enabled. These include SSH loopback and RDP rejection tests. |
-| Blocked here | The Apple-target engine build reached `aws-lc-sys` and stopped at the native C compiler requirement. |
-| Pending on Mac | Establish the actual machine architecture, compile and link natively, run both engine test suites, and validate user interaction. |
+The [native workflow](https://github.com/ronikoz/windows-rust-toolkit/actions?query=workflow%3A%22Native+Remote+Manager%22) builds an Apple Silicon development app. Sign in to GitHub, select a successful run and download **Remote-Manager-macOS** under **Artifacts**. Expand the artifact and then the app ZIP inside it. Artifacts expire after 14 days. The build uses local ad hoc signing and has no Developer ID or notarization. If your Mac blocks it, build locally under your organization’s policy. Keep Gatekeeper enabled.
 
-Mac results cannot close Windows-specific input, DPI or virtual CPU issues.
+![Two independent SSH sessions in the AppKit window using synthetic loopback echo servers](guide/remote-mac.png)
 
-## First deliverable
+1. Use an authorized test account. Obtain the server's complete SHA256 fingerprint from a trusted administrator independently of the connection.
+2. Enter the hostname, port, username, password and fingerprint on the left. Connect. Wait for **Live**, then click the terminal before typing.
+3. Repeat on the right. Confirm the highlighted pane and destination before entering commands. A new connection does not take keyboard focus.
+4. Disconnect one pane and verify the other is still responsive. Disconnect both before closing the window.
 
-Build a native Mac window that opens two embedded SSH tabs against independent loopback echo servers. Split them, click a pane, type a distinct marker into each, then disconnect one. Prove from the receiving servers that only the intended target received each marker. The fixture must never execute a shell command. Start with the available Mac's architecture.
+The app sends keystrokes to real systems. The test servers only echo bytes. Use test systems and keep secrets out of screenshots. Passwords pass through a secure input field and process memory. They are sent to the worker through a pipe and are absent from process arguments and profiles. Full memory erasure is unverified.
 
-## Architecture decision to validate
+## Build locally
 
-Prefer Rust for the engines and application state, with AppKit controls through Rust bindings for the first UI spike. Compare a small SwiftUI/AppKit shell over a narrow Rust boundary only if the bindings materially impede text input, accessibility or lifecycle handling. A cross-platform custom renderer could share more UI, but would require us to implement and validate native focus, accessibility and text services ourselves. Do not replace the Windows UI during this work.
+On a Mac with Xcode command line tools, native stable Rust and Python 3.13+ installed, run these from a checkout with internet access for dependencies.
+
+```sh
+bash remote/macos/verify.sh
+bash remote/macos/build-app.sh --test
+```
+
+Each build creates a fresh directory under `remote/macos/target-ui.*`. The app ZIP contains the AppKit executable and Rust SSH worker. Only the separate test directory contains the loopback launcher. Delete that build directory to remove the preview. The original [M1 offline kit](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-v0.1.0-alpha.2/Remote-Manager-Mac-Offline-M1.zip) is an earlier engine-only snapshot.
+
+## Verification and design
+
+The native job builds and tests the Rust engine, compiles AppKit, verifies the app bundle and runs the window against two independent russh servers on ephemeral loopback ports. The test changes first responder, dispatches synthetic key events, checks distinct echoes and rejects cross-pane markers. After closing the left pane, the right must echo another marker. The workflow uploads the app and screenshot only after success.
+
+An early test authenticated both sessions but received no keyboard input. The initial login read held the stdin lock while the input thread waited. Releasing that guard before starting the session restored input. Keep the split test in the release gate.
+
+Swift owns native controls, focus and lifecycle. Each pane runs its own Rust process for host verification, authentication and VT parsing. This avoids shared terminal state and isolates shutdown. Process overhead is unmeasured. The current display is fixed at 80 × 24 with plain text. Full-screen editors, non-US input, physical keyboard focus, VoiceOver, Retina scaling, real shell servers and long-running resource use need hands-on checks. The Mac GUI has no RDP, profile storage or file import yet. Windows validation remains separate.
+
+## Next steps
 
 | Boundary | Reuse candidate | Mac-specific work |
 |---|---|---|
 | Profiles | Version 1 catalogue validation, tree and tab model | Private Application Support directory, atomic saves, conflict checks, favorites and native file picker |
 | Import | Bounded UTF-8 and UTF-16LE parser | Separate Windows path checks from parsing. Validate local file handles and reject unsafe links. Review before saving. |
-| Session state | Request, cancellation, bounded queues, output and worker lifecycle | Replace Win32 timers and handles with main-thread dispatch. Keep UI objects out of workers. |
-| SSH | russh, pinned host keys and vt100 | Replace Windows-only test RNG, validate keyboard, composition, resize and screen reader output |
+| Session state | Request, cancellation, bounded queues, output and worker lifecycle | Keep terminal rendering responsive under sustained output. Keep UI objects out of workers. |
+| SSH | russh, pinned host keys and vt100 | Validate keyboard, composition, resize and screen reader output |
 | RDP | IronRDP negotiation, frame decode and input model | Verify native certificate trust, Retina coordinates, modifier mapping, scroll, pointer capture and release on app switch |
 | Secrets | One-use credentials and no profile secrets | Native secure entry. No persistent passwords in the alpha. Keychain only after a separate opt-in design. |
 

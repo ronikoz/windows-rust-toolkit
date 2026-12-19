@@ -1,8 +1,15 @@
 # Implementation status
 
+## Native UI verification · 2026-12-19
+
+[Apple Silicon CI](https://github.com/ronikoz/windows-rust-toolkit/actions/runs/50530956203) built the Swift AppKit window and Rust worker. The split test passed with separate authenticated loopback servers and independent shutdown. A first run exposed a Rust stdin lock held across the session. A later run exposed an early exit while parsing Cargo's output. Both paths now run in CI. The combined engine test still warns about deprecated Tokio descriptor registration in async-dnssd. The SSH-only app excludes that dependency. Do not infer RDP readiness.
+
+[Windows verification](https://github.com/ronikoz/windows-rust-toolkit/actions/runs/50530500648) passed on the updated viewer sources. Local Event Viewer UI checks matched Get-WinEvent, including live IDs, pause, resume and export. The Windows Remote Manager GUI passed drag, split, favorites, cancellation, isolated SSH input and RDP rejection checks. High Contrast, display scaling and physical keyboard testing remain open. Existing release ZIPs have not changed.
+
+
 ## Current status
 
-[Windows x64 downloads](../README.md#download-for-windows-x64) include four viewers. [Resource Viewer and the new layouts](../README.md#viewer-previews) remain in local development. [Remote Manager](../README.md#remote-manager) is available as a [standalone Windows Alpha 2](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-v0.1.0-alpha.2/Remote-Manager-v0.1.0-alpha.2-windows-x64-unsigned.zip) with loopback SSH evidence. Windows desktop sign-in and successful mixed sessions still need independent validation. [macOS work](REMOTE-MANAGER-MACOS.md) includes a [Mac offline developer kit](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-v0.1.0-alpha.2/Remote-Manager-Mac-Offline-M1.zip) for native validation. No Mac executable is available.
+[Windows x64 downloads](../README.md#download-for-windows-x64) include four viewers. [Resource Viewer and the new layouts](../README.md#viewer-previews) remain in local development. [Remote Manager](../README.md#remote-manager) is available as a [standalone Windows Alpha 2](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-v0.1.0-alpha.2/Remote-Manager-v0.1.0-alpha.2-windows-x64-unsigned.zip) with loopback SSH evidence. Windows desktop sign-in and successful mixed sessions still need independent validation. [The native macOS preview](REMOTE-MANAGER-MACOS.md) builds on Apple Silicon and tests two independent AppKit SSH panes. Next validate real shells, accessibility and keyboard layouts.
 
 ## Earlier milestones
 
