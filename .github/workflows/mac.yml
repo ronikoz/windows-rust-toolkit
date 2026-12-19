@@ -23,7 +23,7 @@ jobs:
       - name: Build app and test split input on loopback
         run: |
           cd remote/macos
-          cargo test --locked --features engines --example remote-ssh
+          cargo test --target "$(rustc -vV | sed -n 's/^host: //p')" --locked --features engines --example remote-ssh
           bash build-app.sh --test
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:

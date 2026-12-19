@@ -35,6 +35,7 @@ final class Terminal: NSTextView {
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
            event.charactersIgnoringModifiers == "v",
+           window?.firstResponder === self,
            let value = NSPasteboard.general.string(forType: .string) {
             guard value.utf8.count <= 8192, !value.contains(where: { $0.isNewline }),
                   !value.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) })
@@ -99,6 +100,7 @@ final class Pane: NSView {
         terminal.setAccessibilityLabel("\(name) SSH terminal")
         terminal.transmit = { [weak self] text in
             guard let self = self, self.live else { return }
+            if CommandLine.arguments.contains("--self-test") { print("Key", self.title.stringValue, text.utf8.count) }
             self.send(["input": text])
         }
         terminal.focusChanged = { [weak self] in
@@ -142,7 +144,7 @@ final class Pane: NSView {
 
     @objc func toggle() {
         if process != nil { disconnect(); return }
-        guard !host.stringValue.isEmpty, !user.stringValue.isEmpty,
+        guard !host.stringValue.isEmpty, !user.stringValue.isEmpty, !password.stringValue.isEmpty,
               let number = Int(port.stringValue), (1...65535).contains(number),
               fingerprint.stringValue.hasPrefix("SHA256:"), fingerprint.stringValue.count > 7
         else { update("Check host, port, user and key"); return }
@@ -177,7 +179,7 @@ final class Pane: NSView {
                 while let end = buffer.firstIndex(of: 10) {
                     let line = Data(buffer[..<end])
                     buffer.removeSubrange(...end)
-                    DispatchQueue.main.async { self?.receive(line) }
+                    DispatchQueue.main.sync { self?.receive(line) }
                 }
                 if buffer.count > 262144 { child.terminate(); break }
             }
@@ -219,7 +221,7 @@ final class Pane: NSView {
         } else if json["status"] == "live", !closing {
             live = true
             update("●  Live")
-            window?.makeFirstResponder(terminal)
+            // A background login must never steal keyboard focus.
         } else if json["status"] == "closed" {
             disconnect()
         }
@@ -306,11 +308,12 @@ final class Controller: NSObject, NSApplicationDelegate {
         guard window.makeFirstResponder(pane.terminal), window.firstResponder === pane.terminal else {
             fail("focus")
         }
-        for character in text + "\r" {
+        let codes: [Character: UInt16] = ["L":37,"E":14,"F":3,"T":17,"4":21,"2":19,"R":15,"I":34,"G":5,"H":4,"7":26,"3":20,"A":0,"V":9]
+        for character in text {
             guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
                 timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
                 context: nil, characters: String(character), charactersIgnoringModifiers: String(character),
-                isARepeat: false, keyCode: character == "\r" ? 36 : 0) else { fail("event") }
+                isARepeat: false, keyCode: codes[character]!) else { fail("event") }
             window.sendEvent(event)
         }
     }
@@ -318,7 +321,11 @@ final class Controller: NSObject, NSApplicationDelegate {
     @objc func check(_ timer: Timer) {
         if stage == 1 && (!left.live || !right.live) { fail("early disconnect") }
         if leaked { fail("cross-pane echo") }
-        if Date() > deadline { fail("timeout") }
+        if Date() > deadline {
+            print("Synthetic terminal diagnostics", left.terminal.string.debugDescription, right.terminal.string.debugDescription)
+            fflush(stdout)
+            fail("timeout")
+        }
         switch stage {
         case 0:
             guard left.live && right.live else { return }
