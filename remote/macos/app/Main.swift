@@ -47,6 +47,48 @@ final class Terminal: NSTextView {
     }
 }
 
+private struct SavedEndpoint: Codable, Equatable {
+    let host: String
+    let port: Int
+    let user: String
+    var label: String { "\(user)@\(host) · \(port)" }
+}
+
+private struct ConnectionBook: Codable {
+    var folders: [String: [SavedEndpoint]] = ["General": []]
+
+    static let directory: URL? = {
+        let files = FileManager.default
+        if CommandLine.arguments.contains("--self-test") {
+            return files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        }
+        return files.urls(for: .applicationSupportDirectory, in: .userDomainMask)
+            .first?.appendingPathComponent("Remote Manager")
+    }()
+
+    static func file() throws -> URL {
+        guard let directory = directory else { throw CocoaError(.fileNoSuchFile) }
+        return directory.appendingPathComponent("connections.json")
+    }
+
+    static func load() throws -> Self {
+        do {
+            let book = try JSONDecoder().decode(Self.self, from: Data(contentsOf: try file()))
+            guard book.folders["General"] != nil else { throw CocoaError(.fileReadCorruptFile) }
+            return book
+        } catch CocoaError.fileReadNoSuchFile {
+            return Self()
+        }
+    }
+
+    func save() throws {
+        let url = try Self.file()
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(),
+            withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        try JSONEncoder().encode(self).write(to: url, options: .atomic)
+    }
+}
+
 final class Pane: NSView {
     let terminal = Terminal(frame: .zero)
     let viewport = NSScrollView()
@@ -73,6 +115,153 @@ final class Pane: NSView {
     private(set) var cleanExit = false
     var observe: ((String) -> Void)?
     var fields: [NSTextField] { [host, port, user, password, fingerprint] }
+
+    private let folder = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let saved = NSPopUpButton(frame: .zero, pullsDown: false)
+    private let addFolder = NSButton(title: "+ Folder", target: nil, action: nil)
+    private let save = NSButton(title: "Save", target: nil, action: nil)
+    private var libraryControls: [NSControl] { [folder, addFolder, saved, save] }
+    private var book = ConnectionBook()
+    private var group: String { folder.titleOfSelectedItem ?? "General" }
+    var libraryChanged: (() -> Void)?
+
+    func reloadLibrary() {
+        do {
+            let current = group
+            let selection = saved.indexOfSelectedItem
+            book = try ConnectionBook.load()
+            folder.removeAllItems()
+            folder.addItems(withTitles: book.folders.keys.sorted())
+            folder.selectItem(withTitle: current)
+            refreshEndpoints()
+            if selection > 0 && selection < saved.numberOfItems { saved.selectItem(at: selection) }
+        } catch {
+            update("Library unavailable", issue: "Cannot read saved connections.")
+        }
+    }
+
+    private func refreshEndpoints() {
+        saved.removeAllItems()
+        saved.addItem(withTitle: "New connection")
+        for endpoint in book.folders[group] ?? [] {
+            saved.addItem(withTitle: endpoint.label)
+        }
+        saved.selectItem(at: 0)
+    }
+
+    @objc private func switchGroup() {
+        refreshEndpoints()
+        selectEndpoint()
+    }
+
+    @objc private func selectEndpoint() {
+        guard process == nil else { return }
+        window?.makeFirstResponder(nil)
+        password.stringValue = ""
+        fingerprint.stringValue = ""
+        let index = saved.indexOfSelectedItem - 1
+        let entries = book.folders[group] ?? []
+        let entry = entries.indices.contains(index) ? entries[index] : nil
+        host.stringValue = entry?.host ?? ""
+        port.stringValue = String(entry?.port ?? 22)
+        user.stringValue = entry?.user ?? ""
+        update("Ready")
+        window?.makeFirstResponder(entry == nil ? host : password)
+    }
+
+    @objc private func promptFolder() {
+        let alert = NSAlert()
+        alert.messageText = "New connection folder"
+        let name = NSTextField(frame: NSRect(x: 0, y: 0, width: 280, height: 24))
+        name.placeholderString = "Folder name"
+        alert.accessoryView = name
+        alert.addButton(withTitle: "Create")
+        alert.addButton(withTitle: "Cancel")
+        alert.window.initialFirstResponder = name
+        if alert.runModal() == .alertFirstButtonReturn { createFolder(name.stringValue) }
+    }
+
+    private func createFolder(_ input: String) {
+        let name = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, name.count <= 64, !name.contains(where: { $0.isNewline }) else {
+            update("Check folder", issue: "Use a name of 1–64 characters."); return
+        }
+        do {
+            var next = try ConnectionBook.load()
+            guard !next.folders.keys.contains(where: { $0.caseInsensitiveCompare(name) == .orderedSame }) else {
+                update("Check folder", issue: "Folder already exists."); return
+            }
+            next.folders[name] = []
+            try next.save()
+            reloadLibrary()
+            folder.selectItem(withTitle: name)
+            refreshEndpoints()
+            password.stringValue = ""
+            fingerprint.stringValue = ""
+            update("Folder created")
+            libraryChanged?()
+        } catch { update("Save failed", issue: "Cannot create folder.") }
+    }
+
+    @objc private func saveEndpoint() {
+        let address = host.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let account = user.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !address.isEmpty, !address.contains("@"), !address.contains("/"),
+              !account.isEmpty, let number = Int(port.stringValue), (1...65535).contains(number) else {
+            update("Check login", issue: "Enter a host, valid port and username."); return
+        }
+        let entry = SavedEndpoint(host: address, port: number, user: account)
+        do {
+            var next = try ConnectionBook.load()
+            guard var entries = next.folders[group] else { reloadLibrary(); return }
+            if !entries.contains(entry) {
+                entries.append(entry)
+                next.folders[group] = entries
+                try next.save()
+                libraryChanged?()
+            }
+            book = next
+            refreshEndpoints()
+            if let index = entries.firstIndex(of: entry) { saved.selectItem(at: index + 1) }
+            update("Saved locally")
+        } catch { update("Save failed", issue: "Cannot save connection.") }
+    }
+
+    func testLibrary(with other: Pane) throws -> Bool {
+        defer {
+            if let url = ConnectionBook.directory { try? FileManager.default.removeItem(at: url) }
+        }
+        createFolder("Lab")
+        guard group == "Lab", other.folder.itemTitles.contains("Lab") else { return false }
+        host.stringValue = "example.invalid"
+        port.stringValue = "2222"
+        user.stringValue = "fixture"
+        password.stringValue = "secret-marker"
+        fingerprint.stringValue = "SHA256:test-marker"
+        saveEndpoint()
+        let disk = try ConnectionBook.load()
+        let json = try String(contentsOf: ConnectionBook.file(), encoding: .utf8)
+        guard disk.folders["General"] == [], disk.folders["Lab"] == [
+            SavedEndpoint(host: "example.invalid", port: 2222, user: "fixture")
+        ], !json.contains("marker") else { return false }
+        other.reloadLibrary()
+        other.folder.selectItem(withTitle: "Lab")
+        other.switchGroup()
+        guard other.saved.numberOfItems == 2 else { return false }
+        other.password.stringValue = "old"
+        other.fingerprint.stringValue = "old"
+        other.saved.selectItem(at: 1)
+        other.selectEndpoint()
+        let ok = other.host.stringValue == "example.invalid" && other.port.stringValue == "2222"
+            && other.user.stringValue == "fixture" && other.password.stringValue.isEmpty
+            && other.fingerprint.stringValue.isEmpty && password.stringValue == "secret-marker"
+            && process == nil && other.process == nil
+        for pane in [self, other] {
+            pane.folder.selectItem(withTitle: "General")
+            pane.switchGroup()
+        }
+        return ok && password.stringValue.isEmpty && fingerprint.stringValue.isEmpty
+    }
 
     init(_ name: String, key: String, _ color: NSColor) {
         accent = color
@@ -139,6 +328,19 @@ final class Pane: NSView {
             self.send(["input": text])
         }
         update("Ready")
+        for control in libraryControls {
+            control.target = self
+            control.controlSize = .small
+            addSubview(control)
+        }
+        folder.setAccessibilityLabel("\(name) Folder")
+        saved.setAccessibilityLabel("\(name) Saved connection")
+        folder.action = #selector(switchGroup)
+        saved.action = #selector(selectEndpoint)
+        addFolder.action = #selector(promptFolder)
+        save.action = #selector(saveEndpoint)
+        save.toolTip = "Save only the host, port and username in this folder"
+        reloadLibrary()
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -167,8 +369,13 @@ final class Pane: NSView {
 
         let width = max(0, min(440, w - 32))
         let x = floor((bounds.width - width) / 2)
-        let y = viewport.isHidden ? max(62, floor((bounds.height - 332) / 2)) : 54
-        heading.frame = NSRect(x: x, y: y, width: width, height: 30)
+        let row = viewport.isHidden ? max(62, floor((bounds.height - 374) / 2)) : 54
+        heading.frame = NSRect(x: x, y: row, width: width, height: 30)
+        folder.frame = NSRect(x: x - 2, y: row + 38, width: 106, height: 26)
+        addFolder.frame = NSRect(x: x + 104, y: row + 38, width: 74, height: 26)
+        saved.frame = NSRect(x: x + 180, y: row + 38, width: max(0, width - 240), height: 26)
+        save.frame = NSRect(x: x + width - 58, y: row + 38, width: 62, height: 26)
+        let y = row + 42
         let half = floor((width - 14) / 2)
         host.frame = NSRect(x: x, y: y + 66, width: max(0, width - 94), height: 28)
         port.frame = NSRect(x: x + width - 80, y: y + 66, width: 80, height: 28)
@@ -203,6 +410,7 @@ final class Pane: NSView {
         action.title = process == nil ? "Connect" : "Disconnect"
         action.isEnabled = !closing
         for field in fields { field.isEnabled = process == nil; field.isHidden = live }
+        for control in libraryControls { control.isHidden = live; control.isEnabled = process == nil }
         destination.isHidden = !live
         destination.stringValue = host.stringValue == "Loopback" && CommandLine.arguments.contains("--self-test") ? "fixture @ localhost   /   Echo server" : "\(user.stringValue)@\(host.stringValue) : \(port.stringValue)"
         destination.toolTip = destination.stringValue
@@ -366,6 +574,8 @@ final class Controller: NSObject, NSApplicationDelegate {
             self?.right.highlight()
         }
         NSApp.mainMenu = menu
+        left.libraryChanged = { [weak self] in self?.right.reloadLibrary() }
+        right.libraryChanged = { [weak self] in self?.left.reloadLibrary() }
         window.center()
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
@@ -376,6 +586,10 @@ final class Controller: NSObject, NSApplicationDelegate {
             _exit(1)
         }
         capture("login.png")
+        do {
+            guard try left.testLibrary(with: right) else { fail("saved connection grouping or selection") }
+            print("PASS: isolated folder, save, reload and selection")
+        } catch { fail("temporary library failure") }
         left.observe = { [weak self] text in
             if text.contains("RIGHT73") || text.contains("ALIVE") { self?.leaked = true }
         }

@@ -6,6 +6,8 @@ pub(crate) const LIMIT: u64 = 1024 * 1024;
 #[serde(deny_unknown_fields)]
 pub struct Catalogue {
     pub version: u8,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub folders: Vec<String>,
     pub connections: Vec<Entry>,
 }
 
@@ -97,14 +99,18 @@ pub fn parse(input: impl Read) -> Result<Catalogue, &'static str> {
     if data.version != 1 || data.connections.len() > 4096 {
         return Err("Expected version 1 and at most 4096 entries");
     }
+    let mut folders = HashSet::new();
+    if data.folders.len() > 1024
+        || data
+            .folders
+            .iter()
+            .any(|path| !valid_folder(path) || !folders.insert(path.to_ascii_lowercase()))
+    {
+        return Err("Use up to 1024 unique folders with valid names");
+    }
     let mut paths = HashSet::new();
     for e in &data.connections {
-        if !label(&e.name)
-            || e.folder.split('/').count() > 8
-            || !e.folder.split('/').all(label)
-            || !host(&e.host)
-            || e.port == Some(0)
-        {
+        if !label(&e.name) || !valid_folder(&e.folder) || !host(&e.host) || e.port == Some(0) {
             return Err("Invalid name, folder, host or port");
         }
         if !paths.insert((e.folder.to_ascii_lowercase(), e.name.to_ascii_lowercase())) {
@@ -112,4 +118,47 @@ pub fn parse(input: impl Read) -> Result<Catalogue, &'static str> {
         }
     }
     Ok(data)
+}
+
+fn valid_folder(path: &str) -> bool {
+    path.split('/').count() <= 8 && path.split('/').all(label)
+}
+impl Catalogue {
+    pub fn folder_paths(&self) -> Vec<String> {
+        let mut paths = std::collections::BTreeMap::new();
+        for name in self
+            .folders
+            .iter()
+            .chain(self.connections.iter().map(|e| &e.folder))
+        {
+            let mut path = name.as_str();
+            loop {
+                paths
+                    .entry(path.to_ascii_lowercase())
+                    .or_insert_with(|| path.to_owned());
+                let Some((parent, _)) = path.rsplit_once('/') else {
+                    break;
+                };
+                path = parent;
+            }
+        }
+        paths.into_values().collect()
+    }
+    pub fn add_folder(&mut self, path: String) -> Result<(), &'static str> {
+        if !valid_folder(&path) {
+            return Err("Use 1–8 levels, each 1–64 letters, digits, spaces, dots, dashes or underscores. Separate levels with /.");
+        }
+        if self.folders.len() >= 1024 {
+            return Err("Folder limit reached.");
+        }
+        if self
+            .folder_paths()
+            .iter()
+            .any(|p| p.eq_ignore_ascii_case(&path))
+        {
+            return Err("That folder already exists.");
+        }
+        self.folders.push(path);
+        Ok(())
+    }
 }

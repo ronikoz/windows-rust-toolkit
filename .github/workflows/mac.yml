@@ -2,7 +2,7 @@ name: Native Remote Manager
 on:
   workflow_dispatch:
   push:
-    branches: [main, feature/native-mac-ui]
+    branches: [main, feature/native-mac-ui, release/desktop-preview]
     paths: ['remote/**', '.github/workflows/mac.yml']
   pull_request:
     paths: ['remote/**', '.github/workflows/mac.yml']

@@ -67,22 +67,27 @@ impl Workspace {
     pub fn rebuild(&mut self, data: &Catalogue, ids: &[usize], search: bool) {
         self.rows.clear();
         // Sort path components separately so similarly named folders never interleave.
-        let mut ordered = ids.to_vec();
-        ordered.sort_by_cached_key(|&id| {
-            let e = &data.connections[id];
+        let mut ordered: Vec<_> = ids
+            .iter()
+            .map(|&i| (data.connections[i].folder.as_str(), Some(i)))
+            .collect();
+        if !search && ids.len() == data.connections.len() {
+            ordered.extend(data.folders.iter().map(|path| (path.as_str(), None)));
+        }
+        ordered.sort_by_cached_key(|&(folder, id)| {
             (
-                e.folder
+                folder
                     .split('/')
                     .map(str::to_ascii_lowercase)
                     .collect::<Vec<_>>(),
-                e.name.to_ascii_lowercase(),
+                id.map(|i| data.connections[i].name.to_ascii_lowercase()),
             )
         });
         let mut stack: Vec<(String, usize)> = Vec::new();
-        for index in ordered {
+        for (folder, index) in ordered {
             let mut path = String::new();
             let mut hidden = false;
-            for (depth, part) in data.connections[index].folder.split('/').enumerate() {
+            for (depth, part) in folder.split('/').enumerate() {
                 if depth != 0 {
                     path.push('/')
                 }
@@ -100,14 +105,14 @@ impl Workspace {
                     });
                 }
                 if let Row::Folder { count, .. } = &mut self.rows[stack[depth].1] {
-                    *count += 1;
+                    *count += usize::from(index.is_some());
                 }
                 if !expanded {
                     hidden = true;
                     break;
                 }
             }
-            if !hidden {
+            if let Some(index) = index.filter(|_| !hidden) {
                 self.rows.push(Row::Profile {
                     index,
                     depth: stack.len(),
@@ -191,5 +196,42 @@ mod tests {
         assert_eq!(w.close(1, Some(8)), Some(4));
         assert_eq!(w.close(0, Some(4)), None);
         assert_eq!(w.cycle(None, true), None);
+    }
+}
+
+#[cfg(test)]
+mod explicit_folders {
+    use super::*;
+    #[test]
+    fn empty_nested_folders_persist_and_count_only_profiles() {
+        let mut d: Catalogue = serde_json::from_str(r#"{"version":1,"connections":[]}"#).unwrap();
+        d.add_folder("Sites/North".into()).unwrap();
+        for invalid in [
+            "sites/north",
+            "SITES",
+            "../bad",
+            "alpha//beta",
+            "/",
+            "a/b/c/d/e/f/g/h/i",
+        ] {
+            assert!(d.add_folder(invalid.into()).is_err());
+        }
+        let mut w = Workspace::default();
+        let d: Catalogue = serde_json::from_slice(&serde_json::to_vec(&d).unwrap()).unwrap();
+        w.rebuild(&d, &[], false);
+        assert_eq!(w.rows.len(), 2);
+        assert!(matches!(
+            w.rows[1],
+            Row::Folder {
+                depth: 1,
+                count: 0,
+                ..
+            }
+        ));
+        w.closed.insert("sites".into());
+        w.rebuild(&d, &[], false);
+        assert_eq!(w.rows.len(), 1);
+        w.rebuild(&d, &[], true);
+        assert!(w.rows.is_empty());
     }
 }

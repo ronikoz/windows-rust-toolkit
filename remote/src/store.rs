@@ -52,9 +52,13 @@ fn index(c: &Catalogue) -> BTreeMap<String, &Entry> {
     c.connections.iter().map(|e| (key(e), e)).collect()
 }
 fn diff(old: &Catalogue, new: &Catalogue) -> Vec<String> {
+    let folders_changed = old.folders != new.folders;
     let old = index(old);
     let new = index(new);
     let mut changes = Vec::new();
+    if folders_changed {
+        changes.push("Folder list changed".to_owned());
+    }
     for (k, e) in &old {
         match new.get(k) {
             None => changes.push(format!("Remove {}", e.summary(false))),
@@ -147,6 +151,7 @@ fn checked_change(
     }
     let empty = Catalogue {
         version: 1,
+        folders: Vec::new(),
         connections: Vec::new(),
     };
     let old = previous.as_ref().unwrap_or(&empty);
@@ -171,8 +176,18 @@ fn checked_change(
             if records.len() > 4096 {
                 return Err("Too many merged entries");
             }
+            let mut folders = old.folders.clone();
+            for folder in input.folders {
+                if !folders.iter().any(|x| x.eq_ignore_ascii_case(&folder)) {
+                    folders.push(folder);
+                }
+            }
+            if folders.len() > 1024 {
+                return Err("Too many merged folders");
+            }
             Catalogue {
                 version: 1,
+                folders,
                 connections: records,
             }
         } else {

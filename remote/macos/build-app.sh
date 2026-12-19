@@ -9,9 +9,11 @@ echo "Output $out"
 bundle="$out/Remote Manager.app"
 bin="$bundle/Contents/MacOS"
 mkdir -p "$bin"
-cargo build --locked --target "$target" --features ssh --example remote-ssh
-cp "$CARGO_TARGET_DIR/$target/debug/examples/remote-ssh" "$bin/"
+cargo build --release --locked --target "$target" --features ssh --example remote-ssh
+cp "$CARGO_TARGET_DIR/$target/release/examples/remote-ssh" "$bin/"
 swiftc -O -framework AppKit app/Main.swift -o "$bin/RemoteManager"
+mkdir -p "$bundle/Contents/Resources"
+cp ../../LICENSE-MIT ../../LICENSE-APACHE "$bundle/Contents/Resources/"
 cp app/Info.plist "$bundle/Contents/"
 plutil -lint "$bundle/Contents/Info.plist"
 codesign --force -s - "$bin/remote-ssh"

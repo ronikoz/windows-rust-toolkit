@@ -69,6 +69,8 @@ const NEW_SSH: i32 = 171;
 const FROM_FILE: i32 = 172;
 const RESET_SEARCH: i32 = 173;
 const SWAP: i32 = 174;
+const NEW_FOLDER: i32 = 175;
+const CHOOSE_FOLDER: i32 = 176;
 use model::{Row, Workspace};
 const SIDE: i32 = 284;
 const CANVAS: i32 = 130;
@@ -138,6 +140,7 @@ enum Page {
     #[cfg(feature = "embedded")]
     Login,
     View,
+    Folder,
     New,
     Edit,
 }
@@ -276,7 +279,8 @@ unsafe fn layout(h: HWND) {
     }
     place(COUNT, 22, 163, 133, 20);
     place(ONLY, 155, 155, 112, 30);
-    place(LIST, 12, 192, SIDE - 24, b - 300);
+    place(LIST, 12, 192, SIDE - 24, b - 346);
+    place(NEW_FOLDER, 17, b - 143, SIDE - 34, 35);
     place(EMPTY, 18, 200, SIDE - 36, 70);
     place(
         ADD,
@@ -326,7 +330,8 @@ unsafe fn layout(h: HWND) {
     place(4, x, 161, full, 20);
     place(NAME, x, 185, full, 32);
     place(5, x, 232, full, 20);
-    place(FOLDER, x, 256, full, 32);
+    place(FOLDER, x, 256, full - 119, 32);
+    place(CHOOSE_FOLDER, x + full - 107, 256, 107, 32);
     place(6, x, 303, full - 119, 20);
     place(HOST, x, 327, full - 119, 32);
     place(7, x + full - 107, 303, 107, 20);
@@ -431,6 +436,8 @@ impl App {
             wide("Search profiles").as_ptr() as isize,
         );
         button(ADD, "New profile")?;
+        button(NEW_FOLDER, "+   New folder")?;
+        button(CHOOSE_FOLDER, "Choose…")?;
         button(IMPORT, "Import .rdp")?;
         #[cfg(feature = "embedded")]
         {
@@ -579,7 +586,8 @@ impl App {
         self.workspace.rebuild(
             &self.data,
             &self.ids,
-            !text(GetDlgItem(h, SEARCH)).trim().is_empty(),
+            !text(GetDlgItem(h, SEARCH)).trim().is_empty()
+                || (self.ids.is_empty() && (self.filter != 0 || self.only)),
         );
         for item in &self.workspace.rows {
             let mut label = item.label(&self.data);
@@ -632,7 +640,8 @@ impl App {
             ),
         );
 
-        visible(h, EMPTY, self.ids.is_empty());
+        let empty_tree = self.workspace.rows.is_empty();
+        visible(h, EMPTY, empty_tree);
         put(
             h,
             EMPTY,
@@ -642,7 +651,7 @@ impl App {
                 "No matches. Try a different name or clear the filters."
             },
         );
-        visible(h, LIST, !self.ids.is_empty());
+        visible(h, LIST, !empty_tree);
         self.show();
     }
     unsafe fn show(&self) {
@@ -657,7 +666,9 @@ impl App {
         visible(
             h,
             RESET_SEARCH,
-            self.ids.is_empty() && !editing && !self.data.connections.is_empty(),
+            self.workspace.rows.is_empty()
+                && !editing
+                && (!self.data.connections.is_empty() || !self.data.folders.is_empty()),
         );
         if !present {
             put(
@@ -681,6 +692,34 @@ impl App {
         ] {
             EnableWindow(GetDlgItem(h, id), (!editing) as i32);
         }
+        EnableWindow(GetDlgItem(h, NEW_FOLDER), (!editing) as i32);
+        visible(
+            h,
+            CHOOSE_FOLDER,
+            matches!(self.page, Page::Edit | Page::New),
+        );
+        EnableWindow(
+            GetDlgItem(h, CHOOSE_FOLDER),
+            (!self.data.connections.is_empty() || !self.data.folders.is_empty()) as i32,
+        );
+        put(
+            h,
+            SAVE,
+            if self.page == Page::Folder {
+                "Create folder"
+            } else {
+                "Save profile"
+            },
+        );
+        put(
+            h,
+            5,
+            if self.page == Page::Folder {
+                "Folder path"
+            } else {
+                "Folder"
+            },
+        );
         EnableWindow(GetDlgItem(h, IMPORT), (!editing) as i32);
         visible(h, EDIT, !editing && present);
         visible(h, REMOVE, self.page == Page::Edit);
@@ -768,6 +807,7 @@ impl App {
             h,
             DETAIL,
             match self.page {
+                Page::Folder => "New folder",
                 Page::New => "New profile",
                 Page::Edit => "Edit profile",
                 Page::View if present => "Profile details",
@@ -791,6 +831,19 @@ impl App {
             .unwrap_or_default();
         put(h, PORT, &port);
         self.hint();
+        if self.page == Page::Folder {
+            for id in [4, 6, 7, 8, 9, NAME, HOST, PORT, PROTOCOL, PROD, ENV] {
+                visible(h, id, false);
+            }
+            put(h, FOLDER, "");
+            visible(h, GUIDE, true);
+            put(h,GUIDE,"Create a group for saved connections. Use / for subfolders, for example Lab/Linux.");
+            put(
+                h,
+                POLICY,
+                "Drag a disconnected profile onto the folder, or choose it in the profile editor.",
+            );
+        }
     }
     unsafe fn hint(&self) {
         let editing = self.page != Page::View;
@@ -1088,7 +1141,10 @@ impl App {
         let editing = self.page != Page::View;
         #[cfg(feature = "embedded")]
         {
-            if matches!(id, ADD | EDIT | IMPORT | SPLIT | SECOND | SWAP | MODE) {
+            if matches!(
+                id,
+                ADD | NEW_FOLDER | EDIT | IMPORT | SPLIT | SECOND | SWAP | MODE
+            ) {
                 self.unfocus();
             }
             if self.page == Page::Login {
@@ -1108,7 +1164,15 @@ impl App {
                 return Err("Disconnect before editing this profile.");
             }
         }
-        if editing && !matches!(id, REMOVE | MODE | CANCEL | SAVE | PROTOCOL | PROD) {
+        if self.page == Page::Folder && !matches!(id, SAVE | CANCEL) {
+            return Ok(());
+        }
+        if editing
+            && !matches!(
+                id,
+                REMOVE | MODE | CANCEL | SAVE | PROTOCOL | PROD | CHOOSE_FOLDER
+            )
+        {
             return Ok(());
         }
         match id {
@@ -1280,7 +1344,49 @@ kind(e),e.folder,e.name,e.endpoint());
                 self.filter = id - FILTER;
                 self.refresh(self.selected);
             }
+            NEW_FOLDER => {
+                self.previous = self.selected;
+                self.page = Page::Folder;
+                self.show();
+                put(h, STATUS, "Ctrl+S   Create folder      Esc   Cancel");
+                SetFocus(GetDlgItem(h, FOLDER));
+            }
+            CHOOSE_FOLDER if matches!(self.page, Page::New | Page::Edit) => {
+                let paths = self.data.folder_paths();
+                let menu = CreatePopupMenu();
+                if menu.is_null() {
+                    return Err("Folder picker unavailable. Enter the folder path directly.");
+                }
+                for (i, path) in paths.iter().enumerate() {
+                    if AppendMenuW(menu, MF_STRING, i + 1, wide(path).as_ptr()) == 0 {
+                        DestroyMenu(menu);
+                        return Err("Cannot display all folders. Enter the folder path directly.");
+                    }
+                }
+                let mut rect = std::mem::zeroed();
+                GetWindowRect(GetDlgItem(h, FOLDER), &mut rect);
+                let chosen = TrackPopupMenu(
+                    menu,
+                    TPM_RETURNCMD | TPM_NONOTIFY,
+                    rect.left,
+                    rect.bottom,
+                    0,
+                    h,
+                    null(),
+                );
+                DestroyMenu(menu);
+                if chosen > 0 {
+                    if let Some(path) = paths.get(chosen as usize - 1) {
+                        put(h, FOLDER, path);
+                    }
+                }
+            }
             ADD | NEW_RDP | NEW_SSH | EDIT => {
+                let pos = SendMessageW(GetDlgItem(h, LIST), LB_GETCURSEL, 0, 0) as usize;
+                let parent = match self.workspace.rows.get(pos) {
+                    Some(Row::Folder { path, .. }) => Some(path.clone()),
+                    _ => None,
+                };
                 self.previous = self.selected;
                 self.page = if id != EDIT {
                     self.selected = None;
@@ -1291,6 +1397,11 @@ kind(e),e.folder,e.name,e.endpoint());
                     return Ok(());
                 };
                 self.show();
+                if id != EDIT {
+                    if let Some(path) = parent {
+                        put(h, FOLDER, &path);
+                    }
+                }
                 if matches!(id, NEW_SSH | NEW_RDP) {
                     put(h, PROTOCOL, if id == NEW_SSH { "SSH" } else { "RDP" });
                     self.hint();
@@ -1324,6 +1435,32 @@ kind(e),e.folder,e.name,e.endpoint());
                     },
                 );
                 self.hint();
+            }
+            SAVE if self.page == Page::Folder => {
+                let path = field(FOLDER);
+                let mut next = self.data.clone();
+                next.add_folder(path.clone())?;
+                if !self.demo {
+                    store::save(&self.original, next.clone())?;
+                    self.original = Some(next.clone());
+                }
+                self.data = next;
+                self.page = Page::View;
+                self.only = false;
+                self.filter = 0;
+                put(h, SEARCH, "");
+                self.workspace.closed.retain(|key| {
+                    !format!("{}/", path.to_ascii_lowercase()).starts_with(&format!("{key}/"))
+                });
+                self.refresh(self.previous);
+                let list = GetDlgItem(h, LIST);
+                if let Some(row) = self.workspace.rows.iter().position(
+                    |r| matches!(r,Row::Folder{path:p,..} if p.eq_ignore_ascii_case(&path)),
+                ) {
+                    SendMessageW(list, LB_SETCURSEL, row, 0);
+                }
+                SetFocus(list);
+                put(h,STATUS,"Folder created. Choose New profile to add a connection here, or drag a profile into it.");
             }
             SAVE if editing => {
                 let entry = Entry {
@@ -1381,6 +1518,7 @@ kind(e),e.folder,e.name,e.endpoint());
 fn empty() -> Catalogue {
     Catalogue {
         version: 1,
+        folders: Vec::new(),
         connections: Vec::new(),
     }
 }
@@ -1670,6 +1808,7 @@ unsafe fn run() -> Result<(), &'static str> {
                 (VK_OEM_5, true) => SPLIT,
                 (VK_E, true) => EDIT,
                 (VK_M, true) => MODE,
+                (VK_N, true) if GetKeyState(VK_SHIFT as i32) < 0 => NEW_FOLDER,
                 (VK_N, true) => ADD,
                 (VK_I, true) => IMPORT,
                 (VK_F6, false) => SECOND,
