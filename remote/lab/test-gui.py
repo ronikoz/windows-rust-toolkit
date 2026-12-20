@@ -76,7 +76,7 @@ def run(root, args, check):
                 assert send(control(102), 0x186, index) == index
                 send(h, 0x111, (1 << 16) | 102, control(102))
             return send(control(102), 0x18B)
-        def drag(source, target, row=None):
+        def drag(source, target, row=None, *, expected=None):
             if target is None:
                 assert ui.PostMessageW(c.c_void_p(h), 0x111, 135, 0)
                 ui.GetLastActivePopup.argtypes = [w.HWND]
@@ -100,7 +100,14 @@ def run(root, args, check):
             end = (point.x & 65535) | ((point.y & 65535) << 16)
             for msg, flags, pos in [(513, 1, 12 | (y << 16)), (512, 1, end), (514, 0, end)]:
                 assert ui.PostMessageW(c.c_void_p(src), msg, flags, pos)
-            time.sleep(.35)
+            # PostMessage queues input. A synchronous field read can overtake it
+            # on a busy runner. Observe the result without repeating the drag.
+            assert expected
+            deadline = time.monotonic() + 4
+            while expected not in field(target):
+                if time.monotonic() >= deadline:
+                    raise AssertionError(f"Drag {source} to {target} did not show {expected}")
+                time.sleep(.03)
         click.parent = h
         click.control = control
         check(click, field, tree, drag)
@@ -126,13 +133,10 @@ def demo(click, field, tree, drag):
     assert "Core Gateway" in field(130) and "Design Studio" in field(131)
     click(174)
     assert "Design Studio" in field(130)
-    drag(102, 131, 1)
-    assert "Build Server" in field(131)
+    drag(102, 131, 1, expected="Build Server")
     click(132)
-    drag(140, 141)
-    assert "Design Studio" in field(141)
-    drag(141, 140)
-    assert "Design Studio" in field(140)
+    drag(140, 141, expected="Design Studio")
+    drag(141, 140, expected="Design Studio")
     assert tree(0) == 8 and tree(0) == 11
     click(141)
     assert "Core Gateway" in field(130) and "Production" in field(130)
