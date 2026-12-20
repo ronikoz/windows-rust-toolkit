@@ -8,7 +8,7 @@ Five read-only Windows viewers and a separate interactive Remote Manager, built 
 
 **[Download all five viewers · RC4](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-rc.4/Windows-Rust-Toolkit-v0.1.0-rc.4-windows-x64-unsigned.zip)** · **[Remote Manager · Alpha 4](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-rc.4/Remote-Manager-v0.1.0-alpha.4-windows-x64-unsigned.zip)** · [SHA-256 checksums](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-rc.4/SHA256SUMS.txt) · [Release notes](https://github.com/ronikoz/windows-rust-toolkit/releases/tag/toolkit-v0.1.0-rc.4)
 
-**Using a Mac?** [Download Remote Manager for Apple Silicon · Alpha 4](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-rc.4/Remote-Manager-v0.1.0-alpha.4-macos-arm64.zip). This build supports SSH only. [Mac setup and limits](docs/REMOTE-MANAGER-MACOS.md).
+**Using a Mac?** [Download Remote Manager for Apple Silicon · Alpha 5](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-mac-v0.1.0-alpha.5/Remote-Manager-v0.1.0-alpha.5-macos-arm64.zip). SSH only, macOS 11+ target. **Unnotarized preview.** [First launch and Gatekeeper help](docs/REMOTE-MANAGER-MACOS.md).
 
 These are permanent GitHub Release downloads. The viewer bundle includes Resource Viewer Alpha 2. Remote Manager can change remote systems through keyboard and mouse input, so it ships separately. Use the alphas on authorized test machines.
 
@@ -65,7 +65,7 @@ Filter a channel, find repeated errors and review event details before exporting
 
 ## Remote Manager
 
-**[Windows x64](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-rc.4/Remote-Manager-v0.1.0-alpha.4-windows-x64-unsigned.zip)** · **[Apple Silicon](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-rc.4/Remote-Manager-v0.1.0-alpha.4-macos-arm64.zip)** · [Build and test](remote/README.md) · [Third-party notices](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-rc.4/Remote-Manager-Third-Party-Notices.zip)
+**[Windows x64](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-rc.4/Remote-Manager-v0.1.0-alpha.4-windows-x64-unsigned.zip)** · **[Apple Silicon](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-mac-v0.1.0-alpha.5/Remote-Manager-v0.1.0-alpha.5-macos-arm64.zip)** · [Build and test](remote/README.md) · [Third-party notices](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-rc.4/Remote-Manager-Third-Party-Notices.zip)
 
 ### Group connections on Windows
 
@@ -103,9 +103,11 @@ The alpha limits workers to four, including sessions still closing. SSH uses an 
 
 ## macOS and VPN plans
 
-**[Download Remote Manager for Apple Silicon](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-rc.4/Remote-Manager-v0.1.0-alpha.4-macos-arm64.zip)** · [Setup and native test results](docs/REMOTE-MANAGER-MACOS.md)
+**[Download Remote Manager for Apple Silicon](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-mac-v0.1.0-alpha.5/Remote-Manager-v0.1.0-alpha.5-macos-arm64.zip)** · [Setup and native test results](docs/REMOTE-MANAGER-MACOS.md)
 
-Extract the ZIP on your Mac. The app is ad hoc signed and unnotarized. Keep Gatekeeper enabled. If your Mac blocks launch, use the local build instructions or request an IT review.
+**Mac Alpha 5** targets Apple Silicon on macOS 11 or later. [GitHub Actions](https://github.com/ronikoz/windows-rust-toolkit/actions/runs/50593936189) opened the extracted app and tested its bundled SSH helper on macOS 15 and 26. Older versions are deployment targets only. Windows remains on Alpha 4.
+
+**“Remote Manager” Not Opened?** This preview has an ad hoc signature and no Apple notarization. This warning can appear even on a new Mac. [Verify the ZIP](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-mac-v0.1.0-alpha.5/SHA256SUMS.txt), then follow the [first-launch guide](docs/REMOTE-MANAGER-MACOS.md) or [build locally](docs/REMOTE-MANAGER-MACOS.md#build-locally). Keep Gatekeeper enabled.
 
 1. Click **+ Folder** and name the group. Choose it from the folder menu.
 2. Enter the host, port and username. Choose **Save** to remember that endpoint. Both panes share the local library. Passwords and host key fingerprints are not saved.

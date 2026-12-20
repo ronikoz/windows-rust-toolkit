@@ -2,7 +2,25 @@
 
 ## Try the SSH preview
 
-[Download Alpha 4 for Apple Silicon](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-rc.4/Remote-Manager-v0.1.0-alpha.4-macos-arm64.zip). Extract the ZIP and open Remote Manager.app. The build uses ad hoc signing without Developer ID or notarization. Keep Gatekeeper enabled. If launch is blocked, build locally under your organization’s policy.
+[Download Alpha 5 for Apple Silicon](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-mac-v0.1.0-alpha.5/Remote-Manager-v0.1.0-alpha.5-macos-arm64.zip) · [Native tests](https://github.com/ronikoz/windows-rust-toolkit/actions/runs/50593936189)
+
+The Apple Silicon build targets macOS 11 Big Sur and later. It supports SSH only. The previous Alpha 4 app required macOS 15. This change does not remove Gatekeeper warnings.
+
+### If you see “Remote Manager” Not Opened
+
+Apple cannot verify this preview because it has an ad hoc signature and no Apple notarization. A newer Mac can show this warning too. Choose **Done**. Keep Gatekeeper enabled.
+
+1. Download the ZIP and [checksums](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-mac-v0.1.0-alpha.5/SHA256SUMS.txt) from the [same release](https://github.com/ronikoz/windows-rust-toolkit/releases/tag/remote-mac-v0.1.0-alpha.5). In Terminal compare the entire hash with the entry for your ZIP.
+
+   ```sh
+   cd ~/Downloads
+   shasum -a 256 Remote-Manager-v0.1.0-alpha.5-macos-arm64.zip
+   ```
+
+2. A matching hash confirms that the file matches the release. It does not establish that the app is safe. Stop if the hash differs or macOS reports damage or malware.
+3. Extract the ZIP in Finder and move **Remote Manager.app** to Applications. Open the app once. If you trust this build and your device policy permits it, follow [Apple’s instructions](https://support.apple.com/en-us/102445) for **System Settings → Privacy & Security → Open Anyway**. This exception applies to this app. If the option is missing on a managed Mac, contact IT. You can also [build locally](#build-locally).
+
+## Connect to an SSH server
 
 Choose **+ Folder** to create a group. Enter a host, port and username and choose **Save**. Both panes use the same library at `~/Library/Application Support/Remote Manager/connections.json`. Switching endpoints clears credentials and the fingerprint. Verify each endpoint independently.
 
@@ -28,15 +46,17 @@ The minimum content size is 840 × 500 points. Hover over a long account name to
 On a Mac with Xcode command line tools, native stable Rust and Python 3.13+ installed, run these from a checkout with internet access for dependencies.
 
 ```sh
+git clone --branch remote-mac-v0.1.0-alpha.5 --depth 1 https://github.com/ronikoz/windows-rust-toolkit.git remote-manager-alpha5
+cd remote-manager-alpha5
 bash remote/macos/verify.sh
 bash remote/macos/build-app.sh --test
 ```
 
-Each build creates a fresh directory under `remote/macos/target-ui.*`. The app ZIP contains the AppKit executable and Rust SSH worker. Only the separate test directory contains the loopback launcher. Delete that build directory to remove the preview. The original [M1 offline kit](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-v0.1.0-alpha.2/Remote-Manager-Mac-Offline-M1.zip) is an earlier engine-only snapshot.
+Each build creates a fresh directory under `remote/macos/target-ui.*`. The app ZIP contains the AppKit executable and Rust SSH worker. Open the locally built Remote Manager.app in the output directory. Test servers run outside the bundle. Delete that build directory to remove the preview. The original [M1 offline kit](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-v0.1.0-alpha.2/Remote-Manager-Mac-Offline-M1.zip) is an earlier engine-only snapshot.
 
 ## Verification and design
 
-The native job builds and tests the Rust engine, compiles AppKit, verifies the app bundle and runs the window against two independent russh servers on ephemeral loopback ports. The test changes first responder, dispatches synthetic key events, checks distinct echoes and rejects cross-pane markers. After closing the left pane, the right must echo another marker. The workflow uploads the app and screenshot only after success.
+The macOS 15 job extracts the ZIP and verifies the code signatures, executable permissions, byte identity and minimum target for both binaries. A macOS 26 job downloads the same artifact. Both open the extracted app with Launch Services, confirm a visible window, then run the extracted GUI and bundled SSH helper against two independent loopback servers. This does not simulate Safari quarantine, Apple notarization or managed-device policies. The test changes first responder, dispatches synthetic key events, checks distinct echoes and rejects cross-pane markers. After closing the left pane, the right must echo another marker. The workflow uploads the app and screenshot only after success.
 
 An early test authenticated both sessions but received no keyboard input. The initial login read held the stdin lock while the input thread waited. Releasing that guard before starting the session restored input. Keep the split test in the release gate.
 

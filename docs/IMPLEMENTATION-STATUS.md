@@ -1,5 +1,9 @@
 # Implementation status
 
+## Remote Manager for Apple Silicon · Alpha 5
+
+The previous preview inherited a macOS 15 minimum from the build host and tested a copied GUI with a wrapper. [Alpha 5 CI](https://github.com/ronikoz/windows-rust-toolkit/actions/runs/50593936189) tests the extracted signed bundle and the actual Rust client on macOS 15 and 26. Both executables target macOS 11. Older systems have no runtime evidence. Ad hoc signing does not provide Developer ID verification. Distribution without an unidentified-developer warning remains blocked on Apple signing and notarization. [First-launch instructions](REMOTE-MANAGER-MACOS.md).
+
 ## RC4 and Remote Manager Alpha 4 · 2026-12-20
 
 [Release source](https://github.com/ronikoz/windows-rust-toolkit/commit/c406d7154d293a691f74028079124b5ca2c5e82e) · [Windows verification](https://github.com/ronikoz/windows-rust-toolkit/actions/runs/undefined) · [Native Apple Silicon](https://github.com/ronikoz/windows-rust-toolkit/actions/runs/undefined)

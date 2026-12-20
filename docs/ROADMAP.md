@@ -2,7 +2,7 @@
 
 ## Current status
 
-[RC4](../README.md#download-for-windows-x64) packages all five redesigned viewers. [Remote Manager Alpha 4](../README.md#remote-manager) ships separately with nested Windows folders and a shared Apple Silicon SSH library with flat groups. Independent desktop sign-in, real shells, accessibility and keyboard layouts remain open.
+[RC4](../README.md#download-for-windows-x64) packages all five redesigned viewers. [Remote Manager](../README.md#remote-manager) (Windows Alpha 4, Mac Alpha 5) ships separately with nested Windows folders and a shared Apple Silicon SSH library with flat groups. Independent desktop sign-in, real shells, accessibility and keyboard layouts remain open.
 
 ## Next validation work
 
