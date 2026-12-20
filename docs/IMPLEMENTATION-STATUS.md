@@ -1,8 +1,8 @@
 # Implementation status
 
-[Windows Alpha 9 results and test guide](REMOTE-ALPHA9.md) · [Alpha 8 baseline](REMOTE-ALPHA8.md)
+[Windows Alpha 10 results and test guide](REMOTE-ALPHA10.md) · [Alpha 9 baseline](REMOTE-ALPHA9.md)
 
-**Start with Auto.** The desktop now wakes the UI when an update is ready. Open **Advanced** to see the renderer and queued updates. Normal launch keeps TCP and bitmap rendering. Opt in to test the graphics pipeline and reliable UDP. The lab verified live graphics delivery over UDP. Sustained live 60 FPS remains unverified.
+**Start with Auto.** Normal launch uses classic bitmaps over TCP. In the optional 32-bit graphics mode, Remote Manager now negotiates reliable UDP automatically. You can also try GPU color conversion. Open **Advanced** and look for **GFX/UDP** to confirm graphics traffic. The physical MSTSC comparison and sustained live 60 FPS are pending.
 
 ## Remote Manager for Apple Silicon · Alpha 5
 

@@ -1,10 +1,10 @@
 # Remote Manager
 
-[Windows Alpha 9 results and test guide](../docs/REMOTE-ALPHA9.md) · [Alpha 8 baseline](../docs/REMOTE-ALPHA8.md)
+[Windows Alpha 10 results and test guide](../docs/REMOTE-ALPHA10.md) · [Alpha 9 baseline](../docs/REMOTE-ALPHA9.md)
 
-**Start with Auto.** The desktop now wakes the UI when an update is ready. Open **Advanced** to see the renderer and queued updates. Normal launch keeps TCP and bitmap rendering. Opt in to test the graphics pipeline and reliable UDP. The lab verified live graphics delivery over UDP. Sustained live 60 FPS remains unverified.
+**Start with Auto.** Normal launch uses classic bitmaps over TCP. In the optional 32-bit graphics mode, Remote Manager now negotiates reliable UDP automatically. You can also try GPU color conversion. Open **Advanced** and look for **GFX/UDP** to confirm graphics traffic. The physical MSTSC comparison and sustained live 60 FPS are pending.
 
-**Windows Alpha 9 · Mac Alpha 5 · Made by Ron Kozach** · [Windows x64](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-windows-v0.1.0-alpha.9/Remote-Manager-v0.1.0-alpha.9-windows-x64-unsigned.zip) · [Apple Silicon](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-mac-v0.1.0-alpha.5/Remote-Manager-v0.1.0-alpha.5-macos-arm64.zip) · [Mac SHA-256](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-mac-v0.1.0-alpha.5/SHA256SUMS.txt) · [Windows SHA-256](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-windows-v0.1.0-alpha.9/SHA256SUMS.txt)
+**Windows Alpha 10 · Mac Alpha 5 · Made by Ron Kozach** · [Windows x64](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-windows-v0.1.0-alpha.10/Remote-Manager-v0.1.0-alpha.10-windows-x64-unsigned.zip) · [Apple Silicon](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-mac-v0.1.0-alpha.5/Remote-Manager-v0.1.0-alpha.5-macos-arm64.zip) · [Mac SHA-256](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-mac-v0.1.0-alpha.5/SHA256SUMS.txt) · [Windows SHA-256](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-windows-v0.1.0-alpha.10/SHA256SUMS.txt)
 
 Use only in an authorized lab. Extract the unsigned Windows archive and run `remote-workspace.exe` as a standard user. On Mac follow the [AppKit guide](../docs/REMOTE-MANAGER-MACOS.md). Desktop login on a separate Windows Server and physical peripheral testing remain open.
 
@@ -94,11 +94,12 @@ Close Remote Manager. From the extracted folder in a new PowerShell window, run 
 
 ~~~powershell
 $env:WRT_RDP_GFX = '1'
-$env:WRT_RDP_UDP = '1'
+$env:WRT_RDP_UDP = 'auto'
+$env:WRT_RDP_GPU_COLOR = '1'  # optional D3D11 color conversion
 .\remote-workspace.exe
 ~~~
 
-Select **Auto size**, **32-bit color** and **60 FPS** for a motion test. Try one switch at a time if a connection stalls. Close the app and relaunch normally to return to TCP and classic bitmaps. Never bypass certificate checks.
+Select **Auto size**, **32-bit color** and **60 FPS** for a motion test. If colors look wrong, set `WRT_RDP_GPU_COLOR` to `0` and restart. If negotiation stalls, set `WRT_RDP_UDP` to `0` and restart to keep graphics on TCP. Leaving UDP unset works like `auto`. Setting it to `1` allows negotiation even for a resize-only dynamic channel. The server decides which channels move. Close the app and relaunch normally to return to TCP and classic bitmaps. Never bypass certificate checks.
 
 | Advanced label | What it confirms |
 |---|---|
@@ -112,7 +113,7 @@ The labels summarize the session. Seeing both AVC and GFX/UDP does not prove tha
 For optional local diagnostics, set **WRT_RDP_METRICS** to **1** in the same PowerShell window before starting the app. Look in **%TEMP%** for **wrt-motion-PID-INDEX.csv**. [Column definitions and limitations](../docs/REMOTE-ALPHA9.md#local-motion-counters).
 
 
-## Adaptive display on Windows (Alpha 9)
+## Adaptive display on Windows (Alpha 10)
 
 Before connecting, click the three buttons under Password to cycle settings. Each login starts on Auto. These choices apply to this connection only.
 

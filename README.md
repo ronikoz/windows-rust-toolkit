@@ -6,7 +6,7 @@ Five read-only Windows viewers and a separate interactive Remote Manager, built 
 
 ## Download for Windows x64
 
-**[Download all five viewers · RC4](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-rc.4/Windows-Rust-Toolkit-v0.1.0-rc.4-windows-x64-unsigned.zip)** · **[Remote Manager · Alpha 9](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-windows-v0.1.0-alpha.9/Remote-Manager-v0.1.0-alpha.9-windows-x64-unsigned.zip)** · [Remote Manager checksums](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-windows-v0.1.0-alpha.9/SHA256SUMS.txt) · [Viewer checksums](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-rc.4/SHA256SUMS.txt) · [Viewer release notes](https://github.com/ronikoz/windows-rust-toolkit/releases/tag/toolkit-v0.1.0-rc.4)
+**[Download all five viewers · RC4](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-rc.4/Windows-Rust-Toolkit-v0.1.0-rc.4-windows-x64-unsigned.zip)** · **[Remote Manager · Alpha 10](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-windows-v0.1.0-alpha.10/Remote-Manager-v0.1.0-alpha.10-windows-x64-unsigned.zip)** · [Remote Manager checksums](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-windows-v0.1.0-alpha.10/SHA256SUMS.txt) · [Viewer checksums](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-rc.4/SHA256SUMS.txt) · [Viewer release notes](https://github.com/ronikoz/windows-rust-toolkit/releases/tag/toolkit-v0.1.0-rc.4)
 
 **Using a Mac?** [Download Remote Manager for Apple Silicon · Alpha 5](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-mac-v0.1.0-alpha.5/Remote-Manager-v0.1.0-alpha.5-macos-arm64.zip). SSH only, macOS 11+ target. **Unnotarized preview.** [First launch and Gatekeeper help](docs/REMOTE-MANAGER-MACOS.md).
 
@@ -19,13 +19,13 @@ These are permanent GitHub Release downloads. The viewer bundle includes Resourc
 | A stopped service | [Service Viewer RC5](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-rc.4/Service-Viewer-v0.1.0-rc.5-windows-x64-unsigned.zip) | `service-viewer.exe` |
 | A rule or blocked port | [Firewall Viewer RC6](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-rc.4/Firewall-Viewer-v0.1.0-rc.6-windows-x64-unsigned.zip) | `firewall-viewer.exe` |
 | An error or repeating failure | [Event Viewer RC9](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-rc.4/Event-Viewer-v0.1.0-rc.9-windows-x64-unsigned.zip) | `event-viewer.exe` |
-| A remote desktop or SSH session | [Remote Manager Alpha 9](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-windows-v0.1.0-alpha.9/Remote-Manager-v0.1.0-alpha.9-windows-x64-unsigned.zip) | `remote-workspace.exe` |
+| A remote desktop or SSH session | [Remote Manager Alpha 10](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-windows-v0.1.0-alpha.10/Remote-Manager-v0.1.0-alpha.10-windows-x64-unsigned.zip) | `remote-workspace.exe` |
 
 ### Verify and open a download
 
-1. Download your ZIP and [Remote Manager checksums](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-windows-v0.1.0-alpha.9/SHA256SUMS.txt) or [viewer checksums](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-rc.4/SHA256SUMS.txt). In PowerShell, run `Get-FileHash .\*.zip -Algorithm SHA256` in the download folder. Match the filename and full hash. Stop on a mismatch.
+1. Download your ZIP and [Remote Manager checksums](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-windows-v0.1.0-alpha.10/SHA256SUMS.txt) or [viewer checksums](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-rc.4/SHA256SUMS.txt). In PowerShell, run `Get-FileHash .\*.zip -Algorithm SHA256` in the download folder. Match the filename and full hash. Stop on a mismatch.
 2. Use **Extract All** into a new trusted folder. Keep the viewer bundle together. Start the executable above as a standard user. The Windows builds are unsigned. Keep Windows security protections enabled.
-3. When upgrading Remote Manager, close it and back up the existing profile folder first. Alpha 9 reads earlier catalogues. Older clients cannot read the new explicit folders field.
+3. When upgrading Remote Manager, close it and back up the existing profile folder first. Alpha 10 reads earlier catalogues. Older clients cannot read the new explicit folders field.
 
 ## Follow a finding across viewers
 
@@ -65,11 +65,11 @@ Filter a channel, find repeated errors and review event details before exporting
 
 ## Remote Manager
 
-[Windows Alpha 9 results and test guide](docs/REMOTE-ALPHA9.md) · [Alpha 8 baseline](docs/REMOTE-ALPHA8.md)
+[Windows Alpha 10 results and test guide](docs/REMOTE-ALPHA10.md) · [Alpha 9 baseline](docs/REMOTE-ALPHA9.md)
 
-**Start with Auto.** The desktop now wakes the UI when an update is ready. Open **Advanced** to see the renderer and queued updates. Normal launch keeps TCP and bitmap rendering. Opt in to test the graphics pipeline and reliable UDP. The lab verified live graphics delivery over UDP. Sustained live 60 FPS remains unverified. See the [five-viewer rendering measurements](docs/VIEWER-RENDERING.md) for the separate native tools.
+**Start with Auto.** Normal launch uses classic bitmaps over TCP. In the optional 32-bit graphics mode, Remote Manager now negotiates reliable UDP automatically. You can also try GPU color conversion. Open **Advanced** and look for **GFX/UDP** to confirm graphics traffic. The physical MSTSC comparison and sustained live 60 FPS are pending.
 
-**[Windows x64](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-windows-v0.1.0-alpha.9/Remote-Manager-v0.1.0-alpha.9-windows-x64-unsigned.zip)** · **[Apple Silicon](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-mac-v0.1.0-alpha.5/Remote-Manager-v0.1.0-alpha.5-macos-arm64.zip)** · [Build and test](remote/README.md) · [Third-party notices](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-windows-v0.1.0-alpha.9/Remote-Manager-Third-Party-Notices.zip)
+**[Windows x64](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-windows-v0.1.0-alpha.10/Remote-Manager-v0.1.0-alpha.10-windows-x64-unsigned.zip)** · **[Apple Silicon](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-mac-v0.1.0-alpha.5/Remote-Manager-v0.1.0-alpha.5-macos-arm64.zip)** · [Build and test](remote/README.md) · [Third-party notices](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-windows-v0.1.0-alpha.10/Remote-Manager-Third-Party-Notices.zip)
 
 ### Group connections on Windows
 
@@ -103,15 +103,15 @@ On the sign-in screen, click the size, color and FPS buttons to cycle options. S
 - **Slow link** — try 720p, 16-bit color and 15 FPS. Color changes require reconnecting.
 - **High-DPI monitor** — try 1440p at 150% or 4K at 200%. The server decides what it accepts.
 
-The 60 FPS setting is a client cap. The actual frame rate depends on the server, workload and client. [Display settings](remote/README.md#adaptive-display-on-windows-alpha-9) · [Measurements and limitations](docs/REMOTE-ALPHA9.md) · [Try graphics over UDP](remote/README.md#try-the-windows-experiments)
+The 60 FPS setting is a client cap. The actual frame rate depends on the server, workload and client. [Display settings](remote/README.md#adaptive-display-on-windows-alpha-10) · [Measurements and limitations](docs/REMOTE-ALPHA10.md) · [Try graphics over UDP](remote/README.md#try-the-windows-experiments)
 
 ### What has been tested?
 
-| Check | Evidence for Windows Alpha 9 |
+| Check | Evidence for Windows Alpha 10 |
 |---|---|
 | SSH | Two authenticated loopback sessions with independent echo servers. Pane switching, input isolation, disconnect and wrong-key rejection passed. The servers did not run a shell. |
 | RDP | Loopback tests covered one-time approval through the first CredSSP request, refusal and wrong-host blocking. Negotiation, rejection of a downgrade and invalid TLS peer, input encoding, desktop size limits and pointer mapping passed automated checks. |
-| Live RDP | The Windows Server lab carried graphics over encrypted UDP using software decoding. The physical GPU test processed generated AVC frames over encrypted loopback. Neither establishes sustained 60 FPS on a live desktop. |
+| Live RDP | The Alpha 9 Windows Server lab carried graphics over encrypted UDP using software decoding. Alpha 10 processed generated AVC frames over encrypted loopback and tested GPU rendering locally. Neither establishes sustained 60 FPS on a live desktop. |
 | Mixed sessions | Both SSH sessions survived a rejected RDP connection. Successful Windows desktop login alongside a live SSH shell still needs an independent PC. |
 | Remaining checks | Real shell applications, independent-PC sign-in and reconnects, keyboard layouts, peripherals, display scaling and accessibility. |
 
