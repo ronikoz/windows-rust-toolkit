@@ -9,12 +9,12 @@ pub unsafe fn init(h: HWND) {
         .chain(30..=32)
         .chain(101..=107)
         .chain([120, 121])
-        .chain(130..=138)
-        .chain(40..=50)
+        .chain(130..=140)
+        .chain(40..=52)
     {
         let f = fonts[match id {
             133 => 1,
-            130 | 135 => 4,
+            130 | 135 | 139 => 4,
             131 | 134 | 137 | 138 => 5,
             132 => 2,
             11 | 120 | 121 => 2,
@@ -139,52 +139,54 @@ pub unsafe fn erase(h: HWND, dc: HDC) {
     rect.right -= desk::RAIL;
     FillRect(dc, &rect, brush(dc, BASE));
     let rail = sidebar(rect.right);
-    let mut side = rect;
-    side.right = rail;
-    FillRect(dc, &side, brush(dc, RAIL));
-    let rule = RECT {
-        left: rail - 1,
-        right: rail,
-        top: 0,
-        bottom: rect.bottom,
-    };
-    FillRect(dc, &rule, brush(dc, EDGE));
-    for y in [72, rect.bottom - 65] {
-        FillRect(
+    if rail > 0 {
+        let mut side = rect;
+        side.right = rail;
+        FillRect(dc, &side, brush(dc, RAIL));
+        let rule = RECT {
+            left: rail - 1,
+            right: rail,
+            top: 0,
+            bottom: rect.bottom,
+        };
+        FillRect(dc, &rule, brush(dc, EDGE));
+        for y in [72, rect.bottom - 65] {
+            FillRect(
+                dc,
+                &RECT {
+                    left: 17,
+                    right: rail - 17,
+                    top: y,
+                    bottom: y + 1,
+                },
+                brush(dc, EDGE),
+            );
+        }
+        rounded(
             dc,
-            &RECT {
-                left: 17,
-                right: rail - 17,
-                top: y,
-                bottom: y + 1,
+            RECT {
+                left: 18,
+                top: 21,
+                right: 48,
+                bottom: 51,
             },
-            brush(dc, EDGE),
+            MINT,
+            MINT,
+            10,
         );
-    }
-    rounded(
-        dc,
-        RECT {
-            left: 18,
-            top: 21,
-            right: 48,
-            bottom: 51,
-        },
-        MINT,
-        MINT,
-        10,
-    );
-    for (i, height) in [7, 17, 11].iter().enumerate() {
-        let x = 25 + i as i32 * 6;
-        FillRect(
-            dc,
-            &RECT {
-                left: x,
-                right: x + 4,
-                top: 36 - height / 2,
-                bottom: 36 + (height + 1) / 2,
-            },
-            brush(dc, BASE),
-        );
+        for (i, height) in [7, 17, 11].iter().enumerate() {
+            let x = 25 + i as i32 * 6;
+            FillRect(
+                dc,
+                &RECT {
+                    left: x,
+                    right: x + 4,
+                    top: 36 - height / 2,
+                    bottom: 36 + (height + 1) / 2,
+                },
+                brush(dc, BASE),
+            );
+        }
     }
     let search = search_top(rect.bottom);
     let left = rail + margin(rect.right);
@@ -194,8 +196,8 @@ pub unsafe fn erase(h: HWND, dc: HDC) {
         RECT {
             left,
             top: search,
-            right: right - 268,
-            bottom: search + 41,
+            right: right - 278,
+            bottom: search + 35,
         },
         PANEL,
         EDGE,
@@ -207,7 +209,7 @@ pub unsafe fn erase(h: HWND, dc: HDC) {
             left: left + 12,
             top: search,
             right: left + 35,
-            bottom: search + 41,
+            bottom: search + 35,
         },
         "\u{e721}",
         3,
@@ -247,7 +249,7 @@ pub unsafe fn colors(dc: HDC, control: HWND, msg: u32) -> isize {
                 Some("Information") => color(0x99c5ff),
                 _ => INK,
             },
-            120 | 130 | 133 | 135 | DETAIL => INK,
+            120 | 130 | 133 | 135 | 139 | DETAIL => INK,
             _ if field => INK,
             _ => MUTED,
         },
@@ -297,7 +299,7 @@ pub unsafe fn draw(h: HWND, l: isize) -> isize {
         };
     }
     if draw.dwDrawStage != CDDS_PREPAINT
-        || !matches!(id,10..=29|40..=50)
+        || !matches!(id,10..=29|40..=52)
         || ctl(h, id) != draw.hdr.hwndFrom
     {
         return CDRF_DODEFAULT as isize;
@@ -309,22 +311,25 @@ fn search_top(height: i32) -> i32 {
     if height < 700 {
         76
     } else {
-        94
+        84
     }
 }
 
-fn sidebar(w: i32) -> i32 {
+pub(super) fn sidebar(w: i32) -> i32 {
+    if !workspace::display().navigation.unwrap_or(w >= 940) {
+        return 0;
+    }
     if w < 940 {
         182
     } else {
-        214
+        202
     }
 }
 fn margin(w: i32) -> i32 {
     if w < 940 {
         14
     } else {
-        30
+        22
     }
 }
 unsafe fn button(draw: &NMCUSTOMDRAW, id: i32) {
@@ -335,7 +340,9 @@ unsafe fn button(draw: &NMCUSTOMDRAW, id: i32) {
     let hot = draw.uItemState & CDIS_HOT != 0;
     let pressed = draw.uItemState & CDIS_SELECTED != 0;
     let nav = matches!(id, 10 | 17 | 20 | 40..=44 | 50);
-    let active = id == 40 + d.active as i32 || (id == 45 && d.advanced);
+    let active = (id == 51 && IsWindowVisible(ctl(GetParent(draw.hdr.hwndFrom), 40)) != 0)
+        || id == 40 + d.active as i32
+        || (id == 45 && d.advanced);
     let primary = id == 11;
     let fg = if draw.uItemState & CDIS_DISABLED != 0 {
         MUTED
@@ -352,14 +359,12 @@ unsafe fn button(draw: &NMCUSTOMDRAW, id: i32) {
     } else {
         INK
     };
-    let bg = if primary {
-        primary_fill(draw.uItemState)
+    let idle = if primary {
+        primary_fill(draw.uItemState & !CDIS_HOT)
     } else if pressed {
         EDGE
     } else if active {
         ACTIVE
-    } else if hot {
-        HEADER
     } else if matches!(id, 26..=28) {
         match id {
             26 => color(0x371f30),
@@ -371,6 +376,21 @@ unsafe fn button(draw: &NMCUSTOMDRAW, id: i32) {
     } else {
         PANEL
     };
+    let bg = if pressed || draw.uItemState & CDIS_DISABLED != 0 {
+        idle
+    } else {
+        hover_fill(
+            draw,
+            idle,
+            if primary {
+                primary_fill(CDIS_HOT)
+            } else if active {
+                color(0x2b4949)
+            } else {
+                color(0x303944)
+            },
+        )
+    };
     FillRect(dc, &r, brush(dc, if nav { RAIL } else { BASE }));
     let edge = if draw.uItemState & CDIS_FOCUS != 0 {
         if primary {
@@ -378,7 +398,7 @@ unsafe fn button(draw: &NMCUSTOMDRAW, id: i32) {
         } else {
             MINT
         }
-    } else if nav || primary {
+    } else if nav || primary || !hot {
         bg
     } else {
         EDGE
@@ -496,7 +516,7 @@ unsafe fn button(draw: &NMCUSTOMDRAW, id: i32) {
         let icon = match id {
             11 => "\u{e768}",
             14 => "\u{e9d9}",
-            45 => "\u{e71c}",
+            51 => "\u{e700}",
             46 => "\u{e823}",
             _ => "",
         };
@@ -535,6 +555,7 @@ pub unsafe fn layout(h: HWND, cw: i32, ch: i32) {
         return;
     }
     let d = workspace::display();
+    let focus = GetFocus();
     let rail = sidebar(cw);
     let left = rail + margin(cw);
     let right = cw - margin(cw);
@@ -549,17 +570,23 @@ pub unsafe fn layout(h: HWND, cw: i32, ch: i32) {
         }
     };
     let hide = |id| place(id, 0, 0, 0, 0);
-    place(130, if dark() { 57 } else { 18 }, 23, rail - 58, 32);
-    place(131, 24, 90, rail - 35, 21);
-    for id in 40..=44 {
-        place(id, 10, 118 + (id - 40) * 40, rail - 20, 37);
+    if rail == 0 {
+        for id in [130, 131, 132, 137, 40, 41, 42, 43, 44, 50, 10, 17, 20] {
+            hide(id);
+        }
+    } else {
+        place(130, if dark() { 57 } else { 18 }, 23, rail - 58, 32);
+        place(131, 24, 90, rail - 35, 21);
+        for id in 40..=44 {
+            place(id, 10, 118 + (id - 40) * 40, rail - 20, 37);
+        }
+        place(137, 24, 334, rail - 35, 21);
+        for (i, id) in [50, 10, 17].into_iter().enumerate() {
+            place(id, 10, 359 + i as i32 * 40, rail - 20, 37);
+        }
+        place(20, 10, (ch - 110).max(480), rail - 20, 37);
+        place(132, 22, ch - 42, rail - 23, 26);
     }
-    place(137, 24, 334, rail - 35, 21);
-    for (i, id) in [50, 10, 17].into_iter().enumerate() {
-        place(id, 10, 359 + i as i32 * 40, rail - 20, 37);
-    }
-    place(20, 10, (ch - 110).max(480), rail - 20, 37);
-    place(132, 22, ch - 42, rail - 23, 26);
     let search = search_top(ch);
     let title = search - 46;
     // Reserve the full metadata row, even when the result actions wrap.
@@ -567,22 +594,23 @@ pub unsafe fn layout(h: HWND, cw: i32, ch: i32) {
     if d.started {
         place(120, left + 200, title - 23, width - 200, 22);
     }
-    place(133, left, title, width - 248, 39);
-    place(14, right - 239, title, 105, 38);
-    place(11, right - 123, title, 123, 38);
+    place(51, left, title + 2, 76, 33);
+    place(133, left + 86, title, width - 305, 39);
+    place(14, right - 211, title + 2, 94, 33);
+    place(11, right - 110, title + 2, 110, 33);
     if dark() {
         hide(105);
-        place(5, left + 37, search + 11, width - 318, 22);
+        place(5, left + 37, search + 7, width - 325, 22);
     } else {
         place(105, left, search + 10, 56, 23);
-        place(5, left + 59, search + 7, width - 330, 27);
+        place(5, left + 59, search + 4, width - 342, 27);
     }
-    place(46, right - 258, search, 144, 41);
-    place(45, right - 104, search, 104, 41);
+    place(46, right - 270, search, 140, 35);
+    place(45, right - 122, search, 122, 35);
     for id in 21..=23 {
         hide(id)
     }
-    let mut y = search + if ch < 700 { 49 } else { 58 };
+    let mut y = search + if ch < 700 { 42 } else { 49 };
     if d.advanced {
         let mut x = left;
         for (id, span) in [
@@ -613,6 +641,11 @@ pub unsafe fn layout(h: HWND, cw: i32, ch: i32) {
     }
     place(STATUS, left, ch - 42, width - 89, 42);
     place(138, right - 73, ch - 31, 73, 22);
+    if !d.empty {
+        for id in [139, 140, 52] {
+            hide(id);
+        }
+    }
     if !d.started {
         hide(211);
         for id in [
@@ -635,61 +668,78 @@ pub unsafe fn layout(h: HWND, cw: i32, ch: i32) {
         for id in [47, 48, 49, 135, 136] {
             hide(id)
         }
-        let stacked = width < 840;
-        let span = if stacked { width } else { width - 360 };
-        let gap = 6;
-        let bw = (span - 3 * gap) / 4;
-        for i in 0..4 {
-            place(26 + i, left + i * (bw + gap), y, bw, 32);
-        }
-        if stacked {
-            y += 38;
-        }
-        for id in [12, 13, 15, 18, 19] {
-            hide(id)
-        }
-        if d.busy {
-            place(13, right - 92, y, 92, 32);
-            if d.live || d.page {
-                place(19, right - 347, y, 136, 32);
-                place(if d.live { 15 } else { 12 }, right - 205, y, 103, 32);
+        if d.empty {
+            for id in [
+                12, 13, 15, 18, 19, 24, 25, 26, 27, 28, 29, 121, LIST, DETAIL, 211,
+            ] {
+                hide(id);
             }
+            let x = left + ((width - 480) / 2).max(0);
+            let y = y + ((ch - y - 180) / 3).max(0);
+            place(139, x, y, width.min(480), 28);
+            place(140, x, y + 32, width.min(480), 25);
+            place(52, x, y + 70, 196, 34);
         } else {
-            place(18, right - 292, y, 144, 32);
-            place(19, right - 138, y, 138, 32);
+            let stacked = width < 808;
+            let span = if stacked { width } else { width - 360 };
+            let gap = 6;
+            let bw = (span - 3 * gap) / 4;
+            for i in 0..4 {
+                place(26 + i, left + i * (bw + gap), y, bw, 32);
+            }
+            if stacked {
+                y += 38;
+            }
+            for id in [12, 13, 15, 18, 19] {
+                hide(id)
+            }
+            if d.busy {
+                place(13, right - 92, y, 92, 32);
+                if d.live || d.page {
+                    place(19, right - 347, y, 136, 32);
+                    place(if d.live { 15 } else { 12 }, right - 205, y, 103, 32);
+                }
+            } else {
+                place(18, right - 292, y, 144, 32);
+                place(19, right - 138, y, 138, 32);
+            }
+            y += 41;
+            let bottom = ch - 57;
+            let split = desk::split(
+                h,
+                left + desk::RAIL,
+                width,
+                y,
+                y + ((bottom - y) * 59 / 100).max(73),
+                bottom,
+            );
+            place(LIST, left, y, width, split - y);
+            let draft = STATE.with(|s| s.borrow().ticket);
+            place(
+                121,
+                left,
+                split + 18,
+                width - if draft { 150 } else { 250 },
+                23,
+            );
+            place(25, right - 130, split + 12, 130, 30);
+            if draft {
+                hide(24)
+            } else {
+                place(24, right - 242, split + 12, 106, 30);
+            }
+            place(
+                DETAIL,
+                left,
+                split + 49,
+                width,
+                (bottom - split - 49).max(35),
+            );
         }
-        y += 41;
-        let bottom = ch - 57;
-        let split = desk::split(
-            h,
-            left + desk::RAIL,
-            width,
-            y,
-            y + ((bottom - y) * 59 / 100).max(73),
-            bottom,
-        );
-        place(LIST, left, y, width, split - y);
-        let draft = STATE.with(|s| s.borrow().ticket);
-        place(
-            121,
-            left,
-            split + 18,
-            width - if draft { 150 } else { 250 },
-            23,
-        );
-        place(25, right - 130, split + 12, 130, 30);
-        if draft {
-            hide(24)
-        } else {
-            place(24, right - 242, split + 12, 106, 30);
-        }
-        place(
-            DETAIL,
-            left,
-            split + 49,
-            width,
-            (bottom - split - 49).max(35),
-        );
+    }
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
+    if IsChild(h, focus) != 0 && IsWindowVisible(focus) == 0 {
+        SetFocus(ctl(h, if d.empty { 52 } else { 5 }));
     }
     InvalidateRect(h, null(), 1);
 }
@@ -710,31 +760,39 @@ unsafe extern "system" fn list_proc(
         {
             let draw = &*(l as *const NMCUSTOMDRAW);
             if draw.dwDrawStage == CDDS_PREPAINT {
+                if draw_gpu_header(hdr.hwndFrom, draw.hdc) {
+                    return CDRF_SKIPDEFAULT as isize;
+                }
                 FillRect(draw.hdc, &draw.rc, brush(draw.hdc, HEADER));
-                return CDRF_NOTIFYITEMDRAW as isize;
+                return (CDRF_NOTIFYITEMDRAW | CDRF_NOTIFYPOSTPAINT) as isize;
+            }
+            // Common controls paint the unused header strip after item drawing.
+            // Use actual header coordinates so hidden and resized columns still work.
+            if draw.dwDrawStage == CDDS_POSTPAINT {
+                let header = hdr.hwndFrom;
+                let mut tail: RECT = zeroed();
+                GetClientRect(header, &mut tail);
+                let count = SendMessageW(header, HDM_GETITEMCOUNT, 0, 0);
+                for i in 0..count {
+                    let mut item: RECT = zeroed();
+                    if SendMessageW(
+                        header,
+                        HDM_GETITEMRECT,
+                        i as usize,
+                        std::ptr::addr_of_mut!(item) as isize,
+                    ) == 0
+                    {
+                        return CDRF_DODEFAULT as isize;
+                    }
+                    tail.left = tail.left.max(item.right);
+                }
+                if tail.left < tail.right {
+                    FillRect(draw.hdc, &tail, brush(draw.hdc, HEADER));
+                }
+                return CDRF_DODEFAULT as isize;
             }
             if draw.dwDrawStage == CDDS_ITEMPREPAINT {
-                let idx = draw.dwItemSpec;
-                let (local, order) = STATE.with(|s| {
-                    s.try_borrow()
-                        .map(|s| (s.local, s.sort))
-                        .unwrap_or_default()
-                });
-                let titles = [
-                    if local { "Time (local)" } else { "Time (UTC)" },
-                    "Level",
-                    "Event ID",
-                    "Provider",
-                    "Record",
-                    "Channel",
-                ];
-                if let Some(name) = titles.get(idx) {
-                    let mut title = name.to_string();
-                    if let Some((col, desc)) = order {
-                        if col == idx {
-                            title.push_str(if desc { "  ↓" } else { "  ↑" });
-                        }
-                    }
+                if let Some((title, fg)) = header_title(draw.dwItemSpec) {
                     let dc = draw.hdc;
                     let saved = SaveDC(dc);
                     FillRect(dc, &draw.rc, brush(dc, HEADER));
@@ -746,11 +804,7 @@ unsafe extern "system" fn list_proc(
                         },
                         &title,
                         2,
-                        if order.is_some_and(|(col, _)| col == idx) {
-                            MINT
-                        } else {
-                            INK
-                        },
+                        fg,
                         DT_LEFT,
                     );
                     RestoreDC(dc, saved);
@@ -760,4 +814,80 @@ unsafe extern "system" fn list_proc(
         }
     }
     DefSubclassProc(list, msg, w, l)
+}
+
+fn header_title(idx: usize) -> Option<(String, u32)> {
+    let (local, order) = STATE.with(|s| {
+        s.try_borrow()
+            .map(|s| (s.local, s.sort))
+            .unwrap_or_default()
+    });
+    let titles = [
+        if local { "Time (local)" } else { "Time (UTC)" },
+        "Level",
+        "Event ID",
+        "Provider",
+        "Record",
+        "Channel",
+    ];
+    let name = titles.get(idx)?;
+    let mut title = name.to_string();
+    if let Some((col, desc)) = order {
+        if col == idx {
+            title.push_str(if desc { "  ↓" } else { "  ↑" });
+        }
+    }
+
+    let sorted = order.is_some_and(|(col, _)| col == idx);
+    Some((title, if sorted { MINT } else { INK }))
+}
+
+// Validate the entire layout before presenting. Header coordinates already
+// account for column reordering and the list moves the child when scrolling.
+unsafe fn draw_gpu_header(header: HWND, dc: HDC) -> bool {
+    let mut client: RECT = zeroed();
+    if header.is_null()
+        || GetClientRect(header, &mut client) == 0
+        || client.right <= 0
+        || client.bottom <= 0
+    {
+        return false;
+    }
+    let count = SendMessageW(header, HDM_GETITEMCOUNT, 0, 0);
+    if count != 6 {
+        return false;
+    }
+    let mut items = Vec::with_capacity(count as usize);
+    for idx in 0..count as usize {
+        let mut r: RECT = zeroed();
+        if SendMessageW(
+            header,
+            HDM_GETITEMRECT,
+            idx,
+            std::ptr::addr_of_mut!(r) as isize,
+        ) == 0
+        {
+            return false;
+        }
+        if r.right <= r.left || r.right <= 0 || r.left >= client.right {
+            continue;
+        }
+        let Some((title, fg)) = header_title(idx) else {
+            return false;
+        };
+        items.push((r, title, fg));
+    }
+    crate::gpu_ui::render(header, dc, |canvas| {
+        canvas.fill([0, 0, client.right, client.bottom], HEADER);
+        for (r, title, fg) in items {
+            let w = r.right - r.left;
+            let h = r.bottom - r.top;
+            if w > 10 && h > 0 {
+                canvas.text([r.left + 6, r.top, w - 10, h], &title, 14, false, fg, false);
+            }
+            if h > 10 {
+                canvas.fill([r.right - 1, r.top + 5, 1, h - 10], EDGE);
+            }
+        }
+    })
 }

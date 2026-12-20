@@ -5,6 +5,8 @@ use super::{
 };
 #[path = "native.rs"]
 mod native;
+#[path = "snapshot_header.rs"]
+mod snapshot_header;
 #[path = "theme.rs"]
 #[allow(dead_code)]
 mod theme;
@@ -40,7 +42,7 @@ pub fn run() -> std::io::Result<()> {
 }
 unsafe fn shortcut(h: HWND, m: &MSG) -> bool {
     match m.wParam as u16 {
-        VK_F1=>key_guide(h,&format!("Ctrl+F    Focus search\r\nEnter    Search to results, results to details\r\nEsc    Return from details to results\r\nEsc    Clear the search text and keep the view\r\nF5    Refresh the snapshot\r\n\r\nView counts follow the search text. Clear resets both.\r\n\r\n{TIP}")),
+        VK_F1=>key_guide(h,&format!("Ctrl+B    Show or hide navigation\r\nCtrl+F    Focus search\r\nEnter    Search to results, results to details\r\nEsc    Return from details to results\r\nEsc    Clear the search text and keep the view\r\nF5    Refresh the snapshot\r\n\r\nView counts follow the search text. Clear resets both.\r\nPID only replaces the search and shows all rows for that process.\r\n\r\n{TIP}")),
         VK_ESCAPE if m.hwnd==GetDlgItem(h,5)=>set(m.hwnd,""),
         VK_RETURN if m.hwnd==GetDlgItem(h,5)=>{
             if VIEW.with_borrow(|v| !v.visible.is_empty()){SetFocus(GetDlgItem(h,30));}
@@ -52,6 +54,9 @@ unsafe fn shortcut(h: HWND, m: &MSG) -> bool {
         }
         VK_ESCAPE if m.hwnd == GetDlgItem(h, 31) => {
             SetFocus(GetDlgItem(h, 30));
+        }
+        VK_B if GetKeyState(VK_CONTROL as i32) < 0 && GetKeyState(VK_MENU as i32) >= 0 => {
+            if m.lParam & (1 << 30) == 0 { desk::toggle_rail(h); }
         }
         VK_F5 => load(h),
         70 if GetKeyState(VK_CONTROL as i32) < 0 => {
@@ -115,22 +120,49 @@ unsafe fn show(h: HWND) {
             "Ticket draft"
         },
     );
+    let pid = link_hint(h).pid.filter(|&id| id != 0);
+    let action = GetDlgItem(h, 14);
+    set(
+        action,
+        &pid.map_or_else(|| "Filter by PID".into(), |id| format!("PID {id} only")),
+    );
+    EnableWindow(action, pid.is_some().into());
     EnableWindow(GetDlgItem(h, 12), (!msg.is_empty()).into());
     set(
         GetDlgItem(h, 33),
         if draft {
             "Draft selected    •    Ctrl+C to copy"
         } else if msg.is_empty() {
-            "No selection"
+            "Select a row to inspect it"
         } else {
             &caption
         },
     );
-    set(GetDlgItem(h, 31), &msg);
+    let body = if VIEW.with_borrow(|v| v.visible.is_empty()) {
+        set(GetDlgItem(h, 33), "Snapshot status");
+        text(GetDlgItem(h, 32))
+    } else {
+        msg
+    };
+    set(GetDlgItem(h, 31), &body);
     if draft {
         SendMessageW(GetDlgItem(h, 31), EM_SETSEL, 0, -1);
     }
 }
+// Use the client area after the vertical scrollbar has settled.
+unsafe fn fit_last(list: HWND) {
+    let mut rect = zeroed();
+    GetClientRect(list, &mut rect);
+    let last = HEADERS.len() - 1;
+    let used: i32 = (0..last)
+        .map(|i| SendMessageW(list, LVM_GETCOLUMNWIDTH, i, 0) as i32)
+        .sum();
+    let width = (rect.right - used - 2).max(HEADERS[last].1);
+    if SendMessageW(list, LVM_GETCOLUMNWIDTH, last, 0) != width as isize {
+        SendMessageW(list, LVM_SETCOLUMNWIDTH, last, width as isize);
+    }
+}
+
 unsafe fn filter(h: HWND) {
     let query = text(GetDlgItem(h, 5)).to_lowercase();
     let (count, msg, counts, active) = VIEW.with_borrow_mut(|v| {
@@ -157,7 +189,8 @@ unsafe fn filter(h: HWND) {
             } else if v.all.is_empty() {
                 "No visible rows. Press F5 to check again.".into()
             } else if counts[0] == 0 {
-                "No matches. Check the search text or press Clear to start over.".into()
+                "No matches. Press Ctrl+F to edit your search or choose Clear to reset all filters."
+                    .into()
             } else if n == 0 {
                 format!(
                     "Nothing in this view. Choose All to see {} matching rows.",
@@ -183,6 +216,7 @@ unsafe fn filter(h: HWND) {
     let list = GetDlgItem(h, 30);
     SendMessageW(list, LVM_SETITEMCOUNT, 0, 0);
     SendMessageW(list, LVM_SETITEMCOUNT, count, 0);
+    fit_last(list);
     if count > 0 {
         let flags = LVIS_SELECTED | LVIS_FOCUSED;
         let item = LVITEMW {
@@ -219,26 +253,26 @@ unsafe fn link_hint(h: HWND) -> desk::Hint {
 // Control ID and client rectangle relative to the content gutter.
 type Placement = (i32, i32, i32, i32, i32);
 fn toolbar(width: i32) -> ([Placement; 12], i32) {
-    let inline = width >= 1080;
-    let filters = if inline { 588 } else { width };
-    let search = if inline { width - filters - 18 } else { width };
+    let inline = width >= 1000;
+    let filters = if inline { 572 } else { width };
+    let search = if inline { width - filters - 16 } else { width };
     let x = width - filters;
-    let y = if inline { 80 } else { 122 };
-    let top = y + 70;
+    let y = if inline { 64 } else { 102 };
+    let top = y + 62;
     (
         [
-            (1, 0, 8, 221, 38),
-            (3, 224, 20, width - 506, 22),
-            (7, width - 264, 11, 116, 33),
-            (13, width - 138, 11, 138, 33),
-            (4, 0, 56, search, 21),
-            (5, 0, 81, search - 86, 31),
-            (6, search - 78, 80, 78, 33),
-            (40, x, y, 104, 33),
-            (41, x + 110, y, 138, 33),
-            (42, x + 254, y, 150, 33),
-            (43, x + 410, y, filters - 410, 33),
-            (32, 0, top - 28, width, 23),
+            (1, 0, 4, 238, 36),
+            (3, 242, 17, width - 492, 22),
+            (7, width - 244, 9, 106, 32),
+            (13, width - 130, 9, 130, 32),
+            (4, 0, 42, search, 21),
+            (5, 0, 65, search - 78, 30),
+            (6, search - 70, 64, 70, 32),
+            (40, x, y, 96, 32),
+            (41, x + 102, y, 134, 32),
+            (42, x + 242, y, 144, 32),
+            (43, x + 392, y, filters - 392, 32),
+            (32, 0, top - 25, width, 22),
         ],
         top,
     )
@@ -246,7 +280,7 @@ fn toolbar(width: i32) -> ([Placement; 12], i32) {
 
 #[test]
 fn toolbar_fits_compact_and_wide_windows() {
-    for width in [670, 704, 1079, 1080, 1108, 1920] {
+    for width in [670, 704, 999, 1000, 1079, 1080, 1108, 1920] {
         let (items, top) = toolbar(width);
         for (i, &(id, x, y, w, h)) in items.iter().enumerate() {
             assert!(
@@ -294,7 +328,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
                 h,
                 34,
                 "STATIC",
-                "Ctrl+F   Search       Enter   Inspect       Ctrl+K   Commands       F1   Help",
+                "Ctrl+F Search   Enter Inspect   Ctrl+K Menu   F1 Help",
                 0,
                 [0; 4],
             );
@@ -323,7 +357,9 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
             }
             child(h, 33, "STATIC", "Selection details", 0, [0; 4]);
             child(h, 32, "STATIC", "", 0, [0; 4]);
-            native_table(h, LIST_NAME, 30, HEADERS, [0; 4]);
+            let list = native_table(h, LIST_NAME, 30, HEADERS, [0; 4]);
+            snapshot_header::install(list);
+            child(h, 14, "BUTTON", "Filter by PID", WS_TABSTOP, [0; 4]);
             child(h, 12, "BUTTON", "Ticket draft", WS_TABSTOP, [0; 4]);
             child(
                 h,
@@ -334,6 +370,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
                 [0; 4],
             );
             child(h, 2, "STATIC", "Made by Ron Kozach", 0, [0; 4]);
+            child(h, 15, "BUTTON", "Hide rail   Ctrl+B", WS_TABSTOP, [0; 4]);
             child(h, 13, "BUTTON", "System colors", WS_TABSTOP, [0; 4]);
             let fonts = theme::init_fonts();
             // Inset text without changing the native edit controls or tab order.
@@ -341,7 +378,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
                 SendMessageW(GetDlgItem(h, id), EM_SETMARGINS, 3, 10 | (10 << 16));
             }
             for id in [
-                1, 2, 3, 34, 4, 5, 6, 7, 12, 13, 30, 31, 32, 33, 40, 41, 42, 43,
+                1, 2, 3, 34, 4, 5, 6, 7, 12, 13, 14, 15, 30, 31, 32, 33, 40, 41, 42, 43,
             ] {
                 let font = match id {
                     1 => 1,
@@ -360,13 +397,14 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
             0
         }
         WM_SIZE if w != SIZE_MINIMIZED as usize => {
-            let width = (l as i32 & 65535) - 40 - desk::RAIL;
+            let rail = desk::rail_width(h);
+            let width = (l as i32 & 65535) - 40 - rail;
             let height = (l as i32 >> 16) & 65535;
             let bottom = height - 38;
             let (controls, top) = toolbar(width);
             let y = desk::split(
                 h,
-                20 + desk::RAIL,
+                20 + rail,
                 width,
                 top,
                 bottom - (height / 4).clamp(174, 250),
@@ -374,21 +412,17 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
             );
             for (id, x, y, cx, cy) in controls.into_iter().chain([
                 (30, 0, top, width, y - top),
-                (33, 0, y + 15, width - 166, 26),
-                (12, width - 150, y + 11, 150, 31),
+                (33, 0, y + 15, width - 292, 26),
+                (14, width - 276, y + 11, 138, 31),
+                (12, width - 130, y + 11, 130, 31),
                 (31, 0, y + 49, width, bottom - y - 49),
-                (34, 0, bottom + 9, width - 160, 22),
+                (15, 0, bottom + 5, 140, 29),
+                (34, 152, bottom + 9, width - 302, 22),
                 (2, width - 143, bottom + 9, 143, 22),
             ]) {
-                MoveWindow(
-                    GetDlgItem(h, id),
-                    x + 20 + desk::RAIL,
-                    y,
-                    cx.max(1),
-                    cy.max(1),
-                    1,
-                );
+                MoveWindow(GetDlgItem(h, id), x + 20 + rail, y, cx.max(1), cy.max(1), 1);
             }
+            fit_last(GetDlgItem(h, 30));
             0
         }
         WM_TIMER => {
@@ -426,6 +460,16 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
                     VIEW.with_borrow_mut(|v| v.active = id - 40);
                     filter(h);
                 }
+                14 if w >> 16 == 0 => {
+                    if let Some(pid) = link_hint(h).pid.filter(|&id| id != 0) {
+                        VIEW.with_borrow_mut(|v| v.active = 0);
+                        let edit = GetDlgItem(h, 5);
+                        set(edit, &format!("PID:{pid}"));
+                        SetFocus(edit);
+                        SendMessageW(edit, EM_SETSEL, 0, -1);
+                    }
+                }
+                15 if w >> 16 == 0 => desk::toggle_rail(h),
                 7 => load(h),
                 13 => {
                     theme::PREFER_DARK.set(!theme::PREFER_DARK.get());
@@ -449,7 +493,10 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
             if l != 0
                 && theme::dark()
                 && (*(l as *const NMHDR)).code == NM_CUSTOMDRAW
-                && matches!((*(l as *const NMHDR)).idFrom, 6 | 7 | 12 | 13 | 40..=43) =>
+                && matches!(
+                    (*(l as *const NMHDR)).idFrom,
+                    6 | 7 | 12 | 13 | 14 | 15 | 40..=43
+                ) =>
         {
             // Preserve the native button's focus, keyboard and accessibility behavior.
             let d = &*(l as *const NMCUSTOMDRAW);
@@ -458,21 +505,31 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
             }
             let button = d.hdr.hwndFrom;
             let checked = SendMessageW(button, BM_GETCHECK, 0, 0) != 0;
-            let hot = d.uItemState & (CDIS_HOT | CDIS_SELECTED) != 0;
             let focus = GetFocus() == button;
             let (bg, edge, fg) = if IsWindowEnabled(button) == 0 {
                 (theme::RAIL, theme::EDGE, theme::MUTED)
+            } else if d.uItemState & CDIS_SELECTED != 0 {
+                (theme::color(0x69b4a5), theme::MINT, theme::BASE)
             } else if checked {
-                (theme::MINT, theme::MINT, theme::BASE)
-            } else if d.hdr.idFrom == 7 && !hot {
-                (theme::color(0x163b39), theme::MINT, theme::MINT)
-            } else if hot {
-                (theme::EDGE, theme::MUTED, theme::INK)
+                let fill = theme::hover_fill(d, theme::MINT, theme::color(0x9cdece));
+                (fill, fill, theme::BASE)
             } else {
-                (theme::PANEL, theme::EDGE, theme::INK)
+                let primary = d.hdr.idFrom == 7;
+                let base = if primary {
+                    theme::color(0x223b36)
+                } else {
+                    theme::PANEL
+                };
+                let fill = theme::hover_fill(d, base, theme::color(0x233b3d));
+                let edge = if d.uItemState & CDIS_HOT != 0 {
+                    theme::MINT
+                } else {
+                    theme::EDGE
+                };
+                (fill, edge, if primary { theme::MINT } else { theme::INK })
             };
             FillRect(d.hdc, &d.rc, theme::brush(d.hdc, theme::BASE));
-            theme::rounded(d.hdc, d.rc, bg, if focus { theme::INK } else { edge }, 8);
+            theme::rounded(d.hdc, d.rc, bg, if focus { theme::INK } else { edge }, 12);
             theme::label(d.hdc, d.rc, &text(button), 2, fg, DT_CENTER);
             if focus {
                 let mut r = d.rc;
@@ -497,7 +554,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
                             (*row).clrTextBk = if d.dwItemSpec.is_multiple_of(2) {
                                 theme::PANEL
                             } else {
-                                theme::color(0x151e2c)
+                                theme::color(0x1b2226)
                             };
                             if (*row).iSubItem == column {
                                 (*row).clrText = VIEW.with_borrow(|v| {

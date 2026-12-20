@@ -290,7 +290,7 @@ impl App {
             ] {
                 visible(h, ctl, false);
             }
-            for ctl in LOGIN..=168 {
+            for ctl in (LOGIN..=168).chain([181, 182]) {
                 visible(h, ctl, ssh || ctl != PIN);
             }
             put(
@@ -324,32 +324,65 @@ impl App {
             put(
                 h,
                 STATUS,
-                "Credentials are used once. Nothing is saved to the profile.",
+                "Save password uses Windows Credential Manager. Enter the same username to reuse it.",
             );
             SetFocus(GetDlgItem(h, LOGIN));
             return Ok(());
         }
-        if id == SUBMIT {
+        if matches!(id, SUBMIT | 181 | 182) {
             let user = text(GetDlgItem(h, LOGIN));
             let pin = if ssh {
                 text(GetDlgItem(h, PIN))
             } else {
                 String::new()
             };
-            let password = secret(GetDlgItem(h, PASS))?;
+
             if user.trim().is_empty()
                 || user.chars().any(char::is_control)
-                || password.is_empty()
                 || ssh && !pin.starts_with("SHA256:")
             {
-                return Err(
-                    "Enter username, password and, for SSH, the verified SHA256 fingerprint.",
-                );
+                return Err("Enter username and, for SSH, the verified SHA256 fingerprint.");
             }
+            let mut key = vault::target(
+                kind(e),
+                &e.host,
+                e.port.unwrap_or(if ssh { 22 } else { 3389 }),
+                &user,
+                &pin,
+                e.production,
+            );
+            if id == 181 || id == 182 {
+                let action = if id == 181 {
+                    "Save or replace the password in Windows Credential Manager"
+                } else {
+                    "Forget the saved password"
+                };
+                if !confirm(h,&format!("{action} for {user} at {} ({})? All matching profiles on this PC share this entry.",e.endpoint(),kind(e))){return Ok(());}
+                if store::load()? != self.original {
+                    return Err("Profiles changed. Cancel and reload.");
+                }
+                if id == 181 {
+                    vault::save(&mut key, &user, &secret(GetDlgItem(h, PASS))?)?;
+                    put(
+                        h,
+                        STATUS,
+                        "Password saved on this PC. Leave the password blank and connect.",
+                    );
+                } else {
+                    vault::forget(&key)?;
+                    put(h, STATUS, "Saved password removed.");
+                }
+                return Ok(());
+            }
+            let source = if GetWindowTextLengthW(GetDlgItem(h, PASS)) == 0 {
+                "saved Windows credential"
+            } else {
+                "entered password"
+            };
             if !confirm(
                 h,
                 &format!(
-                    "Connect inside Remote Manager?\n\n{}   /   {}   /   {}\n{}   /   {}",
+                    "Connect inside Remote Manager?\nAccount: {user} ({source})\n\n{}   /   {}   /   {}\n{}   /   {}",
                     if e.production {
                         "PRODUCTION"
                     } else {
@@ -366,6 +399,12 @@ impl App {
             if store::load()? != self.original {
                 return Err("Profiles changed on disk. Cancel and reload.");
             }
+            let typed = secret(GetDlgItem(h, PASS))?;
+            let password = if typed.is_empty() {
+                vault::read(&key)?
+            } else {
+                typed
+            };
             let req = Request {
                 quality: self.pool.quality,
                 host: e.host.clone(),
@@ -388,7 +427,7 @@ impl App {
         } else {
             put(h, STATUS, "Sign-in cancelled");
         }
-        for ctl in (LOGIN..=168).chain(quality::CONTROLS) {
+        for ctl in (LOGIN..=168).chain([181, 182]).chain(quality::CONTROLS) {
             visible(h, ctl, false);
         }
         for ctl in LOGIN..=PIN {

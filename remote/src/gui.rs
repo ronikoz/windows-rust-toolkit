@@ -1,8 +1,19 @@
 #![windows_subsystem = "windows"]
+#[path = "../../src/gpu_ui.rs"]
+mod gpu_ui;
 // Native controls own focus, keyboard navigation and accessible names.
 // Only confirmed user actions can hand off to a system client.
 #[path = "gui/drag.rs"]
 mod drag;
+#[path = "../../src/scroll_chrome.rs"]
+mod scroll_chrome;
+#[cfg(all(test, feature = "embedded"))]
+#[path = "gui/ui_bench.rs"]
+mod ui_bench;
+
+#[path = "gui/hover.rs"]
+mod hover;
+use hover::hovered;
 #[path = "gui/favorites.rs"]
 mod favorites;
 #[path = "gui/import.rs"]
@@ -44,6 +55,10 @@ mod resident;
 #[cfg(feature = "embedded")]
 #[path = "gui/sessions.rs"]
 mod sessions;
+#[cfg(feature = "embedded")]
+#[path = "gui/vault.rs"]
+mod vault;
+const CHILD_FOLDER: i32 = 183;
 #[cfg(feature = "embedded")]
 #[path = "gui/ssh_session.rs"]
 mod ssh_session;
@@ -101,21 +116,29 @@ const NEW_FOLDER: i32 = 175;
 const CHOOSE_FOLDER: i32 = 176;
 use model::{Row, Workspace};
 const SIDE: i32 = 284;
+const SIDEBAR: i32 = 184;
+unsafe fn sidebar_width(h: HWND) -> i32 {
+    if GetPropW(h, wide("LibraryHidden").as_ptr()).is_null() {
+        SIDE
+    } else {
+        0
+    }
+}
 const CANVAS: i32 = 130;
 const TAB: i32 = 140;
 const CLOSE: i32 = 150;
 const NEXT: i32 = 160;
 const BACK: i32 = 161;
-const BG: u32 = 0x221710;
-const PANEL: u32 = 0x332419;
-const FIELD: u32 = 0x493728;
-const ACTIVE: u32 = 0x504521;
-const ACCENT: u32 = 0xbdd655;
-const LILAC: u32 = 0xffd1a1;
-const MINT: u32 = 0xbcd555;
+const BG: u32 = 0x181411;
+const PANEL: u32 = 0x29211c;
+const FIELD: u32 = 0x392f27;
+const ACTIVE: u32 = 0x3d3b23;
+const ACCENT: u32 = 0xc2d285;
+const LILAC: u32 = 0xf4c6a7;
+const MINT: u32 = 0xc2d285;
 const GOLD: u32 = 0x85caff;
-const WHITE: u32 = 0xfff8f5;
-const MUTED: u32 = 0xd3bfad;
+const WHITE: u32 = 0xf4f0ed;
+const MUTED: u32 = 0xc7b9af;
 
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain([0]).collect()
@@ -214,7 +237,10 @@ unsafe fn put(h: HWND, id: i32, s: &str) {
     SetWindowTextW(GetDlgItem(h, id), wide(s).as_ptr());
 }
 unsafe fn visible(h: HWND, id: i32, on: bool) {
-    ShowWindow(GetDlgItem(h, id), if on { SW_SHOW } else { SW_HIDE });
+    let ctl = GetDlgItem(h, id);
+    if !ctl.is_null() && (GetWindowLongW(ctl, GWL_STYLE) as u32 & WS_VISIBLE != 0) != on {
+        ShowWindow(ctl, if on { SW_SHOW } else { SW_HIDE });
+    }
 }
 unsafe fn scale(h: HWND, v: i32) -> i32 {
     (v * GetDpiForWindow(h) as i32 + 48) / 96
@@ -236,6 +262,7 @@ unsafe fn update_colors(h: HWND) {
     let high = SystemParametersInfoW(SPI_GETHIGHCONTRAST, c.size, &mut c as *mut _ as _, 0) == 0
         || c.flags & 1 != 0;
     CONTRAST.set(high);
+    scroll_chrome::install(GetDlgItem(h, LIST), !high);
     let caption = if high { u32::MAX } else { BG };
     DwmSetWindowAttribute(h, DWMWA_CAPTION_COLOR as u32, &caption as *const _ as _, 4);
     let dark = i32::from(!high);
@@ -294,11 +321,20 @@ unsafe fn layout(h: HWND) {
             scale(h, y),
             scale(h, width),
             scale(h, height),
-            1,
+            0,
         );
     };
-    place(2, SIDE + 26, 20, 244, 25);
-    place(1, 18, 8, SIDE - 36, 48);
+    let side = sidebar_width(h);
+    let tabs = if side == 0 { 92 } else { side };
+    place(
+        SIDEBAR,
+        if side == 0 { 14 } else { SIDE - 73 },
+        15,
+        if side == 0 { 78 } else { 60 },
+        32,
+    );
+    place(2, tabs + 26, 20, 244, 25);
+    place(1, 16, 8, 194, 48);
     place(SEARCH, 46, 77, SIDE - 119, 23);
     let mut left = 16;
     for (i, width) in [42, 50, 50, 101].into_iter().enumerate() {
@@ -308,7 +344,8 @@ unsafe fn layout(h: HWND) {
     place(COUNT, 22, 163, 133, 20);
     place(ONLY, 155, 155, 112, 30);
     place(LIST, 12, 192, SIDE - 24, b - 346);
-    place(NEW_FOLDER, 17, b - 143, SIDE - 34, 35);
+    place(NEW_FOLDER, 17, b - 143, 122, 34);
+    place(CHILD_FOLDER, 145, b - 143, 122, 34);
     place(EMPTY, 18, 200, SIDE - 36, 70);
     place(
         ADD,
@@ -324,24 +361,24 @@ unsafe fn layout(h: HWND) {
     place(RELOAD, SIDE - 91, b - 99, 75, 37);
     place(10, 16, b - 42, 144, 24);
     place(IMPORT, 162, b - 51, 109, 33);
-    let tw = (w - SIDE - 190) / 3;
+    let tw = (w - tabs - 190) / 3;
     for i in 0..3 {
-        let l = SIDE + 16 + i * tw;
+        let l = tabs + 16 + i * tw;
         place(TAB + i, l, 12, tw - 28, 38);
         place(CLOSE + i, l + tw - 28, 12, 24, 38);
     }
     place(NEXT, w - 171, 12, 31, 38);
     place(MODE, w - 134, 12, 116, 38);
-    let x = SIDE + 26;
+    let x = side + 22;
     let full = w - x - 26;
     let split = GetWindowLongW(GetDlgItem(h, SECOND), GWL_STYLE) as u32 & WS_VISIBLE != 0;
     let pane = if split { (full - 16) / 2 } else { full };
-    place(CANVAS, x, 76, pane, b - 184);
-    place(SECOND, x + pane + 16, 76, pane, b - 184);
-    place(SWAP, x + 234, b - 98, 116, 36);
-    place(STAR, x, b - 98, 118, 36);
-    place(SPLIT, x + 126, b - 98, 100, 36);
-    place(CONNECT, x + full - 157, b - 98, 157, 36);
+    place(CANVAS, x, 70, pane, b - 170);
+    place(SECOND, x + pane + 16, 70, pane, b - 170);
+    place(SWAP, x + 234, b - 88, 116, 36);
+    place(STAR, x, b - 88, 118, 36);
+    place(SPLIT, x + 126, b - 88, 100, 36);
+    place(CONNECT, x + full - 157, b - 88, 157, 36);
 
     let full = full.min(690);
     let compact = b < 640;
@@ -356,9 +393,29 @@ unsafe fn layout(h: HWND) {
     {
         for k in 0..3 {
             place(166 + k, x, top + 135 + k * 74, full, 22);
-            place(162 + k, x, top + 159 + k * 74, full, 34);
+            place(
+                162 + k,
+                x,
+                top + 159 + k * 74,
+                if k == 1 { full - 212 } else { full },
+                34,
+            );
         }
-        place(165, x, b - 103, 141, 36);
+
+        place(181, x + full - 204, top + 233, 112, 34);
+        place(182, x + full - 86, top + 233, 86, 34);
+        let submit_y =
+            if login && GetWindowLongW(GetDlgItem(h, 164), GWL_STYLE) as u32 & WS_VISIBLE != 0 {
+                (top + 367).min(b - 103)
+            } else if login {
+                (top + 406).min(b - 103)
+            } else {
+                b - 103
+            };
+        place(165, x, submit_y, 141, 36);
+        if login {
+            place(CANCEL, x + 151, submit_y, 104, 36);
+        }
         let column = (full - 6) / 2;
         place(quality::ACCELERATION, x, top + 349, column, 34);
         place(quality::TRANSPORT, x + column + 6, top + 349, column, 34);
@@ -405,15 +462,17 @@ unsafe fn layout(h: HWND) {
     place(
         EDIT,
         x + if split { 358 } else { 234 },
-        b - 98,
+        b - 88,
         if show_edit { 110 } else { 0 },
         36,
     );
     place(SAVE, x, b - 103, 141, 36);
-    place(CANCEL, x + 151, b - 103, 104, 36);
+    if !login {
+        place(CANCEL, x + 151, b - 103, 104, 36);
+    }
     place(REMOVE, x + full - 104, b - 103, 104, 36);
-    place(STATUS, x, b - 49, w - x - 26, 40);
-    InvalidateRect(h, null(), 1);
+    place(STATUS, x, b - 44, w - x - 26, 36);
+    RedrawWindow(h, null(), null_mut(), RDW_INVALIDATE | RDW_ALLCHILDREN);
 }
 
 impl App {
@@ -440,7 +499,11 @@ impl App {
             Ok(ctl)
         };
         let label = |id, s| child(id, "STATIC", s, 0x80 /* SS_NOPREFIX */);
-        let button = |id, s| child(id, "BUTTON", s, WS_TABSTOP | BS_OWNERDRAW as u32);
+        let button = |id, s| {
+            let ctl = child(id, "BUTTON", s, WS_TABSTOP | BS_OWNERDRAW as u32)?;
+            hover::install(ctl);
+            Ok::<_, &'static str>(ctl)
+        };
         let input = |id, max| {
             let ctl = child(
                 id,
@@ -475,6 +538,7 @@ impl App {
             },
         )?;
         button(MODE, "Easy")?;
+        button(SIDEBAR, "Hide")?;
         label(3, "Search profiles")?;
         input(SEARCH, 512)?;
         SendMessageW(
@@ -484,7 +548,8 @@ impl App {
             wide("Search profiles").as_ptr() as isize,
         );
         button(ADD, "New profile")?;
-        button(NEW_FOLDER, "+   New folder")?;
+        button(NEW_FOLDER, "+ Folder")?;
+        button(CHILD_FOLDER, "+ Subfolder")?;
         button(CHOOSE_FOLDER, "Choose F4")?;
         button(IMPORT, "Import .rdp")?;
         #[cfg(feature = "embedded")]
@@ -492,7 +557,7 @@ impl App {
             // Win32 UI Automation names each edit from its preceding static label.
             label(166, "Username")?;
             input(162, 128)?;
-            label(167, "Password   ·   used once")?;
+            label(167, "Password   ·   leave blank to use saved")?;
             let pass = child(
                 163,
                 "EDIT",
@@ -505,8 +570,10 @@ impl App {
             for id in quality::CONTROLS {
                 button(id, "Display")?;
             }
+            button(181, "Save password")?;
+            button(182, "Forget")?;
             button(165, "Connect")?;
-            for id in (162..=168).chain(quality::CONTROLS) {
+            for id in (162..=168).chain([181, 182]).chain(quality::CONTROLS) {
                 visible(h, id, false);
             }
         }
@@ -522,6 +589,7 @@ impl App {
                 | WS_VSCROLL
                 | (LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | LBS_OWNERDRAWFIXED | LBS_HASSTRINGS) as u32,
         )?;
+        scroll_chrome::install(GetDlgItem(h, LIST), !CONTRAST.get());
         label(EMPTY, "")?;
         label(GUIDE, "")?;
         button(NEW_RDP, "New Windows desktop")?;
@@ -582,7 +650,7 @@ impl App {
     }
     unsafe fn set_fonts(&mut self) {
         let h = self.hwnd;
-        let new = [(16, 400), (14, 500), (25, 600)].map(|(size, weight)| {
+        let new = [(15, 400), (14, 400), (21, 600)].map(|(size, weight)| {
             CreateFontW(
                 -scale(h, size),
                 0,
@@ -600,7 +668,7 @@ impl App {
                 wide("Segoe UI").as_ptr(),
             )
         });
-        for id in (1..=10).chain(20..=26).chain(101..=180) {
+        for id in (1..=10).chain(20..=26).chain(101..=184) {
             let ctl = GetDlgItem(h, id);
             if ctl.is_null() {
                 continue;
@@ -693,7 +761,7 @@ impl App {
         );
 
         let empty_tree = self.workspace.rows.is_empty();
-        visible(h, EMPTY, empty_tree);
+        visible(h, EMPTY, empty_tree && sidebar_width(h) > 0);
         put(
             h,
             EMPTY,
@@ -703,33 +771,59 @@ impl App {
                 "No matches. Try a different name or clear the filters."
             },
         );
-        visible(h, LIST, !empty_tree);
+        visible(h, LIST, !empty_tree && sidebar_width(h) > 0);
         self.show();
+    }
+    unsafe fn sync_library(&self, editing: bool) {
+        let h = self.hwnd;
+        let open = sidebar_width(h) > 0;
+        EnableWindow(GetDlgItem(h, SIDEBAR), (!editing) as i32);
+        for id in [
+            1,
+            SEARCH,
+            FILTER,
+            FILTER + 1,
+            FILTER + 2,
+            FILTER + 3,
+            COUNT,
+            ONLY,
+            NEW_FOLDER,
+            CHILD_FOLDER,
+            ADD,
+            10,
+            IMPORT,
+        ] {
+            visible(h, id, open);
+        }
+        visible(h, LIST, open && !self.workspace.rows.is_empty());
+        visible(h, EMPTY, open && self.workspace.rows.is_empty());
+        visible(h, RELOAD, open && !editing && !self.demo);
+        visible(
+            h,
+            RESET_SEARCH,
+            open && self.workspace.rows.is_empty()
+                && !editing
+                && (!self.data.connections.is_empty() || !self.data.folders.is_empty()),
+        );
     }
     unsafe fn show(&self) {
         let h = self.hwnd;
         let editing = self.page != Page::View;
         let e = self.selected.and_then(|i| self.data.connections.get(i));
         let present = e.is_some() || editing;
+        self.sync_library(editing);
         visible(h, GUIDE, !present);
         for id in [NEW_RDP, NEW_SSH, FROM_FILE] {
             visible(h, id, !present);
         }
-        visible(
-            h,
-            RESET_SEARCH,
-            self.workspace.rows.is_empty()
-                && !editing
-                && (!self.data.connections.is_empty() || !self.data.folders.is_empty()),
-        );
         if !present {
             put(
                 h,
                 GUIDE,
                 if self.data.connections.is_empty() {
-                    "Choose a connection type. You can review the destination before signing in."
+                    "Start with a desktop or terminal. Save the address, then review it before signing in."
                 } else {
-                    "Open a saved connection from the sidebar or add a new one here."
+                    "Press Ctrl+K to find a saved connection, or create one below."
                 },
             );
         }
@@ -744,6 +838,7 @@ impl App {
         ] {
             EnableWindow(GetDlgItem(h, id), (!editing) as i32);
         }
+        EnableWindow(GetDlgItem(h, CHILD_FOLDER), (!editing) as i32);
         EnableWindow(GetDlgItem(h, NEW_FOLDER), (!editing) as i32);
         visible(
             h,
@@ -840,7 +935,7 @@ impl App {
         layout(h);
         visible(h, DETAIL, editing || !present);
         visible(h, POLICY, editing);
-        visible(h, RELOAD, !editing && !self.demo);
+
         for id in [SAVE, CANCEL] {
             visible(h, id, editing)
         }
@@ -1206,13 +1301,14 @@ impl App {
         {
             if matches!(
                 id,
-                ADD | NEW_FOLDER | EDIT | IMPORT | SPLIT | SECOND | SWAP | MODE
+                ADD | NEW_FOLDER | CHILD_FOLDER | EDIT | IMPORT | SPLIT | SECOND | SWAP | MODE
             ) {
                 self.unfocus();
             }
             if self.page == Page::Login {
                 if !self.demo
-                    && (matches!(id, CANCEL | sessions::SUBMIT) || quality::CONTROLS.contains(&id))
+                    && (matches!(id, CANCEL | 181 | 182 | sessions::SUBMIT)
+                        || quality::CONTROLS.contains(&id))
                 {
                     return self.auth(id);
                 }
@@ -1402,6 +1498,22 @@ kind(e),e.folder,e.name,e.endpoint());
                 }
                 SetFocus(GetDlgItem(h, LIST));
             }
+            SIDEBAR if !editing => {
+                let key = wide("LibraryHidden");
+                if sidebar_width(h) > 0 {
+                    if SetPropW(h, key.as_ptr(), 1usize as HANDLE) == 0 {
+                        return Err("Could not collapse the library.");
+                    }
+                    put(h, SIDEBAR, "Library");
+                } else {
+                    RemovePropW(h, key.as_ptr());
+                    put(h, SIDEBAR, "Hide");
+                }
+                self.sync_library(false);
+                layout(h);
+                SetFocus(GetDlgItem(h, SIDEBAR));
+                put(h,STATUS,"Ctrl+B   Toggle library      Ctrl+K   Find a connection      Ctrl+Tab   Next tab");
+            }
             MODE => {
                 self.advanced = !self.advanced;
                 self.hint();
@@ -1410,11 +1522,34 @@ kind(e),e.folder,e.name,e.endpoint());
                 self.filter = id - FILTER;
                 self.refresh(self.selected);
             }
-            NEW_FOLDER => {
+            NEW_FOLDER | CHILD_FOLDER => {
+                let parent = if id == CHILD_FOLDER {
+                    let pos = SendMessageW(GetDlgItem(h, LIST), LB_GETCURSEL, 0, 0) as usize;
+                    match self.workspace.rows.get(pos) {
+                        Some(Row::Folder { path, .. }) => Some(path.clone()),
+                        _ => Some(
+                            self.data.connections[self
+                                .selected
+                                .ok_or("Select a folder or connection first.")?]
+                            .folder
+                            .clone(),
+                        ),
+                    }
+                } else {
+                    None
+                };
                 self.previous = self.selected;
                 self.page = Page::Folder;
                 self.show();
-                put(h, STATUS, "Ctrl+S   Create folder      Esc   Cancel");
+                if let Some(parent) = parent {
+                    put(h, FOLDER, &format!("{parent}/"));
+                    SendMessageW(GetDlgItem(h, FOLDER), EM_SETSEL, 600, 600);
+                }
+                put(
+                    h,
+                    STATUS,
+                    "Enter a path like Sites/North    ·    Ctrl+S to create    ·    Esc to cancel",
+                );
                 SetFocus(GetDlgItem(h, FOLDER));
             }
             CHOOSE_FOLDER if matches!(self.page, Page::New | Page::Edit) => {
@@ -1492,8 +1627,15 @@ kind(e),e.folder,e.name,e.endpoint());
                 );
             }
             CANCEL if editing => {
+                let list = GetDlgItem(h, LIST);
+                let pos = SendMessageW(list, LB_GETCURSEL, 0, 0) as usize;
+                let restore_folder = self.page == Page::Folder
+                    && matches!(self.workspace.rows.get(pos), Some(Row::Folder { .. }));
                 self.page = Page::View;
                 self.refresh(self.previous);
+                if restore_folder {
+                    SendMessageW(list, LB_SETCURSEL, pos, 0);
+                }
                 SetFocus(GetDlgItem(h, SEARCH));
                 put(h, STATUS, "Changes discarded.");
             }
@@ -1900,7 +2042,11 @@ unsafe fn run() -> Result<(), &'static str> {
         if msg.message == WM_KEYDOWN {
             let ctrl = GetKeyState(VK_CONTROL as i32) < 0;
             let command = match (msg.wParam as u16, ctrl) {
+                (VK_B, true) => SIDEBAR,
                 (VK_F | VK_K, true) => {
+                    if sidebar_width(h) == 0 {
+                        SendMessageW(h, WM_COMMAND, SIDEBAR as usize, 0);
+                    }
                     let s = GetDlgItem(h, SEARCH);
                     SetFocus(s);
                     SendMessageW(s, EM_SETSEL, 0, -1);
@@ -1937,6 +2083,14 @@ unsafe fn run() -> Result<(), &'static str> {
                     continue;
                 }
                 (VK_ESCAPE, false) => CANCEL,
+                #[cfg(feature = "embedded")]
+                (VK_RETURN, false)
+                    if [sessions::LOGIN, sessions::PASS, sessions::PIN]
+                        .iter()
+                        .any(|&id| msg.hwnd == GetDlgItem(h, id)) =>
+                {
+                    sessions::SUBMIT
+                }
                 (VK_RETURN, false) if msg.hwnd == GetDlgItem(h, LIST) => LIST,
                 _ => 0,
             };

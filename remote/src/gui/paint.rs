@@ -1,4 +1,6 @@
 use super::*;
+#[path = "dashboard.rs"]
+mod dashboard;
 use windows_sys::Win32::Graphics::GdiPlus as gp;
 
 pub struct Graphics(usize);
@@ -34,6 +36,18 @@ unsafe fn round(dc: HDC, r: RECT, radius: i32, color: u32) {
         rect(dc, r, BG);
         FrameRect(dc, &r, GetSysColorBrush(COLOR_WINDOWTEXT));
         return;
+    }
+    // Avoid supersampling entire large, solid dashboard surfaces.
+    if r.right - r.left > 180 && r.bottom - r.top > 100 {
+        let old = SaveDC(dc);
+        if old != 0 {
+            SelectObject(dc, GetStockObject(DC_BRUSH));
+            SelectObject(dc, GetStockObject(NULL_PEN));
+            SetDCBrushColor(dc, color);
+            RoundRect(dc, r.left, r.top, r.right, r.bottom, 2 * radius, 2 * radius);
+            RestoreDC(dc, old);
+            return;
+        }
     }
     let mut g = null_mut();
     let mut p = null_mut();
@@ -114,11 +128,14 @@ impl Painter {
     }
     unsafe fn write(&self, xy: [i32; 4], s: &str, f: HFONT, c: u32, align: u32) {
         let [x, y, w, h] = xy;
+        if w <= 0 || h <= 0 {
+            return;
+        }
         draw_text(self.dc, self.r(x, y, w, h), s, f, c, align)
     }
     unsafe fn icon(&self, xy: [i32; 4], s: &str, size: i32, c: u32) {
         let [x, y, w, h] = xy;
-        if s == "\u{e8b7}" {
+        if s == "\u{e8b7}" && !CONTRAST.get() {
             let l = x + (w - size) / 2;
             let t = y + (h - size) / 2;
             self.pill([l, t + 1, size / 2, size / 3], 2, c);
@@ -142,10 +159,18 @@ impl Painter {
         if p.len() < 4 {
             return;
         }
-        let x = 10 + p[1].parse::<i32>().unwrap_or(0).clamp(0, 8) * 12;
+        let depth = p[1].parse::<i32>().unwrap_or(0).clamp(0, 8);
+        let x = 10 + depth * 12.min(((w - 162) / 8).max(4));
         if selected {
             self.pill([1, 2, w - 2, 35], 5, ACTIVE);
             self.pill([1, 8, 3, 23], 1, ACCENT);
+        }
+        if depth > 0 && !CONTRAST.get() {
+            rect(
+                self.dc,
+                self.r(x - 9, 0, 1, 39),
+                if selected { MUTED } else { FIELD },
+            );
         }
         if p.len() == 4 {
             self.icon(
@@ -158,7 +183,12 @@ impl Painter {
                 10,
                 MUTED,
             );
-            self.icon([x + 12, 0, 24, 39], "\u{e8b7}", 17, LILAC);
+            self.icon(
+                [x + 12, 0, 24, 39],
+                "\u{e8b7}",
+                16,
+                if p[0] == "Expanded" { ACCENT } else { MUTED },
+            );
             self.write(
                 [x + 43, 0, w - x - 82, 39],
                 p[2].rsplit('/').next().unwrap_or(""),
@@ -166,7 +196,8 @@ impl Painter {
                 WHITE,
                 0,
             );
-            self.write([w - 37, 0, 24, 39], p[3], font, MUTED, DT_RIGHT);
+            let count = Face::new(self.h, "Segoe UI", 12, 600);
+            self.write([w - 41, 0, 32, 39], p[3], count.0, MUTED, DT_RIGHT);
         } else if p.len() == 6 {
             let ssh = p[0] == "SSH";
             self.icon(
@@ -176,14 +207,20 @@ impl Painter {
                 if ssh { MINT } else { LILAC },
             );
             self.write(
-                [x + 43, 0, w - x - 79, 39],
+                [
+                    x + 43,
+                    0,
+                    w - x - if p[5] == "Production" { 85 } else { 51 },
+                    39,
+                ],
                 p[2],
                 font,
-                if selected { WHITE } else { 0xe3d9d2 },
+                WHITE,
                 0,
             );
             if p[5] == "Production" {
-                self.pill([w - 24, 16, 8, 8], 4, GOLD);
+                let badge = Face::new(self.h, "Segoe UI", 11, 600);
+                self.write([w - 39, 0, 36, 39], "PROD", badge.0, GOLD, DT_CENTER);
             }
         }
     }
@@ -198,34 +235,87 @@ impl Painter {
     ) {
         let w = self.w;
         let b = self.b;
+        let hot = !disabled && super::hovered(self.h, id);
+        let hover_fill = 0x403a30;
+        let tint_fill = |base, highlight| {
+            if disabled || down || CONTRAST.get() {
+                base
+            } else {
+                super::hover::tint(self.h, id, base, highlight)
+            }
+        };
         if matches!(id, NEW_RDP | NEW_SSH | FROM_FILE) {
+            let compact = w < 420;
             let (icon, caption, tint) = match id {
-                NEW_RDP => ("\u{e7f8}", "RDP   ·   Windows PC or server", LILAC),
+                NEW_RDP => (
+                    "\u{e7f8}",
+                    if compact {
+                        "Use a PC name or IP address"
+                    } else {
+                        "Enter a Windows PC name or IP address for RDP"
+                    },
+                    LILAC,
+                ),
                 NEW_SSH => (
                     "\u{e756}",
-                    "SSH   ·   Terminal with host key verification",
+                    if compact {
+                        "Enter the SSH host address"
+                    } else {
+                        "Enter a host and verify its key at sign-in"
+                    },
                     MINT,
                 ),
                 _ => (
                     "\u{e8e5}",
-                    "Review a desktop address from an existing file",
+                    if compact {
+                        "Review the saved address"
+                    } else {
+                        "Choose an .rdp file and review its address"
+                    },
                     MUTED,
                 ),
             };
-            self.pill([0, 0, w, b], 11, if down { ACTIVE } else { PANEL });
-            self.pill([15, 13, 44, 44], 9, FIELD);
-            self.icon([15, 13, 44, 44], icon, 21, tint);
-            let heading = Face::new(self.h, "Segoe UI", 17, 600);
-            let small = Face::new(self.h, "Segoe UI", 14, 400);
-            self.write([76, 9, w - 130, 25], s, heading.0, WHITE, 0);
-            self.write([76, 35, w - 130, 23], caption, small.0, MUTED, 0);
-            self.icon([w - 49, 0, 39, b], "\u{e76c}", 14, MUTED);
+            let tint = if disabled { MUTED } else { tint };
+            let tile = if compact { 34 } else { 42 };
+            let pad = if compact { 10 } else { 16 };
+            let left = pad + tile + pad;
+            let content = w - left - 36;
+            let box_xy = [pad, (b - tile) / 2, tile, tile];
+            self.pill([0, 0, w, b], 9, if down { ACCENT } else { FIELD });
+            self.pill(
+                [1, 1, w - 2, b - 2],
+                8,
+                if down {
+                    ACTIVE
+                } else {
+                    tint_fill(PANEL, hover_fill)
+                },
+            );
+            self.pill(box_xy, 8, BG);
+            self.icon(box_xy, icon, if compact { 17 } else { 20 }, tint);
+            let heading = Face::new(self.h, "Segoe UI", if compact { 15 } else { 17 }, 600);
+            let small = Face::new(self.h, "Segoe UI", 13, 400);
+            let mid = b / 2;
+            self.write(
+                [left, mid - 23, content, 24],
+                s,
+                heading.0,
+                if disabled { MUTED } else { WHITE },
+                0,
+            );
+            self.write([left, mid + 1, content, 21], caption, small.0, MUTED, 0);
+            self.icon(
+                [w - 34, 0, 26, b],
+                "\u{e76c}",
+                12,
+                if down || hot { ACCENT } else { MUTED },
+            );
             return;
         }
         let is_tab = (TAB..TAB + 3).contains(&id);
         let is_close = (CLOSE..CLOSE + 3).contains(&id);
         let disconnect = id == CONNECT && matches!(s, "Disconnect" | "Cancel login");
-        let primary = matches!(id, ADD | SAVE | CONNECT | 165) && !disabled && !disconnect;
+        let primary = matches!(id, SAVE | CONNECT | 165) && !disabled && !disconnect;
         let filter = (FILTER..FILTER + 4).contains(&id);
         let bg = if down {
             ACTIVE
@@ -233,7 +323,7 @@ impl Painter {
             ACCENT
         } else if active {
             ACTIVE
-        } else if filter {
+        } else if filter || disabled || matches!(id, NEW_FOLDER | CHILD_FOLDER | 181 | 182) {
             PANEL
         } else if is_tab || is_close || id == NEXT {
             BG
@@ -251,19 +341,64 @@ impl Painter {
         } else {
             MUTED
         };
-        self.pill([0, 0, w, b], 5, bg);
+        // Extend the adjoining corners into the bitmap clip for a single tab surface.
+        if (is_tab || is_close) && !CONTRAST.get() {
+            self.pill(
+                [if is_close { -7 } else { 0 }, 1, w + 7, b - 2],
+                7,
+                if down {
+                    ACTIVE
+                } else {
+                    let base = if active { ACTIVE } else { PANEL };
+                    if is_tab {
+                        tint_fill(base, hover_fill)
+                    } else {
+                        base
+                    }
+                },
+            );
+            if is_close && (down || hot) {
+                self.pill(
+                    [1, (b - 22) / 2, 22, 22],
+                    5,
+                    if down {
+                        BG
+                    } else {
+                        tint_fill(if active { ACTIVE } else { PANEL }, hover_fill)
+                    },
+                );
+            }
+        } else {
+            self.pill(
+                [0, 1, w, b - 2],
+                6,
+                tint_fill(bg, if primary { 0xd1e29b } else { hover_fill }),
+            );
+        }
         if active && (filter || is_tab) {
             self.pill([6, b - 3, w - 12, 3], 1, ACCENT);
         }
         if is_tab {
             let ssh = s.starts_with("SSH ");
-            self.icon(
-                [6, 0, 26, b],
-                if ssh { "\u{e756}" } else { "\u{e7f8}" },
-                15,
-                if ssh { MINT } else { LILAC },
+            let left = if w < 80 { 6 } else { 32 };
+            let tab_font = Face::new(self.h, "Segoe UI", 14, if active { 600 } else { 400 });
+            if left > 6 {
+                self.icon(
+                    [6, 0, 26, b],
+                    if ssh { "\u{e756}" } else { "\u{e7f8}" },
+                    15,
+                    if ssh { MINT } else { LILAC },
+                );
+            }
+            self.write(
+                [left, 0, w - left - 2, b],
+                s.strip_prefix("SSH ")
+                    .or_else(|| s.strip_prefix("RDP "))
+                    .unwrap_or(s),
+                tab_font.0,
+                fg,
+                0,
             );
-            self.write([36, 0, w - 40, b], s.get(4..).unwrap_or(s), font, fg, 0);
         } else if matches!(id, PROTOCOL | PROD) {
             self.icon(
                 [10, 0, 28, b],
@@ -289,10 +424,13 @@ impl Painter {
             self.icon([0, 0, w, b], "\u{e711}", 11, fg);
         } else if id == NEXT {
             self.icon([0, 0, w, b], "\u{e76c}", 13, fg);
-        } else if id == MODE {
+        } else if id == CONNECT && s == "Connect" && w >= 115 {
+            self.icon([12, 0, 26, b], "\u{e768}", 14, fg);
+            self.write([36, 0, w - 50, b], s, font, fg, DT_CENTER);
+        } else if id == MODE && w >= 110 {
             self.icon([7, 0, 25, b], "\u{e9e9}", 15, LILAC);
             self.write([32, 0, w - 36, b], s, font, fg, DT_CENTER);
-        } else if id == ADD {
+        } else if id == ADD && w >= 110 {
             self.icon([8, 0, 27, b], "\u{e710}", 14, fg);
             self.write([30, 0, w - 40, b], s, font, fg, DT_CENTER);
         } else {
@@ -300,14 +438,15 @@ impl Painter {
         }
     }
     unsafe fn brand(&self) {
-        let f = Face::new(self.h, "Segoe UI", 19, 650);
-        self.pill([1, 6, 35, 35], 7, ACCENT);
-        self.icon([1, 6, 35, 35], "\u{e8af}", 20, BG);
+        let f = Face::new(self.h, "Segoe UI", if self.w < 210 { 16 } else { 18 }, 600);
+        self.pill([1, 6, 35, 35], 9, ACTIVE);
+        self.icon([1, 6, 35, 35], "\u{e7f8}", 19, ACCENT);
         self.write([48, 0, self.w - 48, 47], "Remote Manager", f.0, WHITE, 0);
     }
     unsafe fn canvas(
         &self,
         s: &str,
+        secondary: bool,
         #[cfg(feature = "embedded")] session: Option<&sessions::Session>,
         #[cfg(feature = "embedded")] focused: bool,
     ) -> bool {
@@ -332,11 +471,22 @@ impl Painter {
         let advanced = p[5] == "Advanced";
         let w = self.w;
         let b = self.b;
-        let title = Face::new(self.h, "Segoe UI", if w < 540 { 21 } else { 26 }, 600);
+        let title = Face::new(self.h, "Segoe UI", if w < 540 { 19 } else { 22 }, 600);
         let small = Face::new(self.h, "Segoe UI", 14, 400);
         let tag = Face::new(self.h, "Segoe UI", 13, 600);
         self.write(
-            [0, 0, w - if w < 540 { 92 } else { 250 }, 38],
+            [
+                0,
+                0,
+                w - if w < 540 {
+                    98
+                } else if prod {
+                    250
+                } else {
+                    138
+                },
+                38,
+            ],
             p[1],
             title.0,
             WHITE,
@@ -347,7 +497,11 @@ impl Painter {
         #[cfg(not(feature = "embedded"))]
         let show_metrics = false;
         if !show_metrics {
-            let subtitle = format!("{}   /   {}   /   {}", p[0], p[3], p[2]);
+            let subtitle = if state.is_none() {
+                format!("{}   /   {}", p[0], p[2])
+            } else {
+                format!("{}   /   {}   /   {}", p[0], p[3], p[2])
+            };
             self.write([0, 41, w - 6, 22], &subtitle, small.0, MUTED, 0);
         }
         if w < 540 {
@@ -357,10 +511,10 @@ impl Painter {
                     match state {
                         Some("Connecting") => "PROD · Wait",
                         Some(_) => "PROD · Live",
-                        None => "PROD",
+                        None => "PROD · Idle",
                     }
                 } else {
-                    state.unwrap_or("Offline")
+                    state.unwrap_or("Idle")
                 },
                 tag.0,
                 if prod {
@@ -426,20 +580,73 @@ impl Painter {
             return blitted;
         }
         // A saved profile must never resemble an authenticated desktop.
-        let inset = if w < 420 { 16 } else { 30 };
-        let width = w - 2 * inset;
-        let y = top + 22;
-        let heading = Face::new(self.h, "Segoe UI", 18, 600);
+        let height = bottom - top;
+        let width = (w - if w < 400 { 28 } else { 56 }).min(720);
+        let left = (w - width) / 2;
         let tint = if ssh { MINT } else { LILAC };
-        self.pill([inset, y, 42, 42], 9, FIELD);
-        self.icon(
-            [inset, y, 42, 42],
-            if ssh { "\u{e756}" } else { "\u{e7f8}" },
-            21,
-            tint,
-        );
+        let outcome = p.get(6).copied();
+        let heading = Face::new(self.h, "Segoe UI", if width < 320 { 18 } else { 22 }, 600);
+        let label = Face::new(self.h, "Segoe UI", 12, 600);
+        let trust = if ssh {
+            "SHA256 host key"
+        } else {
+            "Certificate + NLA"
+        };
+        let hint = if secondary {
+            "F6 to activate this pane"
+        } else if text(GetDlgItem(self.h, CONNECT)) == "Demo only" {
+            "Demo profile · View only"
+        } else if !cfg!(feature = "embedded") {
+            "Open in the external client"
+        } else if prod {
+            "Check the production host first"
+        } else if advanced && width >= 350 {
+            "Ctrl+E to edit   ·   Ctrl+\\ to toggle split view"
+        } else {
+            "Select Connect to sign in"
+        };
+
+        // Reserve the outcome row before sizing the illustration in short split panes.
+        let rows = 3 + i32::from(advanced) + i32::from(outcome.is_some());
+        let grid = width >= 500 && height >= 310;
+        let details = if grid {
+            76 + 44 * (rows - 2)
+        } else {
+            rows * ((height - 124) / rows).clamp(29, 52)
+        };
+        let art = (height - details - 88).clamp(0, 132);
+        let y = top + ((height - details - art - 64) / 2).max(0);
+        let mid = w / 2;
+        if art >= 46 {
+            let cy = y + art / 2;
+            let side = (art - 8).clamp(36, 62);
+            let span = (width / 2 - side / 2 - 4).clamp(64, 146);
+            // Broken route between the workstation and host indicates no active link.
+            for sign in [-1, 1] {
+                let node = [mid + sign * span - side / 2, cy - side / 2, side, side];
+                self.pill(node, 13, if sign < 0 { FIELD } else { ACTIVE });
+                if sign < 0 {
+                    self.icon(node, "\u{e7f8}", side / 2, MUTED);
+                } else if ssh {
+                    self.icon(node, "\u{e756}", side / 2, tint);
+                } else {
+                    for dy in [-6, 6] {
+                        self.pill([mid + span - 14, cy + dy - 5, 28, 10], 3, tint);
+                        self.pill([mid + span + 6, cy + dy - 2, 4, 4], 2, PANEL);
+                    }
+                }
+                if !CONTRAST.get() {
+                    for dx in (23..span - side / 2 - 6).step_by(10) {
+                        rect(self.dc, self.r(mid + sign * dx - 2, cy - 1, 5, 2), MUTED);
+                    }
+                }
+            }
+            self.pill([mid - 16, cy - 16, 32, 32], 16, FIELD);
+            self.icon([mid - 16, cy - 16, 32, 32], "\u{e72e}", 15, MUTED);
+        }
+        let title_y = y + if art >= 46 { art } else { 0 };
         self.write(
-            [inset + 54, y, width - 54, 42],
+            [left, title_y, width, 30],
             if ssh {
                 "SSH terminal"
             } else {
@@ -447,47 +654,106 @@ impl Painter {
             },
             heading.0,
             WHITE,
-            0,
+            DT_CENTER,
         );
-        let trust = if ssh {
-            "SHA256 host key"
-        } else {
-            "Trusted certificate + NLA"
-        };
-        let outcome = p.get(6).copied();
-        let rows = [
-            ("Destination", p[3]),
-            ("Environment", p[4]),
-            outcome.map_or(("Verify", trust), |reason| ("Last session", reason)),
-            ("Folder", p[2]),
+        self.write(
+            [left, title_y + 31, width, 22],
+            hint,
+            tag.0,
+            if prod { GOLD } else { MINT },
+            DT_CENTER,
+        );
+        let start = title_y + 62;
+        let fields = [
+            ("Environment", p[4], if prod { GOLD } else { WHITE }),
+            ("Verify", trust, WHITE),
+            ("Folder", p[2], WHITE),
+            ("Last session", outcome.unwrap_or_default(), GOLD),
         ];
-        let count = if advanced { 4 } else { 3 };
-        let stride = ((bottom - y - 75) / count).clamp(40, 62);
-        for (i, (label, value)) in rows.into_iter().take(count as usize).enumerate() {
-            let pos = y + 60 + i as i32 * stride;
-            self.pill([inset, pos, width, 1], 0, FIELD);
-            self.write([inset, pos + 4, width, 18], label, tag.0, MUTED, 0);
-            self.write(
-                [inset, pos + 21, width, 22],
-                value,
-                small.0,
-                if (i == 1 && prod) || (i == 2 && outcome.is_some()) {
-                    GOLD
-                } else {
-                    WHITE
-                },
-                0,
+        // Keep the endpoint full width so split comparisons retain the port.
+        let destination = if p[3].is_empty() { "Unavailable" } else { p[3] };
+        self.pill(
+            [left, start, width, if grid { 68 } else { details / rows }],
+            6,
+            FIELD,
+        );
+        let stride = if grid { 44 } else { details / rows };
+        if grid {
+            self.icon(
+                [left + 8, start, 40, 68],
+                if ssh { "\u{e756}" } else { "\u{e7f8}" },
+                21,
+                tint,
             );
-        }
-        let end = y + 60 + count * stride;
-        if bottom - end >= 46 {
             self.write(
-                [inset, end, width, 40],
-                "No session is running.",
-                small.0,
+                [left + 54, start + 9, width - 68, 19],
+                "DESTINATION",
+                label.0,
                 MUTED,
                 0,
             );
+            self.write(
+                [left + 54, start + 27, width - 68, 30],
+                destination,
+                heading.0,
+                WHITE,
+                0,
+            );
+        } else {
+            self.write(
+                [left + 8, start, width - 16, stride],
+                destination,
+                tag.0,
+                WHITE,
+                DT_CENTER,
+            );
+        }
+        let mut pos = start + if grid { 76 } else { stride };
+        for (i, (key, value, color)) in fields.into_iter().enumerate() {
+            if (i == 2 && !advanced) || (i == 3 && outcome.is_none()) {
+                continue;
+            }
+            if grid && i < 2 {
+                let x = left + i as i32 * width / 2;
+                self.write([x + 8, pos, 100, stride], key, label.0, MUTED, 0);
+                self.write(
+                    [x + 108, pos, width / 2 - 114, stride],
+                    value,
+                    tag.0,
+                    color,
+                    0,
+                );
+                if i == 0 {
+                    continue;
+                }
+            } else {
+                let stacked = width < 340 && stride >= 46;
+                let offset = if stacked { 0 } else { 96.min(width * 2 / 5) };
+                self.write(
+                    [
+                        left + 4,
+                        pos,
+                        if stacked { width - 8 } else { offset - 6 },
+                        if stacked { 20 } else { stride },
+                    ],
+                    key,
+                    label.0,
+                    MUTED,
+                    0,
+                );
+                let dy = if stacked { 19 } else { 0 };
+                self.write(
+                    [left + 4 + offset, pos + dy, width - offset - 8, stride - dy],
+                    if value.is_empty() { "—" } else { value },
+                    small.0,
+                    color,
+                    0,
+                );
+            }
+            pos += stride;
+            if pos < start + details {
+                rect(self.dc, self.r(left, pos, width, 1), FIELD);
+            }
         }
         RestoreDC(self.dc, saved);
         if advanced {
@@ -505,6 +771,67 @@ impl Painter {
         }
         false
     }
+}
+
+unsafe fn gpu_tab(h: HWND, d: &DRAWITEMSTRUCT, w: i32, b: i32) -> bool {
+    let id = d.CtlID as i32;
+    let title = text(d.hwndItem);
+    let ssh = title.starts_with("SSH ");
+    let label = title
+        .strip_prefix("SSH ")
+        .or_else(|| title.strip_prefix("RDP "))
+        .unwrap_or(&title);
+    let active = !GetPropW(d.hwndItem, wide("Active").as_ptr()).is_null();
+    let disabled = d.itemState & ODS_DISABLED != 0;
+    let down = d.itemState & ODS_SELECTED != 0;
+    let base = if active { ACTIVE } else { PANEL };
+    let surface = if down {
+        ACTIVE
+    } else if disabled {
+        base
+    } else {
+        super::hover::tint(d.hwndItem, id, base, 0x403a30)
+    };
+    let px = |n| scale(h, n);
+    let left = px(if w < px(80) { 6 } else { 32 });
+    if w <= left + px(2) {
+        return false;
+    }
+    crate::gpu_ui::render(d.hwndItem, d.hDC, |c| {
+        c.fill([0, 0, w, b], BG);
+        // The separate close button completes the right corners.
+        c.rounded([0, px(1), w + px(7), b - 2 * px(1)], px(7), surface);
+        if active {
+            c.rounded([px(6), b - px(3), w - 2 * px(6), px(3)], px(1), ACCENT);
+        }
+        if w >= px(80) {
+            c.icon(
+                [px(6), 0, px(26), b],
+                if ssh { "\u{e756}" } else { "\u{e7f8}" },
+                px(15),
+                if ssh { MINT } else { LILAC },
+            );
+        }
+        c.text(
+            [left, 0, w - left - px(2), b],
+            label,
+            px(14),
+            active,
+            if active && !disabled { WHITE } else { MUTED },
+            false,
+        );
+        if d.itemState & (ODS_FOCUS | ODS_NOFOCUSRECT) == ODS_FOCUS {
+            let pad = px(2);
+            for line in [
+                [pad, pad, w - 2 * pad, 1],
+                [pad, b - pad - 1, w - 2 * pad, 1],
+                [pad, pad, 1, b - 2 * pad],
+                [w - pad - 1, pad, 1, b - 2 * pad],
+            ] {
+                c.fill(line, ACCENT);
+            }
+        }
+    })
 }
 
 // WM_DRAWITEM supplies a borrowed device context. Compose into a temporary
@@ -559,7 +886,7 @@ pub unsafe fn item(h: HWND, d: &DRAWITEMSTRUCT) {
                     b: (b * 96 + dpi / 2) / dpi,
                 };
                 rect(dc, area(0, 0, w, b), BG);
-                painter.canvas(&desc, Some(s), focused);
+                painter.canvas(&desc, id == SECOND, Some(s), focused);
                 let bottom = painter.b - if advanced { 53 } else { 7 };
                 sessions::fit(
                     painter.r(2, 84, painter.w - 4, bottom - 86),
@@ -581,6 +908,14 @@ pub unsafe fn item(h: HWND, d: &DRAWITEMSTRUCT) {
             }
         });
         if presented {
+            return;
+        }
+    }
+    if !CONTRAST.get() && GetObjectType(d.hDC) == OBJ_DC as u32 {
+        if matches!(id, CANVAS | SECOND) && dashboard::idle(h, d, w, b) {
+            return;
+        }
+        if (TAB..TAB + 3).contains(&id) && gpu_tab(h, d, w, b) {
             return;
         }
     }
@@ -609,7 +944,9 @@ pub unsafe fn item(h: HWND, d: &DRAWITEMSTRUCT) {
     rect(
         dc,
         bounds,
-        if matches!(id, 1 | LIST | ADD | RELOAD | 120..=123) {
+        if matches!(id, LIST | ADD | RELOAD | 120..=123)
+            || (matches!(id, 1 | SIDEBAR) && sidebar_width(h) > 0)
+        {
             PANEL
         } else {
             BG
@@ -630,6 +967,7 @@ pub unsafe fn item(h: HWND, d: &DRAWITEMSTRUCT) {
                 };
                 if painter.canvas(
                     &desc,
+                    id == SECOND,
                     index.and_then(|i| a.pool.active.get(&i)),
                     id == CANVAS && a.focused == index && GetFocus() == d.hwndItem,
                 ) {
@@ -637,7 +975,7 @@ pub unsafe fn item(h: HWND, d: &DRAWITEMSTRUCT) {
                 }
             });
             #[cfg(not(feature = "embedded"))]
-            painter.canvas(&desc);
+            painter.canvas(&desc, id == SECOND);
         }
         LIST => {
             if d.itemID != u32::MAX {
@@ -661,9 +999,26 @@ pub unsafe fn item(h: HWND, d: &DRAWITEMSTRUCT) {
         ),
     }
     if d.itemState & ODS_FOCUS != 0 && d.itemState & ODS_NOFOCUSRECT == 0 {
-        let mut focus = bounds;
-        InflateRect(&mut focus, -3, -3);
-        DrawFocusRect(dc, &focus);
+        if !CONTRAST.get() && !matches!(id, CANVAS | SECOND) {
+            let mut ring = bounds;
+            InflateRect(&mut ring, -2, -2);
+            FrameRect(
+                dc,
+                &ring,
+                brush(
+                    dc,
+                    if matches!(id, SAVE | CONNECT | 165) && !down {
+                        WHITE
+                    } else {
+                        ACCENT
+                    },
+                ),
+            );
+        } else {
+            let mut focus = bounds;
+            InflateRect(&mut focus, -3, -3);
+            DrawFocusRect(dc, &focus);
+        }
     }
     let copied = BitBlt(d.hDC, r.left, r.top, w, b, dc, 0, 0, SRCCOPY);
     #[cfg(not(feature = "embedded"))]
@@ -685,28 +1040,32 @@ pub unsafe fn base(h: HWND) {
     let dc = BeginPaint(h, &mut ps);
     let mut r = std::mem::zeroed::<RECT>();
     GetClientRect(h, &mut r);
-    let sidebar = scale(h, SIDE);
+    let rail = sidebar_width(h);
+    let sidebar = scale(h, rail);
     rect(dc, r, BG);
-    rect(dc, area(0, 0, sidebar, r.bottom), PANEL);
-    rect(dc, area(sidebar, 0, 1, r.bottom), FIELD);
+    if rail > 0 {
+        rect(dc, area(0, 0, sidebar, r.bottom), PANEL);
+        rect(dc, area(sidebar, 0, 1, r.bottom), FIELD);
+
+        let frame = area(
+            scale(h, 16),
+            scale(h, 69),
+            scale(h, rail - 32),
+            scale(h, 38),
+        );
+        round(dc, frame, scale(h, 5), FIELD);
+        let p = Painter {
+            gpu: false,
+            h,
+            dc,
+            w: 0,
+            b: 0,
+        };
+        let key = Face::new(h, "Segoe UI", 12, 500);
+        p.write([rail - 74, 69, 53, 38], "Ctrl+K", key.0, MUTED, DT_CENTER);
+        p.icon([23, 69, 23, 38], "\u{e721}", 15, MUTED);
+    }
     rect(dc, area(sidebar, scale(h, 62), r.right - sidebar, 1), FIELD);
-    let frame = area(
-        scale(h, 16),
-        scale(h, 69),
-        scale(h, SIDE - 32),
-        scale(h, 38),
-    );
-    round(dc, frame, scale(h, 5), FIELD);
-    let p = Painter {
-        gpu: false,
-        h,
-        dc,
-        w: 0,
-        b: 0,
-    };
-    let key = Face::new(h, "Segoe UI", 12, 500);
-    p.write([SIDE - 74, 69, 53, 38], "Ctrl+K", key.0, MUTED, DT_CENTER);
-    p.icon([23, 69, 23, 38], "\u{e721}", 15, MUTED);
     EndPaint(h, &ps);
 }
 

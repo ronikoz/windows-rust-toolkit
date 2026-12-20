@@ -297,8 +297,8 @@ final class Pane: NSView {
         accent = color
         super.init(frame: .zero)
         wantsLayer = true
-        layer?.cornerRadius = 14
-        layer?.backgroundColor = NSColor(white: 0.125, alpha: 1).cgColor
+        layer?.cornerRadius = 11
+        layer?.backgroundColor = NSColor(red: 0.11, green: 0.13, blue: 0.16, alpha: 1).cgColor
         title.stringValue = name
         title.font = .systemFont(ofSize: 15, weight: .semibold)
         status.font = .systemFont(ofSize: 12, weight: .medium)
@@ -310,7 +310,7 @@ final class Pane: NSView {
         shortcut.stringValue = "⌘" + key
         shortcut.toolTip = "Focus this terminal or its login form"
         shortcut.font = .systemFont(ofSize: 12, weight: .medium)
-        heading.font = .systemFont(ofSize: 22, weight: .semibold)
+        heading.font = .systemFont(ofSize: 20, weight: .semibold)
         guidance.font = .systemFont(ofSize: 12)
         guidance.textColor = .secondaryLabelColor
         feedback.font = .systemFont(ofSize: 13, weight: .medium)
@@ -599,7 +599,7 @@ final class Controller: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         window.title = "Remote Manager   ·   SSH   /   80 × 24   ·   Made by Ron Kozach"
         window.appearance = NSAppearance(named: .darkAqua)
-        window.backgroundColor = NSColor(white: 0.085, alpha: 1)
+        window.backgroundColor = NSColor(red: 0.067, green: 0.078, blue: 0.094, alpha: 1)
         window.contentMinSize = NSSize(width: 840, height: 500)
         window.isReleasedWhenClosed = false
         let root = window.contentView!

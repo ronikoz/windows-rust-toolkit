@@ -1,4 +1,6 @@
 #![windows_subsystem = "windows"]
+#[path = "../../src/gpu_ui.rs"]
+mod gpu_ui;
 #[path = "../../src/snapshot_window.rs"]
 mod window;
 use serde_json::Value;

@@ -129,6 +129,11 @@ def demo(click, field, tree, drag):
     click(134)
     click(132)
     assert "Core Gateway" in field(131)
+    click(184)
+    assert not shown(click,102) and shown(click,184)
+    assert "Core Gateway" in field(131) and "Design Studio" in field(130)
+    click(184)
+    assert shown(click,102) and "Core Gateway" in field(131)
     click(174)
     assert "Core Gateway" in field(130) and "Design Studio" in field(131)
     click(174)
@@ -227,6 +232,7 @@ def check_bounds(click, profile, login):
     assert window.bottom - window.top <= round(620 * dpi / 96) + 1
     if login:
         assert bounds(163).bottom <= bounds(168).top
+        assert bounds(163).right <= bounds(181).left < bounds(181).right <= bounds(182).left
         assert bounds(168).bottom <= min(bounds(i).top for i in (169, 170, 171))
         for left, right in ((169, 170), (170, 171), (177, 178)):
             assert bounds(left).right <= bounds(right).left, (left, right)
@@ -283,6 +289,9 @@ def groups(click, field, tree, drag):
     field(112, "Sites/North")
     click(105)
     assert tree() == 2 and "created" in field(20)
+    click(183)
+    assert field(112) == "Sites/North/"
+    click(106)
     click(103)
     assert field(112) == "Sites/North"
     compact_editor(click, profile=True)

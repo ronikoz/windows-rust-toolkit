@@ -197,6 +197,38 @@ pub unsafe fn startup(h: HWND) {
     set(edit, &q);
     SetFocus(edit);
 }
+// Only snapshot windows opt in. Read the child style even before the parent is shown.
+#[allow(dead_code)]
+pub unsafe fn rail_width(h: HWND) -> i32 {
+    if GetWindowLongW(GetDlgItem(h, 200), GWL_STYLE) as u32 & WS_VISIBLE != 0 {
+        RAIL
+    } else {
+        0
+    }
+}
+
+#[allow(dead_code)]
+pub unsafe fn toggle_rail(h: HWND) {
+    let hide = rail_width(h) != 0;
+    let toggle = GetDlgItem(h, 15);
+    let focus = GetFocus();
+    if hide && GetParent(focus) == h && (200..=207).contains(&GetDlgCtrlID(focus)) {
+        SetFocus(toggle);
+    }
+    for id in 200..=207 {
+        ShowWindow(GetDlgItem(h, id), if hide { SW_HIDE } else { SW_SHOWNA });
+    }
+    set(
+        toggle,
+        if hide {
+            "Show rail   Ctrl+B"
+        } else {
+            "Hide rail   Ctrl+B"
+        },
+    );
+    layout(h);
+}
+
 unsafe fn layout(h: HWND) {
     let mut r = zeroed();
     GetClientRect(h, &mut r);
@@ -227,7 +259,7 @@ unsafe extern "system" fn bar(h: HWND, m: u32, w: usize, l: isize) -> isize {
             SetDCBrushColor(
                 dc,
                 if SHADE.get() {
-                    0x221710
+                    0x181411
                 } else {
                     GetSysColor(COLOR_BTNFACE)
                 },
@@ -241,7 +273,7 @@ unsafe extern "system" fn bar(h: HWND, m: u32, w: usize, l: isize) -> isize {
             SetDCBrushColor(
                 dc,
                 if SHADE.get() {
-                    0xbdd655
+                    0xc2d285
                 } else {
                     GetSysColor(COLOR_BTNTEXT)
                 },
@@ -276,6 +308,36 @@ unsafe extern "system" fn bar(h: HWND, m: u32, w: usize, l: isize) -> isize {
         _ => DefWindowProcW(h, m, w, l),
     }
 }
+thread_local! { static HOT_RAIL: Cell<HWND> = const { Cell::new(null_mut()) }; }
+
+unsafe extern "system" fn rail_mouse(
+    h: HWND,
+    m: u32,
+    w: usize,
+    l: isize,
+    _: usize,
+    _: usize,
+) -> isize {
+    if m == WM_MOUSEMOVE && HOT_RAIL.get() != h {
+        let mut tracking = TRACKMOUSEEVENT {
+            cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+            dwFlags: TME_LEAVE,
+            hwndTrack: h,
+            dwHoverTime: 0,
+        };
+        if TrackMouseEvent(&mut tracking) != 0 {
+            HOT_RAIL.set(h);
+            InvalidateRect(h, null(), 0);
+        }
+    } else if matches!(m, WM_MOUSELEAVE | WM_NCDESTROY) && HOT_RAIL.get() == h {
+        HOT_RAIL.set(null_mut());
+        if m == WM_MOUSELEAVE {
+            InvalidateRect(h, null(), 0);
+        }
+    }
+    windows_sys::Win32::UI::Shell::DefSubclassProc(h, m, w, l)
+}
+
 unsafe fn setup(h: HWND) {
     let class = wide("ToolkitInspectorDivider");
     let wc = WNDCLASSW {
@@ -311,12 +373,17 @@ unsafe fn setup(h: HWND) {
             wide(name).as_ptr(),
         )
     };
+    let dc = GetDC(h);
+    // Keep the longest caption inside the fixed 68px button at higher DPI.
+    let dpi = GetDeviceCaps(dc, LOGPIXELSY as i32).max(96);
+    ReleaseDC(h, dc);
+    let scaled = |px: i32, limit| ((px * dpi + 48) / 96).min(limit);
     FONTS.set([
-        font(13, 600, "Segoe UI"),
-        font(20, 400, "Segoe MDL2 Assets"),
+        font(scaled(14, 15), 600, "Segoe UI"),
+        font(scaled(20, 22), 400, "Segoe MDL2 Assets"),
     ]);
     for (i, name) in NAMES.iter().enumerate() {
-        child(
+        let button = child(
             h,
             200 + i,
             "BUTTON",
@@ -324,6 +391,7 @@ unsafe fn setup(h: HWND) {
             WS_TABSTOP | BS_OWNERDRAW as u32,
             [0; 4],
         );
+        windows_sys::Win32::UI::Shell::SetWindowSubclass(button, Some(rail_mouse), 1, 0);
     }
     for (id, label) in [(206, "Overview"), (207, "Advanced")] {
         let ctrl = child(
@@ -488,7 +556,7 @@ unsafe extern "system" fn panel_proc(h: HWND, m: u32, w: usize, l: isize) -> isi
             SetDCBrushColor(
                 dc,
                 if SHADE.get() {
-                    0x332419
+                    0x29211c
                 } else {
                     GetSysColor(COLOR_BTNFACE)
                 },
@@ -499,16 +567,16 @@ unsafe extern "system" fn panel_proc(h: HWND, m: u32, w: usize, l: isize) -> isi
         WM_CTLCOLORSTATIC | WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX if SHADE.get() => {
             let dc = w as HDC;
             let bg = if m == WM_CTLCOLORSTATIC {
-                0x332419
+                0x29211c
             } else {
-                0x221710
+                0x181411
             };
             SetTextColor(
                 dc,
                 if m == WM_CTLCOLORSTATIC {
-                    0xbdd655
+                    0xc2d285
                 } else {
-                    0xfbf4ee
+                    0xf4f0ed
                 },
             );
             SetBkColor(dc, bg);
@@ -523,24 +591,64 @@ unsafe fn paint(d: &DRAWITEMSTRUCT) {
     let dc = d.hDC;
     let mut rect = d.rcItem;
     let active = (i < FILES.len() && APP.get() == i) || d.itemState & ODS_SELECTED != 0;
+    let hot = HOT_RAIL.get() == d.hwndItem;
     let (bg, fg) = match (SHADE.get(), active) {
-        (true, true) => (0x403b19, 0xbdd655),
-        (true, false) => (0x2c1e14, 0xd6c2b1),
+        (true, true) if hot => (0x504d2b, 0xd0e69f),
+        (true, false) if hot => (0x352c25, 0xf4f0ed),
+        (true, true) => (0x3d3b23, 0xc2d285),
+        (true, false) => (0x211b17, 0xc7b9af),
         (false, true) => (
             GetSysColor(COLOR_HIGHLIGHT),
             GetSysColor(COLOR_HIGHLIGHTTEXT),
         ),
         (false, false) => (GetSysColor(COLOR_BTNFACE), GetSysColor(COLOR_BTNTEXT)),
     };
-    let saved = SaveDC(dc);
-    SetDCBrushColor(dc, bg);
-    FillRect(dc, &rect, GetStockObject(DC_BRUSH));
-    SetBkMode(dc, TRANSPARENT as i32);
-    SetTextColor(dc, fg);
     let glyph = [
         "\u{e9d9}", "\u{ea18}", "\u{e713}", "\u{e968}", "\u{e721}", "\u{e897}",
     ][i];
     let height = rect.bottom - rect.top;
+    // Fixed 68px rail buttons use device pixels, including at high DPI.
+    let width = rect.right - rect.left;
+    if SHADE.get()
+        && width >= RAIL - 8
+        && height >= 20
+        && d.itemState & ODS_DISABLED == 0
+        && crate::gpu_ui::render(d.hwndItem, dc, |canvas| {
+            let focused = d.itemState & ODS_FOCUS != 0;
+            let mint = 0xc2d285;
+            canvas.fill([0, 0, width, height], 0x211b17);
+            if focused {
+                canvas.rounded([0, 0, width, height], 8, mint);
+            }
+            canvas.rounded([2, 2, width - 4, height - 4], 6, bg);
+            if active {
+                let inset = (height / 5).min(12);
+                canvas.rounded([3, inset, 3, height - 2 * inset], 1, fg);
+            }
+            let label_y = if height >= 50 {
+                let top = (height - 44) / 2;
+                canvas.icon([0, top, width, 24], glyph, 20, if hot { mint } else { fg });
+                top + 26
+            } else {
+                (height - 18) / 2
+            };
+            canvas.text([4, label_y, width - 8, 18], NAMES[i], 13, active, fg, true);
+        })
+    {
+        return;
+    }
+    let saved = SaveDC(dc);
+    SetDCBrushColor(dc, bg);
+    FillRect(dc, &rect, GetStockObject(DC_BRUSH));
+    if SHADE.get() && active {
+        let mut marker = rect;
+        marker.right = marker.left + 3;
+        InflateRect(&mut marker, 0, -8);
+        SetDCBrushColor(dc, fg);
+        FillRect(dc, &marker, GetStockObject(DC_BRUSH));
+    }
+    SetBkMode(dc, TRANSPARENT as i32);
+    SetTextColor(dc, fg);
     let label_y = if height < 50 {
         (height - 17) / 2
     } else {

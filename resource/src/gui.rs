@@ -1,4 +1,6 @@
 #![windows_subsystem = "windows"]
+#[path = "../../src/gpu_ui.rs"]
+mod gpu_ui;
 #[path = "snapshot_window.rs"]
 mod window;
 use serde_json::{json, Value};
@@ -15,9 +17,8 @@ fn main() -> io::Result<()> {
 }
 const VIEWER: usize = window::desk::RESOURCE;
 const TITLE: &str = "Resource Viewer    /    Windows Rust Toolkit";
-const HEADING: &str = "Resource Viewer   ·   Local snapshot";
-const SEARCH: &str =
-    "Search name, PID:1234 or Parent:4321    ·    F5 takes a new one-second sample";
+const HEADING: &str = "Resource Viewer";
+const SEARCH: &str = "Search processes    ·    PID:1234   Parent:4321";
 const TIP:&str="Sorted by CPU in All   ·   Verified links in tree   ·   I/O includes non-disk transfers   ·   Dash = unavailable";
 const LIST_NAME: &str = "processes";
 const VIEWS: [&str; 4] = ["All", "CPU active", "I/O active", "Process tree"];

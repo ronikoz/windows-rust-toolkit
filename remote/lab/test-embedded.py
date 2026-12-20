@@ -57,6 +57,19 @@ def exercise(click, field, tree, drag):
             time.sleep(.04)
         raise AssertionError((field(20),field(22),field(135)))
 
+    def confirm(index, action):
+        assert ui.PostMessageW(c.c_void_p(h), 0x111, action, 0)
+        wait(lambda: ui.GetLastActivePopup(h) not in (None,h))
+        popup = ui.GetLastActivePopup(h)
+        # Only confirm the exact loopback destination in this test's own dialog.
+        message = ui.GetDlgItem(popup, 65535)
+        buf = c.create_unicode_buffer(2048)
+        gui["send"](message,13,len(buf),c.addressof(buf))
+        assert "127.0.0.1:" + str(ports[index]) in buf.value, buf.value
+        if index == 0 and action == 165:
+            assert "saved Windows credential" in buf.value
+        gui["send"](ui.GetDlgItem(popup,6),0xf5)
+
     def start(index):
         assert field(113) == "127.0.0.1" and int(field(114)) == ports[index]
         assert field(135) == "Connect"
@@ -65,15 +78,11 @@ def exercise(click, field, tree, drag):
         field(163, "synthetic")
         if index < 2:
             field(164, pins[ports[index]])
-        assert ui.PostMessageW(c.c_void_p(h), 0x111, 165, 0)
-        wait(lambda: ui.GetLastActivePopup(h) not in (None,h))
-        popup = ui.GetLastActivePopup(h)
-        # Only confirm the exact loopback destination in this test's own dialog.
-        message = ui.GetDlgItem(popup, 65535)
-        buf = c.create_unicode_buffer(2048)
-        gui["send"](message,13,len(buf),c.addressof(buf))
-        assert "127.0.0.1:" + str(ports[index]) in buf.value, buf.value
-        gui["send"](ui.GetDlgItem(popup,6),0xf5)
+        if index == 0:
+            confirm(index,181)
+            wait(lambda: "Password saved" in field(20))
+            assert gui["send"](control(163),14) == 0
+        confirm(index,165)
         if index < 2:
             wait(lambda: field(135) == "Disconnect")
         else:
@@ -108,6 +117,12 @@ def exercise(click, field, tree, drag):
     click(140)
     assert "Node A" in field(130) and field(135) == "Disconnect"
     click(135)
+    click(135)
+    field(162, "fixture")
+    field(164, pins[ports[0]])
+    confirm(0,182)
+    wait(lambda: "password removed" in field(20))
+    click(106)
 
 
 if __name__ == "__main__":

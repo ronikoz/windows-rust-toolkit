@@ -4,7 +4,15 @@ mod theme;
 pub use theme::*;
 use windows_sys::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 
-const LEFT: i32 = 220;
+fn content_left() -> i32 {
+    STATE.with_borrow(|s| if s.collapsed { 16 } else { 204 })
+}
+
+pub unsafe fn resize(h: HWND) {
+    let mut r = zeroed();
+    GetClientRect(h, &mut r);
+    layout(h, r.right, r.bottom);
+}
 pub unsafe fn init(h: HWND) {
     let fonts = init_fonts();
     for (id, label) in [
@@ -32,6 +40,9 @@ pub unsafe fn init(h: HWND) {
         child(h, id, "STATIC", label, 0, [0; 4]);
     }
     for (id, label) in [
+        (14, "Hide views"),
+        (15, "Advanced"),
+        (16, "Inspect"),
         (10, "Refresh  F5"),
         (11, "Clear"),
         (12, "Ticket draft"),
@@ -42,6 +53,7 @@ pub unsafe fn init(h: HWND) {
     for (i, name) in VIEWS.iter().enumerate() {
         child(h, 20 + i, "BUTTON", name, WS_TABSTOP, [0; 4]);
     }
+    child(h, 56, "STATIC", "", 1 | 0x200 | 0x80, [0; 4]); // SS_CENTER | SS_CENTERIMAGE | SS_NOPREFIX
     for id in [5, 6] {
         let c = child(
             h,
@@ -70,16 +82,16 @@ pub unsafe fn init(h: HWND) {
         [0; 4],
     );
     for id in (5..=6)
-        .chain(10..=13)
+        .chain(10..=16)
         .chain(20..=25)
         .chain(30..=33)
         .chain(40..=48)
-        .chain(50..=55)
+        .chain(50..=56)
     {
         let f = match id {
             44 => 1,
             40 => 4,
-            41..=43 => 5,
+            41..=43 | 53..=55 | 32 => 5,
             33 | 47 | 50..=52 => 2,
             _ => 0,
         };
@@ -98,7 +110,7 @@ pub unsafe fn palette(h: HWND, toggle: bool) {
 }
 // Wide cards can show profile state and policy side by side.
 fn profile_height(width: i32) -> i32 {
-    if width >= 1100 {
+    if width >= 1260 {
         46
     } else {
         66
@@ -106,8 +118,19 @@ fn profile_height(width: i32) -> i32 {
 }
 
 pub unsafe fn layout(h: HWND, w: i32, height: i32) {
-    let right = w - desk::RAIL - 24;
-    let width = right - LEFT;
+    let start = content_left();
+    let (collapsed, advanced) = STATE.with_borrow(|s| (s.collapsed, s.advanced));
+    let show = |id, visible| {
+        ShowWindow(ctl(h, id), if visible { SW_SHOWNA } else { SW_HIDE });
+    };
+    for id in (20..26).chain(40..=42).chain([13]) {
+        show(id, !collapsed);
+    }
+    for id in [6, 46] {
+        show(id, advanced);
+    }
+    let right = w - desk::RAIL - 16;
+    let width = right - start;
     let place = |id, x, y, cx, cy| {
         MoveWindow(ctl(h, id), x + desk::RAIL, y, cx, cy, 1);
     };
@@ -118,41 +141,45 @@ pub unsafe fn layout(h: HWND, w: i32, height: i32) {
     }
     place(13, 10, height - 111, 174, 38);
     place(42, 20, height - 43, 170, 22);
-    place(43, LEFT, 13, width, 18);
-    place(44, LEFT, 33, width - 158, 38);
-    place(10, right - 142, 31, 142, 40);
+    place(43, start, 10, width - 244, 18);
+    place(14, right - 230, 19, 110, 34);
+    place(44, start, 29, width - 244, 38);
+    place(10, right - 112, 19, 112, 34);
     let card = (width - 20) / 3;
     let profiles = profile_height(width);
     for i in 0..3 {
-        let l = LEFT + i * (card + 10) + 10;
+        let l = start + i * (card + 10) + 10;
         if profiles == 46 {
-            place(50 + i, l, 94, card - 184, 22);
-            place(53 + i, l + card - 180, 94, 160, 22);
+            place(50 + i, l, 80, card - 184, 22);
+            place(53 + i, l + card - 180, 80, 160, 22);
         } else {
-            place(50 + i, l, 91, card - 20, 21);
-            place(53 + i, l, 114, card - 20, 22);
+            place(50 + i, l, 77, card - 20, 21);
+            place(53 + i, l, 100, card - 20, 22);
         }
     }
-    let filters = 82 + profiles + 13;
+    let filters = 68 + profiles + 10;
     let port = if width < 720 { 116 } else { 144 };
-    let port_x = right - 106 - port;
-    place(45, LEFT, filters, port_x - LEFT - 12, 20);
+    let port_x = right - 188 - if advanced { port + 10 } else { 0 };
+    place(15, right - 188, filters + 23, 106, 32);
+    place(45, start, filters, port_x - start - 12, 20);
     place(46, port_x, filters, port, 20);
-    place(5, LEFT, filters + 23, port_x - LEFT - 12, 32);
+    place(5, start, filters + 23, port_x - start - 12, 32);
     place(6, port_x, filters + 23, port, 32);
-    place(11, right - 94, filters + 23, 94, 32);
-    let table = filters + 98;
+    place(11, right - 74, filters + 23, 74, 32);
+    let table = filters + 94;
     let heading = if width < 720 { 156 } else { 192 };
-    place(33, LEFT, table - 28, heading, 22);
-    place(32, LEFT + heading + 8, table - 28, width - heading - 8, 22);
+    place(33, start, table - 28, heading, 22);
+    place(32, start + heading + 8, table - 28, width - heading - 8, 22);
     let bottom = height - 43;
     let split = table + (bottom - table - 50) * 57 / 100;
-    let split = desk::split(h, LEFT + desk::RAIL, width, table, split, bottom);
-    place(30, LEFT, table, width, split - table);
-    place(47, LEFT, split + 18, width - 144, 23);
+    let split = desk::split(h, start + desk::RAIL, width, table, split, bottom);
+    place(30, start, table, width, split - table);
+    place(56, start, table, width, split - table);
+    place(47, start, split + 18, width - 242, 23);
+    place(16, right - 232, split + 12, 92, 31);
     place(12, right - 132, split + 12, 132, 31);
-    place(31, LEFT, split + 50, width, bottom - split - 50);
-    place(48, LEFT, height - 32, width, 25);
+    place(31, start, split + 50, width, bottom - split - 50);
+    place(48, start, height - 32, width, 25);
     InvalidateRect(h, null(), 1);
 }
 pub unsafe fn erase(h: HWND, dc: HDC) {
@@ -163,34 +190,39 @@ pub unsafe fn erase(h: HWND, dc: HDC) {
     SetViewportOrgEx(dc, desk::RAIL, 0, null_mut());
     r.right -= desk::RAIL;
     FillRect(dc, &r, brush(dc, BASE));
-    FillRect(dc, &RECT { right: 194, ..r }, brush(dc, RAIL));
-    let card = (r.right - 24 - LEFT - 20) / 3;
+    let start = content_left();
+    if start > 16 {
+        FillRect(dc, &RECT { right: 190, ..r }, brush(dc, RAIL));
+    }
+    let card = (r.right - 16 - start - 20) / 3;
     for i in 0..3 {
-        let left = LEFT + (card + 10) * i;
+        let left = start + (card + 10) * i;
         rounded(
             dc,
             RECT {
                 left,
-                top: 82,
+                top: 68,
                 right: left + card,
-                bottom: 82 + profile_height(r.right - 24 - LEFT),
+                bottom: 68 + profile_height(r.right - 16 - start),
             },
             PANEL,
             EDGE,
             14,
         );
     }
-    for y in [75, r.bottom - 62] {
-        FillRect(
-            dc,
-            &RECT {
-                left: 16,
-                top: y,
-                right: 178,
-                bottom: y + 1,
-            },
-            brush(dc, EDGE),
-        );
+    if start > 16 {
+        for y in [75, r.bottom - 62] {
+            FillRect(
+                dc,
+                &RECT {
+                    left: 16,
+                    top: y,
+                    right: 178,
+                    bottom: y + 1,
+                },
+                brush(dc, EDGE),
+            );
+        }
     }
     RestoreDC(dc, saved);
 }
@@ -198,11 +230,11 @@ pub unsafe fn colors(dc: HDC, c: HWND) -> isize {
     let id = GetDlgCtrlID(c);
     let bg = match id {
         40..=42 => RAIL,
-        5 | 6 | 31 | 50..=55 => PANEL,
+        5 | 6 | 31 | 50..=56 => PANEL,
         _ => BASE,
     };
     let fg = match id {
-        43 => MINT,
+        43 | 56 => MINT,
         47 => match text(c).split_whitespace().next() {
             Some("Block") => color(0xff9099),
             Some("Allow") => MINT,
@@ -268,21 +300,35 @@ pub unsafe fn draw(h: HWND, l: isize) -> isize {
             _ => 0,
         };
     }
-    if !matches!(id,10..=13|20..=25) || d.dwDrawStage != CDDS_PREPAINT {
+    if !matches!(id,10..=16|20..=25) || d.dwDrawStage != CDDS_PREPAINT {
         return 0;
     }
     let dc = d.hdc;
     let saved = SaveDC(dc);
     let rail = id >= 20 || id == 13;
-    let active = id == 20 + STATE.with(|s| s.borrow().view as i32);
+    let active = STATE.with_borrow(|s| id == 20 + s.view as i32 || (id == 15 && s.advanced));
     let bg = if rail { RAIL } else { BASE };
-    let hot = d.uItemState & (CDIS_HOT | CDIS_SELECTED) != 0;
-    let fill = match () {
-        _ if id == 10 => primary_fill(d.uItemState),
+    let idle = match () {
+        _ if id == 10 => primary_fill(d.uItemState & !CDIS_HOT),
         _ if active => ACTIVE,
-        _ if hot => EDGE,
+        _ if d.uItemState & CDIS_SELECTED != 0 => EDGE,
         _ if rail => RAIL,
         _ => PANEL,
+    };
+    let fill = if d.uItemState & (CDIS_DISABLED | CDIS_SELECTED) != 0 {
+        idle
+    } else {
+        hover_fill(
+            d,
+            idle,
+            if id == 10 {
+                primary_fill(CDIS_HOT)
+            } else if active {
+                color(0x2b4949)
+            } else {
+                color(0x303944)
+            },
+        )
     };
     let fg = if id == 10 && d.uItemState & CDIS_DISABLED == 0 {
         BASE
@@ -301,9 +347,13 @@ pub unsafe fn draw(h: HWND, l: isize) -> isize {
         if d.uItemState & CDIS_FOCUS != 0 {
             INK
         } else {
-            fill
+            if rail || id == 10 {
+                fill
+            } else {
+                EDGE
+            }
         },
-        8,
+        7,
     );
     if active {
         indicator(dc, d.rc);
@@ -349,17 +399,39 @@ unsafe extern "system" fn header(
         {
             let d = &*(l as *const NMCUSTOMDRAW);
             if d.dwDrawStage == CDDS_PREPAINT {
+                if draw_gpu_header(hdr.hwndFrom, d.hdc) {
+                    return CDRF_SKIPDEFAULT as isize;
+                }
                 FillRect(d.hdc, &d.rc, brush(d.hdc, HEADER));
-                return CDRF_NOTIFYITEMDRAW as isize;
+                return (CDRF_NOTIFYITEMDRAW | CDRF_NOTIFYPOSTPAINT) as isize;
+            }
+            // Common controls paint the unused header strip after item drawing.
+            // Use actual header coordinates so hidden and resized columns still work.
+            if d.dwDrawStage == CDDS_POSTPAINT {
+                let header = hdr.hwndFrom;
+                let mut tail: RECT = zeroed();
+                GetClientRect(header, &mut tail);
+                let count = SendMessageW(header, HDM_GETITEMCOUNT, 0, 0);
+                for i in 0..count {
+                    let mut item: RECT = zeroed();
+                    if SendMessageW(
+                        header,
+                        HDM_GETITEMRECT,
+                        i as usize,
+                        std::ptr::addr_of_mut!(item) as isize,
+                    ) == 0
+                    {
+                        return CDRF_DODEFAULT as isize;
+                    }
+                    tail.left = tail.left.max(item.right);
+                }
+                if tail.left < tail.right {
+                    FillRect(d.hdc, &tail, brush(d.hdc, HEADER));
+                }
+                return CDRF_DODEFAULT as isize;
             }
             if d.dwDrawStage == CDDS_ITEMPREPAINT {
-                if let Some(&(name, _)) = COLUMNS.get(d.dwItemSpec) {
-                    let order = STATE.with(|s| s.borrow().order);
-                    let arrow = match order {
-                        Some((i, true)) if i == d.dwItemSpec => " ↓",
-                        Some((i, false)) if i == d.dwItemSpec => " ↑",
-                        _ => "",
-                    };
+                if let Some((title, fg)) = header_title(d.dwItemSpec) {
                     let save = SaveDC(d.hdc);
                     FillRect(d.hdc, &d.rc, brush(d.hdc, HEADER));
                     label(
@@ -368,9 +440,9 @@ unsafe extern "system" fn header(
                             left: d.rc.left + 6,
                             ..d.rc
                         },
-                        &format!("{name}{arrow}"),
+                        &title,
                         2,
-                        if arrow.is_empty() { INK } else { MINT },
+                        fg,
                         DT_LEFT,
                     );
                     RestoreDC(d.hdc, save);
@@ -380,4 +452,69 @@ unsafe extern "system" fn header(
         }
     }
     DefSubclassProc(list, msg, w, l)
+}
+
+fn header_title(idx: usize) -> Option<(String, u32)> {
+    let &(name, _) = COLUMNS.get(idx)?;
+    let order = STATE.with(|s| s.try_borrow().ok().and_then(|s| s.order));
+    let arrow = match order {
+        Some((i, true)) if i == idx => " ↓",
+        Some((i, false)) if i == idx => " ↑",
+        _ => "",
+    };
+
+    Some((
+        format!("{name}{arrow}"),
+        if arrow.is_empty() { INK } else { MINT },
+    ))
+}
+
+// Validate the entire layout before presenting. Header coordinates already
+// account for column reordering and the list moves the child when scrolling.
+unsafe fn draw_gpu_header(header: HWND, dc: HDC) -> bool {
+    let mut client: RECT = zeroed();
+    if header.is_null()
+        || GetClientRect(header, &mut client) == 0
+        || client.right <= 0
+        || client.bottom <= 0
+    {
+        return false;
+    }
+    let count = SendMessageW(header, HDM_GETITEMCOUNT, 0, 0);
+    if count != COLUMNS.len() as isize {
+        return false;
+    }
+    let mut items = Vec::with_capacity(count as usize);
+    for idx in 0..count as usize {
+        let mut r: RECT = zeroed();
+        if SendMessageW(
+            header,
+            HDM_GETITEMRECT,
+            idx,
+            std::ptr::addr_of_mut!(r) as isize,
+        ) == 0
+        {
+            return false;
+        }
+        if r.right <= r.left || r.right <= 0 || r.left >= client.right {
+            continue;
+        }
+        let Some((title, fg)) = header_title(idx) else {
+            return false;
+        };
+        items.push((r, title, fg));
+    }
+    crate::gpu_ui::render(header, dc, |canvas| {
+        canvas.fill([0, 0, client.right, client.bottom], HEADER);
+        for (r, title, fg) in items {
+            let w = r.right - r.left;
+            let h = r.bottom - r.top;
+            if w > 10 && h > 0 {
+                canvas.text([r.left + 6, r.top, w - 10, h], &title, 14, false, fg, false);
+            }
+            if h > 10 {
+                canvas.fill([r.right - 1, r.top + 5, 1, h - 10], EDGE);
+            }
+        }
+    })
 }

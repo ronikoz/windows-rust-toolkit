@@ -1,5 +1,7 @@
 #![windows_subsystem = "windows"]
-//! Win32 controls and mutable view state stay on the UI thread. Only plain data crosses from COM.
+#[path = "../../src/gpu_ui.rs"]
+mod gpu_ui;
+// Win32 controls and mutable view state stay on the UI thread. Only plain data crosses from COM.
 mod filter;
 #[path = "../../src/native.rs"]
 mod native;
@@ -24,6 +26,8 @@ struct State {
     worker: Option<(Load, Instant)>,
     summary: String,
     draft: bool,
+    collapsed: bool,
+    advanced: bool,
 }
 thread_local! {static STATE:RefCell<State>=RefCell::default();}
 unsafe fn ctl(h: HWND, id: i32) -> HWND {
@@ -40,8 +44,53 @@ fn main() -> std::io::Result<()> {
     }
 }
 unsafe fn shortcut(h: HWND, m: &MSG) -> bool {
+    let id = GetDlgCtrlID(m.hwnd);
+    let key = m.wParam as u16;
+    if GetKeyState(VK_CONTROL as i32) < 0 && matches!(key, VK_B | VK_P) {
+        if m.lParam & (1 << 30) == 0 {
+            if key == VK_B {
+                command(h, 14);
+            } else if STATE.with_borrow(|s| s.advanced) {
+                SetFocus(ctl(h, 6));
+            } else {
+                command(h, 15);
+            }
+        }
+        return true;
+    }
+    if (20..=25).contains(&id) && matches!(key, VK_UP | VK_DOWN) {
+        SetFocus(ctl(
+            h,
+            20 + (id - 20 + if key == VK_DOWN { 1 } else { -1 }).rem_euclid(6),
+        ));
+        return true;
+    }
+    if key == VK_RETURN && matches!(id,10..=16|20..=25|30) {
+        if m.lParam & (1 << 30) == 0 {
+            if id == 30 {
+                command(h, 16);
+            } else {
+                SendMessageW(m.hwnd, BM_CLICK, 0, 0);
+            }
+        }
+        return true;
+    }
+    if id == 31 && key == VK_ESCAPE {
+        if STATE.with_borrow(|s| s.draft) {
+            command(h, 12);
+        }
+        SetFocus(ctl(
+            h,
+            if IsWindowVisible(ctl(h, 30)) != 0 {
+                30
+            } else {
+                5
+            },
+        ));
+        return true;
+    }
     if m.wParam == VK_F1 as usize {
-        key_guide(h,"Ctrl+F    Focus search\r\nEnter    Move from search or port to the results\r\nEsc    Clear the focused search or port field\r\nF5    Read policy again\r\n\r\nUse L:443 for a local port, R:443 for a remote port or 443 for either. A matching rule cannot prove reachability.");
+        key_guide(h,"Ctrl+B    Toggle rule views\r\nCtrl+P    Focus advanced port filter\r\nEnter on a rule    Inspect details    /    Esc to return\r\nCtrl+F    Focus search\r\nEnter    Move from search or port to the results\r\nEsc    Clear the focused search or port field\r\nF5    Read policy again\r\n\r\nUse L:443 for a local port, R:443 for a remote port or 443 for either. A matching rule cannot prove reachability.");
         return true;
     }
     if m.hwnd == ctl(h, 5) || m.hwnd == ctl(h, 6) {
@@ -105,6 +154,9 @@ unsafe fn load(h: HWND) {
         s.snapshot = None;
         s.rows.clear();
     });
+    if GetFocus() == ctl(h, 10) {
+        SetFocus(ctl(h, 5));
+    }
     EnableWindow(ctl(h, 10), 0);
     set(ctl(h, 10), "Reading…");
     for i in 0..3 {
@@ -214,11 +266,31 @@ unsafe fn rebuild(h: HWND) {
         &item as *const _ as isize,
     );
     SendMessageW(list, LVM_SETITEMCOUNT, n, 0);
+    if n == 0 {
+        let message = STATE.with_borrow(|s| match &s.snapshot {
+            None if s.worker.is_some() => "Reading local firewall rules…",
+            None => "Policy unavailable. See the reader message below.",
+            Some(_) if summary != s.summary => summary.as_str(),
+            Some(snap) if snap.rules.is_empty() => {
+                "No rules returned. Press F5 to read local policy again."
+            }
+            Some(_) if !port.is_empty() => {
+                "No matching rules. Clear port to include wildcard and named ports."
+            }
+            Some(_) => "No matching rules. Choose Clear to return to all rules.",
+        });
+        set(ctl(h, 56), message);
+        if matches!(GetDlgCtrlID(GetFocus()), 30 | 12 | 16) {
+            SetFocus(ctl(h, 5));
+        }
+    }
+    ShowWindow(list, if n == 0 { SW_HIDE } else { SW_SHOWNA });
+    ShowWindow(ctl(h, 56), if n == 0 { SW_SHOWNA } else { SW_HIDE });
     InvalidateRect(list, null(), 1);
     set(
         ctl(h, 48),
         if port.is_empty() {
-            "F1 help    •    Ctrl+F search    •    F5 refresh    •    A rule match cannot prove traffic flow."
+            "F1 help   ·   Ctrl+B views   ·   Ctrl+P port   ·   A match cannot prove traffic flow."
         } else {
             "L:443 local, R:443 remote, 443 either. Excludes Any and named ports."
         },
@@ -257,13 +329,15 @@ unsafe fn details(h: HWND) {
             rule.details()
         })
     });
+    EnableWindow(ctl(h, 16), body.is_some().into());
     EnableWindow(ctl(h, 12), body.is_some().into());
+
     let fallback = STATE.with(|s| {
         let s = s.borrow();
         if s.snapshot.is_none() {
             s.summary.clone()
         } else if s.rows.is_empty() {
-            "No matching rules. Clear the port first to include wildcards and named ports. Use Clear to reset all filters.".into()
+            if s.snapshot.as_ref().is_some_and(|snap| !snap.rules.is_empty()) { "Search by program, address or protocol. Advanced accepts L:443 for local or R:443 for remote ports.".into() } else { s.summary.clone() }
         } else {
             "Select a rule.".into()
         }
@@ -293,6 +367,7 @@ unsafe fn command(h: HWND, id: i32) {
             set(ctl(h, 5), "");
             set(ctl(h, 6), "");
             command(h, 20);
+            SetFocus(ctl(h, 5));
         }
         12 => {
             let draft = STATE.with(|s| {
@@ -323,6 +398,36 @@ unsafe fn command(h: HWND, id: i32) {
             }
         }
         13 => view::palette(h, true),
+        14 => {
+            SetFocus(ctl(h, 14));
+            let hidden = STATE.with_borrow_mut(|s| {
+                s.collapsed = !s.collapsed;
+                s.collapsed
+            });
+            set(ctl(h, 14), if hidden { "Show views" } else { "Hide views" });
+            view::resize(h);
+        }
+        15 => {
+            let advanced = STATE.with_borrow_mut(|s| {
+                s.advanced = !s.advanced;
+                s.advanced
+            });
+            if !advanced {
+                SetFocus(ctl(h, 5));
+                set(ctl(h, 6), "");
+            }
+            set(ctl(h, 15), if advanced { "Clear port" } else { "Advanced" });
+            view::resize(h);
+            if advanced {
+                SetFocus(ctl(h, 6));
+            }
+        }
+        16 if IsWindowEnabled(ctl(h, 16)) != 0 => {
+            if STATE.with_borrow(|s| s.draft) {
+                command(h, 12);
+            }
+            SetFocus(ctl(h, 31));
+        }
         20..=25 => {
             STATE.with(|s| s.borrow_mut().view = (id - 20) as usize);
             rebuild(h);

@@ -6,13 +6,13 @@ use windows_sys::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
 pub const fn color(rgb: u32) -> u32 {
     (rgb & 255) << 16 | (rgb & 0xff00) | rgb >> 16
 }
-pub const RAIL: u32 = color(0x141e2c);
-pub const EDGE: u32 = color(0x314359);
-pub const BASE: u32 = color(0x101722);
-pub const PANEL: u32 = color(0x192433);
-pub const INK: u32 = color(0xeef4fb);
-pub const MUTED: u32 = color(0xb1c2d6);
-pub const MINT: u32 = color(0x55d6bd);
+pub const RAIL: u32 = color(0x171b21);
+pub const EDGE: u32 = color(0x343c47);
+pub const BASE: u32 = color(0x111418);
+pub const PANEL: u32 = color(0x1c2129);
+pub const INK: u32 = color(0xedf0f4);
+pub const MUTED: u32 = color(0xafb9c7);
+pub const MINT: u32 = color(0x85d2c2);
 thread_local! {
     static DARK:Cell<bool>=const{Cell::new(false)};
     pub static PREFER_DARK:Cell<bool>=const{Cell::new(true)};
@@ -46,13 +46,24 @@ unsafe fn font(size: i32, weight: i32) -> HFONT {
     )
 }
 pub unsafe fn init_fonts() -> [HFONT; 6] {
+    // Fixed-height controls have room for one extra body pixel and two title pixels.
+    // DPI-virtualized windows report 96 and already scale with the desktop.
+    let dc = GetDC(null_mut());
+    let dpi = if dc.is_null() {
+        96
+    } else {
+        let value = GetDeviceCaps(dc, LOGPIXELSY as i32);
+        ReleaseDC(null_mut(), dc);
+        value.clamp(96, 192)
+    };
+    let scaled = |px: i32| (px * dpi + 48) / 96;
     let fonts = [
-        font(15, 400),
-        font(28, 600),
-        font(14, 600),
+        font(scaled(15).min(16), 400),
+        font(scaled(23).min(25), 600),
+        font(scaled(14).min(15), 500),
         font(17, 401),
-        font(18, 600),
-        font(12, 600),
+        font(scaled(17).min(18), 600),
+        font(scaled(13).min(14), 500),
     ];
     FONTS.set(fonts);
     fonts
@@ -75,6 +86,8 @@ pub unsafe fn apply_palette(h: HWND, button: HWND, list: HWND) {
     );
     let system = ok == 0 || hc.dwFlags & HCF_HIGHCONTRASTON != 0;
     DARK.set(PREFER_DARK.get() && !system);
+    scroll_chrome::install(list, dark());
+    scroll_chrome::install(GetDlgItem(h, 31), dark());
     set(
         button,
         if system {
@@ -151,3 +164,9 @@ pub unsafe fn label(dc: HDC, mut rect: RECT, s: &str, f: usize, fg: u32, align: 
     );
     SelectObject(dc, old);
 }
+
+#[path = "../../src/scroll_chrome.rs"]
+mod scroll_chrome;
+#[path = "../../src/hover_fill.rs"]
+mod transition;
+pub use transition::hover_fill;

@@ -1,11 +1,14 @@
 use super::*;
 use std::cell::Cell;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 
 pub const LOGS: [&str; 4] = ["Application", "System", "Security", "Setup"];
 const CARDS: [&str; 3] = ["Recent errors", "Recent warnings", "Last hour"];
 #[derive(Default, Copy, Clone, PartialEq)]
 pub struct Display {
     pub advanced: bool,
+    pub navigation: Option<bool>,
+    pub empty: bool,
     pub started: bool,
     pub live: bool,
     pub busy: bool,
@@ -18,11 +21,21 @@ pub fn display() -> Display {
 }
 
 pub unsafe fn create(h: HWND) {
+    child(h, 51, "BUTTON", "Logs", WS_TABSTOP, [0; 4]);
+    child(h, 52, "BUTTON", "Search last 24 hours", WS_TABSTOP, [0; 4]);
     for (id, name) in [
+        (139, "No matching events"),
+        (
+            140,
+            "Widen the time range or run again without search filters.",
+        ),
         (133, "Application"),
         (134, "LOCAL COMPUTER"),
-        (135, "Quick investigations"),
-        (136, "Choose a shortcut or press Ctrl+F to search events."),
+        (135, "Start an investigation"),
+        (
+            136,
+            "Run a preset below, or use Ctrl+F to search and Enter to run.",
+        ),
         (137, "TOOLS"),
         (138, "Read only"),
     ] {
@@ -31,7 +44,7 @@ pub unsafe fn create(h: HWND) {
     for (i, name) in LOGS
         .iter()
         .copied()
-        .chain(["All channels", "Filters", "Last 24 hours"])
+        .chain(["All channels", "Advanced", "Last 24 hours"])
         .chain(CARDS)
         .chain(["Quick start"])
         .enumerate()
@@ -63,9 +76,9 @@ pub unsafe fn sync(h: HWND) {
     set(ctl(h, 133), &title.replace('&', "&&"));
     let filtered = (2..=4).filter(|&i| !field(h, i).is_empty()).count();
     let label = if filtered == 0 {
-        "Filters".into()
+        "Advanced".into()
     } else {
-        format!("Filters  ({filtered})")
+        format!("Advanced ({filtered})")
     };
     set(ctl(h, 45), &label);
     if field(h, 6).is_empty() && field(h, 7).is_empty() {
@@ -81,6 +94,10 @@ pub unsafe fn update_job(h: HWND) {
     STATE.with(|state| {
         let s = state.borrow();
         d.started = !s.source.is_empty();
+        d.empty = d.started
+            && s.job.is_none()
+            && s.rows.is_empty()
+            && s.notice.starts_with("Search complete");
         d.busy = s.job.is_some() && d.started;
         d.live = d.busy && s.live;
         d.page = d.busy && s.notice.starts_with("Page complete");
@@ -113,10 +130,20 @@ unsafe fn relayout(h: HWND) {
 }
 pub unsafe fn command(h: HWND, id: i32) {
     let mut d = display();
+    if id == 51 {
+        let mut r = zeroed();
+        GetClientRect(h, &mut r);
+        d.navigation = Some(view::sidebar(r.right - desk::RAIL) == 0);
+        DISPLAY.set(d);
+        relayout(h);
+        SetFocus(ctl(h, 51));
+        return;
+    }
     if id == 45 {
         d.advanced = !d.advanced;
         DISPLAY.set(d);
         sync(h);
+        SetFocus(ctl(h, if d.advanced { 1 } else { 45 }));
         return;
     }
     if id == 46 {
@@ -158,6 +185,9 @@ pub unsafe fn command(h: HWND, id: i32) {
             _ => return,
         }
         sync(h);
+        if cmd == 26 {
+            SetFocus(ctl(h, 6));
+        }
         return;
     }
     if STATE.with(|s| s.borrow().job.is_some()) {
@@ -168,6 +198,12 @@ pub unsafe fn command(h: HWND, id: i32) {
         return;
     }
     match id {
+        52 if d.empty => {
+            actions::action(h, 16);
+            view::action(h, 22);
+            actions::action(h, 11);
+            SetFocus(ctl(h, 5));
+        }
         40..=43 => {
             set(ctl(h, 1), LOGS[(id - 40) as usize]);
             actions::action(h, 16);
@@ -178,6 +214,7 @@ pub unsafe fn command(h: HWND, id: i32) {
             d.advanced = true;
             DISPLAY.set(d);
             sync(h);
+            SetFocus(ctl(h, 1));
             SendMessageW(ctl(h, 1), CB_SHOWDROPDOWN, 1, 0);
             return;
         }

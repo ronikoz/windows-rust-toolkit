@@ -3,6 +3,8 @@
 mod actions;
 mod event;
 mod export;
+#[path = "gpu_ui.rs"]
+mod gpu_ui;
 mod local;
 #[path = "gui/triage.rs"]
 mod triage;
@@ -162,7 +164,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
             set(ctl(h, 46), "Custom UTC");
             0
         }
-        WM_COMMAND if w >> 16 == 0 && (40..=50).contains(&w) => {
+        WM_COMMAND if w >> 16 == 0 && (40..=52).contains(&w) => {
             workspace::command(h, w as i32);
             0
         }
@@ -399,6 +401,12 @@ unsafe fn details(h: HWND) {
         None
     });
     if let Some(info) = info {
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
+        let selected = index != usize::MAX;
+        let draft = STATE.with_borrow(|s| s.ticket);
+        for id in [18, 25, 29] {
+            EnableWindow(ctl(h, id), (selected || (id == 25 && draft)).into());
+        }
         let heading = STATE.with_borrow(|s| {
             if s.ticket {
                 return "Draft • Ctrl+C to copy".to_owned();
