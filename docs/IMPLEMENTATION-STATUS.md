@@ -1,8 +1,8 @@
 # Implementation status
 
-[Windows Alpha 12 results and test guide](REMOTE-ALPHA12.md) · [Alpha 11 baseline](REMOTE-ALPHA11.md)
+[Windows Alpha 13 results and test guide](REMOTE-ALPHA13.md) · [Alpha 12 baseline](REMOTE-ALPHA12.md)
 
-**Try Direct GPU with Auto size.** Open an RDP profile and click **Acceleration** until it says **Direct GPU**. Choose **Auto size**, **32 bit** and **Transport · Auto**. Check **Advanced** for the active renderer. Alpha 12 keeps supported partial AVC420 updates on the GPU and allows adaptive resolution changes on one desktop. Choose **Auto GPU** if the server uses mixed graphics modes.
+**Try Direct GPU with Auto size.** Open an RDP profile and click **Acceleration** until it says **Direct GPU**. Choose **Auto size**, **32 bit** and **Transport · Auto**. Check **Advanced** for the active renderer. If a supported update needs compatibility rendering, Alpha 13 switches automatically and keeps the session open. Direct GPU can resume when the server sends a complete, eligible AVC420 desktop. You can keep working during the switch.
 
 ## Remote Manager for Apple Silicon · Alpha 5
 

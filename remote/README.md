@@ -1,10 +1,10 @@
 # Remote Manager
 
-[Windows Alpha 12 results and test guide](../docs/REMOTE-ALPHA12.md) · [Alpha 11 baseline](../docs/REMOTE-ALPHA11.md)
+[Windows Alpha 13 results and test guide](../docs/REMOTE-ALPHA13.md) · [Alpha 12 baseline](../docs/REMOTE-ALPHA12.md)
 
-**Try Direct GPU with Auto size.** Open an RDP profile and click **Acceleration** until it says **Direct GPU**. Choose **Auto size**, **32 bit** and **Transport · Auto**. Check **Advanced** for the active renderer. Alpha 12 keeps supported partial AVC420 updates on the GPU and allows adaptive resolution changes on one desktop. Choose **Auto GPU** if the server uses mixed graphics modes.
+**Try Direct GPU with Auto size.** Open an RDP profile and click **Acceleration** until it says **Direct GPU**. Choose **Auto size**, **32 bit** and **Transport · Auto**. Check **Advanced** for the active renderer. If a supported update needs compatibility rendering, Alpha 13 switches automatically and keeps the session open. Direct GPU can resume when the server sends a complete, eligible AVC420 desktop. You can keep working during the switch.
 
-**Windows Alpha 12 · Mac Alpha 5 · Made by Ron Kozach** · [Windows x64](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-windows-v0.1.0-alpha.12/Remote-Manager-v0.1.0-alpha.12-windows-x64-unsigned.zip) · [Apple Silicon](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-mac-v0.1.0-alpha.5/Remote-Manager-v0.1.0-alpha.5-macos-arm64.zip) · [Mac SHA-256](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-mac-v0.1.0-alpha.5/SHA256SUMS.txt) · [Windows SHA-256](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-windows-v0.1.0-alpha.12/SHA256SUMS.txt)
+**Windows Alpha 13 · Mac Alpha 5 · Made by Ron Kozach** · [Windows x64](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-windows-v0.1.0-alpha.13/Remote-Manager-v0.1.0-alpha.13-windows-x64-unsigned.zip) · [Apple Silicon](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-mac-v0.1.0-alpha.5/Remote-Manager-v0.1.0-alpha.5-macos-arm64.zip) · [Mac SHA-256](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-mac-v0.1.0-alpha.5/SHA256SUMS.txt) · [Windows SHA-256](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-windows-v0.1.0-alpha.13/SHA256SUMS.txt)
 
 Use only in an authorized lab. Extract the unsigned Windows archive and run `remote-workspace.exe` as a standard user. On Mac follow the [AppKit guide](../docs/REMOTE-MANAGER-MACOS.md). Desktop login on a separate Windows Server and physical peripheral testing remain open.
 
@@ -99,7 +99,7 @@ Windows CI runs remote/lab/test-rdp-certificate.py with OpenSSL on PATH. The syn
 |---|---|
 | Classic | Default without environment overrides. Uses classic RDP bitmaps. |
 | Auto GPU | Requests 32-bit graphics. Uses hardware AVC420 and GPU color conversion when supported. Retains CPU composition for mixed updates. |
-| Direct GPU | Experimental single-desktop AVC420 mode. After the first full picture, partial updates preserve untouched pixels. Supported desktop resets and surface replacements keep the session open. Incompatible sessions can stay on the compatibility path. Mixed codecs, invalid updates and GPU failure can still interrupt an active direct session. |
+| Direct GPU | Experimental single-desktop AVC420 mode. After the first full picture, partial updates preserve untouched pixels. Supported desktop resets and surface replacements keep the session open. Incompatible sessions can stay on the compatibility path. Supported drawing commands and recoverable color conversion failures switch to compatibility rendering. A complete eligible picture can restore Direct GPU. Invalid data, a failed decoder or an unreadable desktop needed for composition can still interrupt the session. |
 
 Transport **Auto** offers reliable UDP with the graphics channel. **TCP** disables the offer. **UDP** also allows negotiation with a resize-only channel. Initial login still uses TCP. The server decides whether to move channels. Selecting 16-bit or 24-bit color returns acceleration to Classic.
 
@@ -108,6 +108,9 @@ Existing PowerShell defaults still work. Set `WRT_RDP_GFX=1` and `WRT_RDP_GPU_CO
 | Advanced label | What it confirms |
 |---|---|
 | Direct GPU | The session provided a GPU texture to the pane. |
+| Direct2D fallback or GDI fallback | The pane is drawing a copy of the texture. It can retry direct presentation after two seconds. |
+| Direct2D or GDI | The pane is drawing a desktop assembled in system memory. |
+| Display unavailable | The pane cannot read the current texture. Wait for a fresh frame before typing. If it persists, reconnect using Classic. |
 | EGFX | The server reset the graphics pipeline. Software codecs remain available when the GPU decoder cannot start. |
 | + UDP | A dynamic channel uses UDP. This can be a control channel. |
 | GFX/UDP | The session processed graphics-channel payload bytes over reliable UDP. |
@@ -118,7 +121,7 @@ The labels summarize the session. Seeing both AVC and GFX/UDP does not prove tha
 For optional local diagnostics, set **WRT_RDP_METRICS** to **1** in the same PowerShell window before starting the app. Look in **%TEMP%** for **wrt-motion-PID-INDEX.csv**. [Column definitions and limitations](../docs/REMOTE-ALPHA9.md#local-motion-counters).
 
 
-## Adaptive display on Windows (Alpha 12)
+## Adaptive display on Windows (Alpha 13)
 
 Display and transport settings apply to this connection only.
 
