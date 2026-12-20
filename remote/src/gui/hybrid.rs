@@ -174,15 +174,12 @@ impl Hybrid {
             let Some(data) = link.try_receive()? else {
                 break;
             };
-            let (batch, events) = stage
-                .process_dvc_tunnel(image, SoftSyncTunnelType::RELIABLE_UDP, &data)
-                .map_err(|_| "RDP UDP channel processing")?;
+            let Some((batch, events)) = process_payload(stage, image, &data)? else {
+                continue;
+            };
             if !batch.messages().is_empty() {
-                if stage.dvc_tunnel_for_channel(batch.channel_id())
-                    != Some(SoftSyncTunnelType::RELIABLE_UDP)
-                {
-                    return Err("RDP UDP reply channel mismatch");
-                }
+                // The validated ingress tunnel owns this response, including a
+                // rejected CREATE or completed CLOSE without a channel mapping.
                 link.send(batch)?;
             }
             outputs.extend(events);
@@ -220,4 +217,54 @@ impl Link {
             .map_err(|_| "RDP UDP send timeout")?
         })
     }
+}
+
+type TunnelUpdate = (DvcMessageBatch, Vec<ActiveStageOutput>);
+fn process_payload(
+    stage: &mut ActiveStage,
+    image: &mut DecodedImage,
+    data: &[u8],
+) -> Session<Option<TunnelUpdate>> {
+    // Continuous auto-detection may carry subheaders without channel data.
+    let Some(header) = data.first() else {
+        return Ok(None);
+    };
+    stage
+        .process_dvc_tunnel(image, SoftSyncTunnelType::RELIABLE_UDP, data)
+        .map(Some)
+        .map_err(|_| match header >> 4 {
+            1 => "UDP channel create rejected",
+            2 | 3 => "UDP channel data rejected",
+            4 => "UDP channel close rejected",
+            6 | 7 => "UDP compressed data rejected",
+            _ => "UDP unexpected channel command",
+        })
+}
+
+#[test]
+fn standalone_control_is_not_a_dynamic_channel_packet() {
+    let mut stage = ironrdp_session::ActiveStageBuilder {
+        static_channels: Default::default(),
+        user_channel_id: 1001,
+        io_channel_id: 1003,
+        message_channel_id: None,
+        share_id: 1,
+        compression_type: None,
+        enable_server_pointer: false,
+        pointer_software_rendering: false,
+    }
+    .build();
+    let mut image = DecodedImage::new(
+        ironrdp_graphics::image_processing::PixelFormat::BgrA32,
+        64,
+        64,
+    );
+    assert!(matches!(
+        process_payload(&mut stage, &mut image, &[]),
+        Ok(None)
+    ));
+    assert!(matches!(
+        process_payload(&mut stage, &mut image, &[0x30]),
+        Err("UDP channel data rejected")
+    ));
 }
