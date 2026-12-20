@@ -1,8 +1,8 @@
 # Implementation status
 
-[Windows Alpha 13 results and test guide](REMOTE-ALPHA13.md) · [Alpha 12 baseline](REMOTE-ALPHA12.md)
+[Windows Alpha 14 results and test guide](REMOTE-ALPHA14.md) · [Alpha 13 baseline](REMOTE-ALPHA13.md)
 
-**Try Direct GPU with Auto size.** Open an RDP profile and click **Acceleration** until it says **Direct GPU**. Choose **Auto size**, **32 bit** and **Transport · Auto**. Check **Advanced** for the active renderer. If a supported update needs compatibility rendering, Alpha 13 switches automatically and keeps the session open. Direct GPU can resume when the server sends a complete, eligible AVC420 desktop. You can keep working during the switch.
+**Try Direct GPU with Auto size.** Open an RDP profile and click **Acceleration** until it says **Direct GPU**. Choose **Auto size**, **32 bit** and **Transport · Auto**. Check **Advanced** for the active renderer. Alpha 14 can rebuild the video decoder and GPU display after a temporary failure while keeping the RDP connection open. If the pane goes blank, pause typing until the desktop returns. If it stays blank, reconnect with **Classic**.
 
 ## Remote Manager for Apple Silicon · Alpha 5
 
