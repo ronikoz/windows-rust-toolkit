@@ -1,8 +1,8 @@
 # Implementation status
 
-[Windows Alpha 15 results and test guide](REMOTE-ALPHA15.md) · [Alpha 14 baseline](REMOTE-ALPHA14.md)
+[Windows Alpha 16 results and test guide](REMOTE-ALPHA16.md) · [Alpha 15 baseline](REMOTE-ALPHA15.md)
 
-**Try Direct GPU with Auto size.** Open an RDP profile and click **Acceleration** until it says **Direct GPU**. Choose **Auto size**, **32 bit** and **Transport · Auto**. Check **Advanced** for the active renderer. Alpha 15 can negotiate newer Windows graphics modes. The server chooses the codec. If the image freezes or goes blank, pause input and wait for a fresh desktop before continuing. If needed, reconnect with **Classic**.
+**Check a slow RDP session.** Open **Advanced** while connected. Compare **FPS drawn** with the cap and watch the queue delay. If **AVC** rises while **Direct** stays at zero, video is decoding through the compatibility renderer. That is expected with AVC444. If the picture freezes, pause input until a fresh desktop appears. [Read the diagnostics](../remote/README.md#reading-performance-diagnostics).
 
 ## Remote Manager for Apple Silicon · Alpha 5
 

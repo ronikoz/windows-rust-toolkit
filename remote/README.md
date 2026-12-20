@@ -1,10 +1,10 @@
 # Remote Manager
 
-[Windows Alpha 15 results and test guide](../docs/REMOTE-ALPHA15.md) · [Alpha 14 baseline](../docs/REMOTE-ALPHA14.md)
+[Windows Alpha 16 results and test guide](../docs/REMOTE-ALPHA16.md) · [Alpha 15 baseline](../docs/REMOTE-ALPHA15.md)
 
-**Try Direct GPU with Auto size.** Open an RDP profile and click **Acceleration** until it says **Direct GPU**. Choose **Auto size**, **32 bit** and **Transport · Auto**. Check **Advanced** for the active renderer. Alpha 15 can negotiate newer Windows graphics modes. The server chooses the codec. If the image freezes or goes blank, pause input and wait for a fresh desktop before continuing. If needed, reconnect with **Classic**.
+**Check a slow RDP session.** Open **Advanced** while connected. Compare **FPS drawn** with the cap and watch the queue delay. If **AVC** rises while **Direct** stays at zero, video is decoding through the compatibility renderer. That is expected with AVC444. If the picture freezes, pause input until a fresh desktop appears. [Read the diagnostics](README.md#reading-performance-diagnostics).
 
-**Windows Alpha 15 · Mac Alpha 5 · Made by Ron Kozach** · [Windows x64](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-windows-v0.1.0-alpha.15/Remote-Manager-v0.1.0-alpha.15-windows-x64-unsigned.zip) · [Apple Silicon](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-mac-v0.1.0-alpha.5/Remote-Manager-v0.1.0-alpha.5-macos-arm64.zip) · [Mac SHA-256](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-mac-v0.1.0-alpha.5/SHA256SUMS.txt) · [Windows SHA-256](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-windows-v0.1.0-alpha.15/SHA256SUMS.txt)
+**Windows Alpha 16 · Mac Alpha 5 · Made by Ron Kozach** · [Windows x64](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-windows-v0.1.0-alpha.16/Remote-Manager-v0.1.0-alpha.16-windows-x64-unsigned.zip) · [Apple Silicon](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-mac-v0.1.0-alpha.5/Remote-Manager-v0.1.0-alpha.5-macos-arm64.zip) · [Mac SHA-256](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-mac-v0.1.0-alpha.5/SHA256SUMS.txt) · [Windows SHA-256](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-windows-v0.1.0-alpha.16/SHA256SUMS.txt)
 
 Use only in an authorized lab. Extract the unsigned Windows archive and run `remote-workspace.exe` as a standard user. On Mac follow the [AppKit guide](../docs/REMOTE-MANAGER-MACOS.md). Desktop login on a separate Windows Server and physical peripheral testing remain open.
 
@@ -105,6 +105,20 @@ Transport **Auto** offers reliable UDP with the graphics channel. **TCP** disabl
 
 Existing PowerShell defaults still work. Set `WRT_RDP_GFX=1` and `WRT_RDP_GPU_COLOR=1` for Auto GPU with color conversion. `WRT_RDP_UDP` accepts `auto`, `0` for TCP or `1` to request UDP. Direct GPU requires an explicit selection in the dialog.
 
+## Reading performance diagnostics
+
+Switch from **Easy** to **Advanced** in the connected window. Each pane has its own counters. Widen the pane for the full labels. No logging is required.
+
+| What to watch | How to interpret it |
+|---|---|
+| FPS drawn / cap | Fresh client draws per second and the current ceiling. A static desktop can fall to zero. These counts cannot measure the physical display. |
+| Queued / last queue | Updates delivered per second and the most recent wait from enqueue to drawing. A growing delay can indicate local rendering pressure. |
+| AVC / Direct | Successful video pictures and completed direct textures. AVC444 uses the compatibility compositor, so Direct can stay at zero while AVC rises. |
+| Restarts / Failures | Decoder replacements and unsuccessful submissions. After a restart, check that the picture moves again and failures stop rising. |
+| TCP kb/s and RTT | Only the TCP connection. A graphics channel using UDP can stay busy while TCP looks idle. |
+
+**Trying AVC on a lab server?** Select **Direct GPU** with **32 bit** and **Transport · Auto**. Classic stays the default. Your server controls codec selection. The [Alpha 16 lab report](../docs/REMOTE-ALPHA16.md) explains the server settings, test limits and recovery behavior.
+
 | Advanced label | What it confirms |
 |---|---|
 | Direct GPU | The session provided a GPU texture to the pane. |
@@ -127,9 +141,9 @@ For optional local diagnostics, set **WRT_RDP_METRICS** to **1** in the same Pow
 2. Leave the tab open. The client tries to rebuild the video decoder and replace lost graphics resources. If the desktop was lost, it requests a redraw when the server supports it.
 3. Wait for a complete picture before resuming work. If the server never supplies one, check for unsaved remote work before reconnecting with **Classic**.
 
-Recovery is automatic. It uses a short in-memory history of compressed video, limited to 120 pictures or 8 MiB per decoder. No recording is written to disk. See the [hardware tests and limits](../docs/REMOTE-ALPHA15.md).
+Recovery is automatic. After losing its reference pictures, a compatible RDP graphics 10.3–10.7 session can renegotiate graphics up to twice per pipeline. This can interrupt drawing briefly. It uses a short in-memory history of compressed video, limited to 120 pictures or 8 MiB per decoder. No recording is written to disk. See the [hardware tests and limits](../docs/REMOTE-ALPHA16.md).
 
-## Adaptive display on Windows (Alpha 15)
+## Adaptive display on Windows (Alpha 16)
 
 Display and transport settings apply to this connection only.
 
