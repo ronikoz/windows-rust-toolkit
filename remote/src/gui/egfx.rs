@@ -16,6 +16,8 @@ struct Output {
     active: bool,
     failed: bool,
     recovery: Option<Refresh>,
+    #[cfg(any(debug_assertions, test))]
+    lab: Lab,
     #[cfg(test)]
     inject_loss: bool,
     ready: Option<Frame>,
@@ -29,6 +31,50 @@ struct Output {
 thread_local! {
     static OUTPUT:std::cell::RefCell<Output>=Default::default();
 }
+/// Per-pipeline counts, read on the RDP worker. No frame or session data.
+#[cfg(any(debug_assertions, test))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LabCounters {
+    pub direct_frames: u64,
+    pub injected: u64,
+    pub suppressed: u64,
+    pub refresh_requests: u64,
+    pub recovered: u64,
+}
+
+#[cfg(any(debug_assertions, test))]
+#[derive(Default)]
+struct Lab {
+    at: Option<u64>,
+    counts: LabCounters,
+}
+
+#[cfg(any(debug_assertions, test))]
+impl Lab {
+    fn parse(value: &str) -> Option<u64> {
+        if value.len() > 20 || !value.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        value.parse().ok().filter(|&n| n != 0)
+    }
+
+    fn advance(&mut self, forced: bool) -> bool {
+        let c = &mut self.counts;
+        c.direct_frames = c.direct_frames.saturating_add(1);
+        if !forced && self.at != Some(c.direct_frames) {
+            return false;
+        }
+        self.at = None;
+        c.injected = c.injected.saturating_add(1);
+        true
+    }
+}
+
+#[cfg(any(debug_assertions, test))]
+pub fn lab_counters() -> LabCounters {
+    OUTPUT.with_borrow(|o| o.lab.counts)
+}
+
 // Bound redraw requests even if every subsequent update is unusable.
 struct Refresh {
     next: std::time::Instant,
@@ -58,15 +104,38 @@ fn lost_baseline() {
 }
 pub fn refresh_due() -> bool {
     OUTPUT.with_borrow_mut(|o| {
-        o.recovery
+        let due = o
+            .recovery
             .as_mut()
-            .is_some_and(|r| r.due(std::time::Instant::now()))
+            .is_some_and(|r| r.due(std::time::Instant::now()));
+        #[cfg(any(debug_assertions, test))]
+        if due {
+            let c = &mut o.lab.counts;
+            c.refresh_requests = c.refresh_requests.saturating_add(1);
+        }
+        due
     })
 }
 #[cfg(test)]
 pub(crate) fn lose_device_for_test() {
     OUTPUT.with_borrow_mut(|o| o.inject_loss = true);
 }
+#[test]
+fn lab_loss_is_one_based_bounded_and_once() {
+    for invalid in ["", "0", "-1", "+1", " 2", "1.2", "18446744073709551616"] {
+        assert_eq!(Lab::parse(invalid), None);
+    }
+    let mut lab = Lab {
+        at: Lab::parse("2"),
+        ..Default::default()
+    };
+    assert!(!lab.advance(false));
+    assert!(lab.advance(false));
+    assert!(!lab.advance(false));
+    assert_eq!(lab.counts.direct_frames, 3);
+    assert_eq!(lab.counts.injected, 1);
+}
+
 #[test]
 fn redraw_requests_are_bounded_and_spaced() {
     let t = std::time::Instant::now();
@@ -185,7 +254,7 @@ pub fn take_fallback() -> bool {
 // Return that exact decoded picture to IronRDP on its synchronous CPU path.
 struct Worker {
     decoder: Decoder,
-    replay: Option<DecodedFrame>,
+    replay: Option<Picture>,
 }
 struct Shared(Arc<Mutex<Worker>>);
 impl H264Decoder for Shared {
@@ -195,9 +264,32 @@ impl H264Decoder for Shared {
             .lock()
             .map_err(|_| ironrdp_egfx::decode::DecoderError::msg("AVC worker unavailable"))?;
         if let Some(picture) = worker.replay.take() {
-            return Ok(picture);
+            return match picture {
+                Picture::Cpu(frame) => Ok(frame),
+                _ => Err(ironrdp_egfx::decode::DecoderError::msg(
+                    "Expected RGB replay",
+                )),
+            };
         }
         worker.decoder.decode(data)
+    }
+    fn supports_yuv420(&self) -> bool {
+        self.0
+            .lock()
+            .is_ok_and(|worker| worker.decoder.supports_yuv420())
+    }
+    fn decode_yuv420(&mut self, data: &[u8]) -> DecoderResult<ironrdp_egfx::decode::Yuv420Frame> {
+        let mut worker = self
+            .0
+            .lock()
+            .map_err(|_| ironrdp_egfx::decode::DecoderError::msg("AVC worker unavailable"))?;
+        match worker.replay.take() {
+            Some(Picture::Yuv(frame)) => Ok(frame),
+            Some(_) => Err(ironrdp_egfx::decode::DecoderError::msg(
+                "Expected planar replay",
+            )),
+            None => worker.decoder.decode_yuv420(data),
+        }
     }
     fn reset(&mut self) {
         if let Ok(mut worker) = self.0.lock() {
@@ -285,9 +377,17 @@ impl GraphicsPipelineHandler for Direct {
         } else {
             (width, height)
         };
-        #[cfg(test)]
-        if OUTPUT.with_borrow_mut(|o| std::mem::take(&mut o.inject_loss)) {
-            self.worker.lock().unwrap().decoder.lose_device_for_test();
+        #[cfg(any(debug_assertions, test))]
+        if OUTPUT.with_borrow_mut(|o| {
+            #[cfg(test)]
+            let forced = std::mem::take(&mut o.inject_loss);
+            #[cfg(not(test))]
+            let forced = false;
+            o.lab.advance(forced)
+        }) {
+            if let Ok(mut worker) = self.worker.lock() {
+                worker.decoder.lose_device_for_test();
+            }
             self.previous = None;
             self.pending = None;
             lost_baseline();
@@ -316,8 +416,8 @@ impl GraphicsPipelineHandler for Direct {
                 return None;
             }
             let decoded = match picture? {
-                Picture::Cpu(frame) => {
-                    worker.replay = Some(frame);
+                picture @ (Picture::Cpu(_) | Picture::Yuv(_)) => {
+                    worker.replay = Some(picture);
                     return Some(None);
                 }
                 Picture::Gpu(t) => t,
@@ -337,10 +437,16 @@ impl GraphicsPipelineHandler for Direct {
             match crate::compose::compose(prior, &decoded, width, height, dest, regions) {
                 Ok(output) => Some(Some(output)),
                 Err(_) => {
+                    if worker.decoder.supports_yuv420() {
+                        // Never feed a consumed picture back into the decoder or
+                        // pass an RGB readback to the two-view YUV compositor.
+                        waiting = true;
+                        return None;
+                    }
                     let w = dw.next_multiple_of(2);
                     let h = dh.next_multiple_of(2);
                     let pixels = crate::resident::readback(&decoded, w, h).ok()?;
-                    worker.replay = Some(DecodedFrame::new(pixels, w, h));
+                    worker.replay = Some(Picture::Cpu(DecodedFrame::new(pixels, w, h)));
                     Some(None)
                 }
             }
@@ -353,6 +459,11 @@ impl GraphicsPipelineHandler for Direct {
                 self.pending = Some(frame);
                 OUTPUT.with_borrow_mut(|o| {
                     o.active = true;
+                    #[cfg(any(debug_assertions, test))]
+                    if o.recovery.is_some() {
+                        let c = &mut o.lab.counts;
+                        c.recovered = c.recovered.saturating_add(1);
+                    }
                     o.recovery = None;
                 });
                 true
@@ -367,7 +478,14 @@ impl GraphicsPipelineHandler for Direct {
                 self.previous = None;
                 self.pending = None;
                 lost_baseline();
-                OUTPUT.with_borrow_mut(|o| o.active = true);
+                OUTPUT.with_borrow_mut(|o| {
+                    o.active = true;
+                    #[cfg(any(debug_assertions, test))]
+                    {
+                        let c = &mut o.lab.counts;
+                        c.suppressed = c.suppressed.saturating_add(1);
+                    }
+                });
                 true
             }
             None => {
@@ -394,7 +512,21 @@ pub(super) fn pipeline(direct: bool, gpu_color: bool) -> Option<GraphicsPipeline
     let create =
         move || Decoder::configured(gpu_color).map(|d| Box::new(d) as Box<dyn H264Decoder>);
     if direct {
-        return Some(direct_client(Decoder::configured(true)?, create));
+        #[cfg(all(debug_assertions, not(test)))]
+        OUTPUT.with_borrow_mut(|o| {
+            o.lab.at = std::env::var("WRT_LAB_LOSS_AT")
+                .ok()
+                .as_deref()
+                .and_then(Lab::parse);
+        });
+        let planar = || {
+            let mut decoder = Decoder::configured(true)?;
+            decoder.enable_yuv();
+            Some(decoder)
+        };
+        return Some(direct_client(planar()?, move || {
+            planar().map(|d| Box::new(d) as Box<dyn H264Decoder>)
+        }));
     }
     pipeline_with(create)
 }
@@ -1155,7 +1287,22 @@ fn legacy_damage_preserves_gaps_and_swizzles_bgra() {
 #[ignore = "requires WRT_TEST_AVC and D3D11"]
 fn lost_desktop_waits_for_complete_picture() {
     OUTPUT.with_borrow_mut(|o| *o = Output::default());
-    let mut client = direct_client(Decoder::configured(true).unwrap(), || None);
+    verify_recovery(
+        direct_client(Decoder::configured(true).unwrap(), || None),
+        true,
+    );
+}
+
+#[test]
+#[ignore = "requires WRT_TEST_AVC and D3D11"]
+fn scheduled_desktop_loss() {
+    let client = pipeline(true, true).unwrap();
+    OUTPUT.with_borrow_mut(|o| o.lab.at = Lab::parse("2"));
+    verify_recovery(client, false);
+}
+
+#[cfg(test)]
+fn verify_recovery(mut client: GraphicsPipelineClient, manual: bool) {
     setup_full(&mut client);
     let (bytes, starts) = crate::avc::clip();
     let full = ExclusiveRectangle {
@@ -1171,7 +1318,7 @@ fn lost_desktop_waits_for_complete_picture() {
         bottom: 144,
     };
     for (i, span) in starts.windows(2).take(4).enumerate() {
-        if i == 1 {
+        if manual && i == 1 {
             lose_device_for_test();
         }
         let partial = i == 1 || i == 2;
@@ -1193,4 +1340,14 @@ fn lost_desktop_waits_for_complete_picture() {
         assert!(active());
         assert_eq!(client.dropped_updates(), 0);
     }
+    assert_eq!(
+        lab_counters(),
+        LabCounters {
+            direct_frames: 4,
+            injected: 1,
+            suppressed: 2,
+            refresh_requests: 1,
+            recovered: 1,
+        }
+    );
 }

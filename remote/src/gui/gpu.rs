@@ -23,6 +23,8 @@ type Bitmap = (u16, u16, Vec<u8>);
 pub struct Renderer {
     pub meter: RefCell<crate::motion::Meter>,
     surface: RefCell<Option<Surface>>,
+    #[cfg(all(debug_assertions, not(test)))]
+    probe: std::cell::Cell<u32>,
     direct: RefCell<Option<direct::Presenter>>,
     fallback: RefCell<Option<(crate::avc::Texture, Bitmap)>>,
     retry: std::cell::Cell<Option<std::time::Instant>>,
@@ -124,7 +126,24 @@ impl Renderer {
         {
             return false;
         }
+        // Only a developer build can simulate a lost render target. Count
+        // fresh frames, never incidental repaints or initialization attempts.
+        #[cfg(all(debug_assertions, not(test)))]
+        let probe = if updated
+            && std::env::var("WRT_LAB_D2D_LOSS").as_deref() == Ok("1")
+            && std::env::var("WRT_RDP_METRICS").as_deref() == Ok("1")
+        {
+            self.probe.set(self.probe.get().saturating_add(1));
+            self.probe.get()
+        } else {
+            0
+        };
         let result = (|| -> Result<()> {
+            #[cfg(all(debug_assertions, not(test)))]
+            if probe == 40 && slot.is_some() {
+                probe_marker("injected");
+                return Err(windows::Win32::Foundation::E_FAIL.into());
+            }
             if slot
                 .as_ref()
                 .is_none_or(|s| s.hwnd != hwnd || s.bitmap.GetPixelSize() != image)
@@ -176,6 +195,10 @@ impl Renderer {
                 std::time::Instant::now() + std::time::Duration::from_secs(2),
             ));
             return false;
+        }
+        #[cfg(all(debug_assertions, not(test)))]
+        if probe == 41 {
+            probe_marker("resumed");
         }
         if updated {
             let mut rate = self.draws.get();
@@ -475,4 +498,10 @@ mod tests {
             DestroyWindow(h);
         }
     }
+}
+
+#[cfg(all(debug_assertions, not(test)))]
+fn probe_marker(event: &str) {
+    let name = format!("wrt-d2d-{}-{event}", std::process::id());
+    let _ = std::fs::File::create_new(std::env::temp_dir().join(name));
 }

@@ -810,6 +810,21 @@ fn render(
     let mut baseline = false;
     #[cfg(windows)]
     let mut gfx = false;
+    // Diagnostic builds only. Keep counters per session, never pixels or identifiers.
+    #[cfg(all(windows, debug_assertions, not(test)))]
+    let mut lab = if std::env::var("WRT_RDP_METRICS").as_deref() == Ok("1")
+        && std::env::var_os("WRT_LAB_LOSS_AT").is_some()
+    {
+        std::fs::File::create_new(std::env::temp_dir().join(format!(
+            "wrt-recovery-{}-{:?}.log",
+            std::process::id(),
+            std::thread::current().id()
+        )))
+        .ok()
+        .map(|file| (file, Instant::now(), 0))
+    } else {
+        None
+    };
     let mut next_frame = Instant::now();
     loop {
         #[cfg(windows)]
@@ -855,6 +870,15 @@ fn render(
             resizing = false;
             if crate::egfx::active() || !crate::egfx::fallback_damage() {
                 dirty = None;
+            }
+        }
+        #[cfg(windows)]
+        #[cfg(all(debug_assertions, not(test)))]
+        if let Some((file, next, count)) = &mut lab {
+            if *count < 300 && Instant::now() >= *next {
+                let _ = writeln!(file, "{:?}", crate::egfx::lab_counters());
+                *next = Instant::now() + Duration::from_secs(1);
+                *count += 1;
             }
         }
         #[cfg(windows)]

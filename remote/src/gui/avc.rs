@@ -1,5 +1,5 @@
 //! Local AVC420 decoder. All COM references live on one MTA thread.
-use ironrdp_egfx::decode::{DecodedFrame, DecoderError, DecoderResult, H264Decoder};
+use ironrdp_egfx::decode::{DecodedFrame, DecoderError, DecoderResult, H264Decoder, Yuv420Frame};
 use std::{
     mem::ManuallyDrop,
     sync::mpsc::{sync_channel, Receiver, SyncSender},
@@ -55,6 +55,7 @@ pub fn decoded_frames() -> u64 {
 pub type Texture = ID3D11Texture2D;
 pub(crate) enum Picture {
     Cpu(DecodedFrame),
+    Yuv(Yuv420Frame),
     Gpu(Texture),
 }
 const MAX_HISTORY: usize = 120;
@@ -81,10 +82,21 @@ impl History {
         self.units.push(unit);
     }
 }
+#[derive(Clone, Copy)]
+enum Output {
+    Rgba,
+    Yuv,
+    Texture {
+        width: u32,
+        height: u32,
+        yuv_fallback: bool,
+    },
+}
+
 struct DecodeRequest {
     reset: bool,
     bytes: Arc<[u8]>,
-    direct: Option<(u32, u32)>,
+    mode: Output,
     replay: Vec<Arc<[u8]>>,
 }
 
@@ -92,11 +104,12 @@ pub struct Decoder {
     input: SyncSender<DecodeRequest>,
     output: Receiver<Result<Picture>>,
     gpu_color: bool,
+    yuv_enabled: bool,
     history: History,
     restart_at: Option<Instant>,
     failed: bool,
     awaiting_idr: bool,
-    #[cfg(test)]
+    #[cfg(any(test, debug_assertions))]
     lose_device: bool,
     reset_pending: bool,
 }
@@ -143,7 +156,7 @@ impl Decoder {
                             while let Ok(DecodeRequest {
                                 reset,
                                 bytes,
-                                direct,
+                                mode,
                                 replay,
                             }) = rx.recv()
                             {
@@ -164,9 +177,18 @@ impl Decoder {
                                 }
                                 #[cfg(test)]
                                 let input_time = engine.time;
-                                let result = match direct {
-                                    None => engine.frame(&bytes).map(Picture::Cpu),
-                                    Some((width, height)) => engine.picture(&bytes).and_then(
+                                let result = match mode {
+                                    Output::Rgba => engine.frame(&bytes).map(Picture::Cpu),
+                                    Output::Yuv => engine.picture(&bytes).and_then(
+                                        |(_sample, surface, w, h)| {
+                                            yuv_frame(&surface, w, h).map(Picture::Yuv)
+                                        },
+                                    ),
+                                    Output::Texture {
+                                        width,
+                                        height,
+                                        yuv_fallback,
+                                    } => engine.picture(&bytes).and_then(
                                         |(_sample, surface, w, h)| {
                                             // NV12 uses even dimensions. A destination-only patch
                                             // can be an odd crop of a larger encoded picture.
@@ -176,6 +198,9 @@ impl Decoder {
                                                 // Keep the MF sample alive and copy the original
                                                 // NV12 planes with their decoded dimensions. The
                                                 // destination crop does not describe their stride.
+                                                Err(_) if yuv_fallback => {
+                                                    yuv_frame(&surface, w, h).map(Picture::Yuv)
+                                                }
                                                 Err(_) => {
                                                     cpu_frame(&surface, w, h).map(Picture::Cpu)
                                                 }
@@ -206,11 +231,12 @@ impl Decoder {
             input,
             output,
             gpu_color,
+            yuv_enabled: false,
             history: History::default(),
             restart_at: None,
             failed: false,
             awaiting_idr: false,
-            #[cfg(test)]
+            #[cfg(any(test, debug_assertions))]
             lose_device: false,
             reset_pending: false,
         })
@@ -218,14 +244,31 @@ impl Decoder {
 }
 impl Decoder {
     pub(crate) fn texture(&mut self, data: &[u8], w: u32, h: u32) -> DecoderResult<Picture> {
-        self.submit(data, Some((w, h)))
+        self.submit(
+            data,
+            Output::Texture {
+                width: w,
+                height: h,
+                yuv_fallback: self.yuv_enabled,
+            },
+        )
+    }
+
+    pub(crate) fn enable_yuv(&mut self) {
+        self.yuv_enabled = true;
+    }
+
+    fn replacement(&self) -> Option<Self> {
+        let mut next = Self::configured(self.gpu_color)?;
+        next.yuv_enabled = self.yuv_enabled;
+        Some(next)
     }
     /// True only when the last valid submission needs a fresh SPS/PPS/IDR.
     pub(crate) fn needs_keyframe(&self) -> bool {
         self.awaiting_idr
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, debug_assertions))]
     pub(crate) fn lose_device_for_test(&mut self) {
         self.lose_device = true;
     }
@@ -233,10 +276,10 @@ impl Decoder {
     fn exchange(
         &mut self,
         bytes: Arc<[u8]>,
-        direct: Option<(u32, u32)>,
+        mode: Output,
         replay: Vec<Arc<[u8]>>,
     ) -> DecoderResult<Picture> {
-        #[cfg(test)]
+        #[cfg(any(test, debug_assertions))]
         if std::mem::take(&mut self.lose_device) {
             return Err(DecoderError::msg("Injected AVC device loss"));
         }
@@ -244,7 +287,7 @@ impl Decoder {
             .try_send(DecodeRequest {
                 reset: std::mem::take(&mut self.reset_pending),
                 bytes,
-                direct,
+                mode,
                 replay,
             })
             .map_err(|_| DecoderError::msg("AVC worker unavailable"))?;
@@ -262,17 +305,18 @@ impl Decoder {
         Ok(picture)
     }
 
-    fn submit(&mut self, data: &[u8], direct: Option<(u32, u32)>) -> DecoderResult<Picture> {
+    fn submit(&mut self, data: &[u8], mode: Output) -> DecoderResult<Picture> {
         self.awaiting_idr = false;
         let (bytes, anchor) = validated(data)?;
-        if direct.is_some_and(|(w, h)| !(1..=4096).contains(&w) || !(1..=4096).contains(&h)) {
+        if matches!(mode, Output::Texture {width, height, ..} if !(1..=4096).contains(&width) || !(1..=4096).contains(&height))
+        {
             return Err(DecoderError::msg("Invalid AVC destination"));
         }
         let bytes: Arc<[u8]> = bytes.into();
         let result = if self.failed {
             Err(DecoderError::msg("AVC decoder awaiting IDR"))
         } else {
-            self.exchange(bytes.clone(), direct, Vec::new())
+            self.exchange(bytes.clone(), mode, Vec::new())
         };
         let frame = match result {
             Ok(frame) => frame,
@@ -289,13 +333,13 @@ impl Decoder {
                 }
                 // Never recurse through submit. Only the current picture is retried once.
                 self.restart_at = Some(Instant::now() + RESTART_DELAY);
-                let Some(mut fresh) = Self::configured(self.gpu_color) else {
+                let Some(mut fresh) = self.replacement() else {
                     return Err(error);
                 };
                 if !anchor {
                     fresh.history = history;
                 }
-                let recovered = fresh.exchange(bytes.clone(), direct, fresh.history.units.clone());
+                let recovered = fresh.exchange(bytes.clone(), mode, fresh.history.units.clone());
                 let cooldown = Some(Instant::now() + RESTART_DELAY);
                 self.restart_at = cooldown;
                 let frame = recovered?;
@@ -315,17 +359,31 @@ impl Decoder {
 }
 impl H264Decoder for Decoder {
     fn decode(&mut self, data: &[u8]) -> DecoderResult<DecodedFrame> {
-        match self.submit(data, None)? {
+        match self.submit(data, Output::Rgba)? {
             Picture::Cpu(f) => Ok(f),
             _ => Err(DecoderError::msg("CPU picture unavailable")),
         }
     }
+    fn supports_yuv420(&self) -> bool {
+        self.yuv_enabled
+    }
+
+    fn decode_yuv420(&mut self, data: &[u8]) -> DecoderResult<Yuv420Frame> {
+        if !self.yuv_enabled {
+            return Err(DecoderError::msg("AVC YUV output disabled"));
+        }
+        match self.submit(data, Output::Yuv)? {
+            Picture::Yuv(frame) => Ok(frame),
+            _ => Err(DecoderError::msg("YUV picture unavailable")),
+        }
+    }
+
     fn reset(&mut self) {
         self.history = History::default();
         self.awaiting_idr = false;
         if !self.failed {
             self.reset_pending = true;
-        } else if let Some(next) = Self::configured(self.gpu_color) {
+        } else if let Some(next) = self.replacement() {
             *self = next;
         }
     }
@@ -736,6 +794,24 @@ impl Engine {
 }
 
 unsafe fn cpu_frame(surface: &IMFDXGIBuffer, w: usize, h: usize) -> Result<DecodedFrame> {
+    rgba(&copy_nv12(surface, w, h)?, w, h)
+}
+
+// AVC444 combines two decoded views. Preserve the exact samples from the
+// decoder, including chroma values that a round trip through RGB would clip.
+unsafe fn yuv_frame(surface: &IMFDXGIBuffer, w: usize, h: usize) -> Result<Yuv420Frame> {
+    let mut nv = copy_nv12(surface, w, h)?;
+    let (u, v) = nv[w * h..]
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|pair| (pair[0], pair[1]))
+        .unzip();
+    nv.truncate(w * h);
+    Yuv420Frame::new(w as u16, h as u16, nv, w, u, v, w / 2).map_err(|_| E_FAIL.into())
+}
+
+unsafe fn copy_nv12(surface: &IMFDXGIBuffer, w: usize, h: usize) -> Result<Vec<u8>> {
     let planar = surface.cast::<IMF2DBuffer>()?;
     let len = w * h * 3 / 2;
     if planar.GetContiguousLength()? as usize != len {
@@ -743,7 +819,7 @@ unsafe fn cpu_frame(surface: &IMFDXGIBuffer, w: usize, h: usize) -> Result<Decod
     }
     let mut nv = vec![0; len];
     planar.ContiguousCopyTo(&mut nv)?;
-    rgba(&nv, w, h)
+    Ok(nv)
 }
 
 fn conversion_size(
@@ -890,6 +966,48 @@ fn predictive_device_loss_replays_without_duplicate_output() {
     assert!(d.decode(&idr).is_err() && d.needs_keyframe());
     d.restart_at = Some(Instant::now());
     assert!(d.decode(&idr).is_ok() && !d.needs_keyframe());
+}
+
+#[test]
+#[ignore = "requires D3D11 AVC hardware"]
+fn opt_in_yuv420_preserves_planes_fallback_and_restart() {
+    fn check(frame: &Yuv420Frame) {
+        assert_eq!((frame.width(), frame.height()), (128, 128));
+        for y in 0..128 {
+            assert_eq!(frame.luma_row(y).unwrap(), &[81; 128]);
+        }
+        for y in 0..64 {
+            assert_eq!(frame.u_row(y).unwrap(), &[90; 64]);
+            assert_eq!(frame.v_row(y).unwrap(), &[240; 64]);
+        }
+    }
+
+    let idr = red_idr();
+    let mut d = Decoder::with_converter(true, |_, _, _| Err(E_FAIL.into())).unwrap();
+    let before = (decoded_frames(), CPU_FRAMES.get());
+    assert!(!d.supports_yuv420());
+    assert!(d.decode_yuv420(&idr).is_err());
+    d.enable_yuv();
+    assert!(d.supports_yuv420());
+    check(&d.decode_yuv420(&idr).unwrap());
+
+    // A failed odd-crop conversion must return the full, original NV12 picture.
+    let p1 = [0, 0, 0, 1, 65, 226, 66, 128, 131];
+    let Picture::Yuv(frame) = d.texture(&p1, 63, 55).unwrap() else {
+        panic!("expected YUV fallback");
+    };
+    check(&frame);
+    d.lose_device_for_test();
+    let p2 = [0, 0, 0, 1, 65, 228, 130, 128, 131];
+    check(&d.decode_yuv420(&p2).unwrap());
+    assert!(d.supports_yuv420());
+    assert_eq!(decoded_frames() - before.0, 3);
+    assert_eq!(CPU_FRAMES.get(), before.1);
+
+    d.reset();
+    assert!(d.supports_yuv420());
+    assert_eq!(d.decode(&idr).unwrap().data().len(), 128 * 128 * 4);
+    assert!(matches!(d.texture(&p1, 128, 128).unwrap(), Picture::Gpu(_)));
 }
 
 #[test]
