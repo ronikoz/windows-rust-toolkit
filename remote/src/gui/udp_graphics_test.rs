@@ -164,22 +164,37 @@ fn encrypted(direct: bool) {
             });
         }
         let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        let mut cpu_update = false;
         while side.graphics_bytes() < sent {
             assert!(std::time::Instant::now() < deadline, "UDP graphics timeout");
             let outputs = side.poll(stage, image).unwrap();
-            if direct && crate::egfx::active() {
-                assert!(
-                    !outputs
-                        .iter()
-                        .any(|out| matches!(out, ActiveStageOutput::GraphicsUpdate(_))),
-                    "mixed CPU graphics update during direct presentation at {} bytes",
-                    side.graphics_bytes()
-                );
+            for output in outputs {
+                match output {
+                    ActiveStageOutput::GraphicsUpdate(_) => {
+                        assert!(
+                            !direct || !crate::egfx::active(),
+                            "mixed CPU update during direct presentation at {} bytes",
+                            side.graphics_bytes()
+                        );
+                        cpu_update = true;
+                    }
+                    ActiveStageOutput::Terminate(_)
+                    | ActiveStageOutput::DeactivateAll
+                    | ActiveStageOutput::ServerRedirection(_) => {
+                        panic!("graphics session interrupted")
+                    }
+                    _ => {}
+                }
             }
             std::thread::sleep(Duration::from_millis(1));
         }
         assert_eq!(sent, side.graphics_bytes());
         assert!(stage.reliable_udp_dvc_tunnel_in_use());
+        assert_eq!(
+            stage.dvc_tunnel_for_channel(1),
+            Some(SoftSyncTunnelType::RELIABLE_UDP)
+        );
+        cpu_update
     };
     deliver(
         &mut stage,
@@ -189,7 +204,7 @@ fn encrypted(direct: bool) {
             reset(size, size),
         ],
     );
-    let frames: u32 = if direct { 6 } else { 2 };
+    let frames: u32 = if direct { 9 } else { 2 };
     let mut surface_id = 7;
     let (mut width, mut height) = (128, 128);
     let mut expected = vec![RED; 128 * 128];
@@ -235,9 +250,15 @@ fn encrypted(direct: bool) {
             2 if direct => rect(32, 16, 96, 80),
             5 => rect(112, 96, 160, 144),
             6 => rect(16, 8, 144, 136),
+            7 => rect(8, 8, 40, 40),
+            8 => rect(56, 48, 104, 96),
             _ => full.clone(),
         };
-        let color = if matches!(frame_id, 2 | 5) { BLUE } else { RED };
+        let color = if matches!(frame_id, 2 | 5 | 7..=9) {
+            BLUE
+        } else {
+            RED
+        };
         let (data, rectangles) = if frame_id == 6 {
             // Empty region list copies from (0,0) of a destination-sized IDR.
             (crate::egfx::idr(81, 90, 240), vec![])
@@ -269,44 +290,79 @@ fn encrypted(direct: bool) {
             destination_rectangle: dest.clone(),
             bitmap_data,
         });
-        deliver(
-            &mut stage,
-            &mut image,
-            vec![
-                GfxPdu::StartFrame(StartFramePdu {
-                    frame_id,
-                    timestamp: Timestamp {
-                        milliseconds: 0,
-                        seconds: 0,
-                        minutes: 0,
-                        hours: 0,
-                    },
-                }),
-                wire,
-                GfxPdu::EndFrame(EndFramePdu { frame_id }),
-            ],
-        );
+        let mut pdus = vec![
+            GfxPdu::StartFrame(StartFramePdu {
+                frame_id,
+                timestamp: Timestamp {
+                    milliseconds: 0,
+                    seconds: 0,
+                    minutes: 0,
+                    hours: 0,
+                },
+            }),
+            wire,
+        ];
+        // Keep frame 7 queued and frame 8 pending. The fill crosses the edge
+        // of the new blue patch, so fallback needs the latest composition.
+        let fill = rect(80, 64, 128, 112);
+        if frame_id == 8 {
+            assert!(crate::egfx::active());
+            assert!(!crate::egfx::take_fallback());
+            pdus.push(GfxPdu::SolidFill(SolidFillPdu {
+                surface_id,
+                fill_pixel: Color {
+                    b: 0,
+                    g: 255,
+                    r: 0,
+                    xa: 255,
+                },
+                rectangles: vec![fill.clone()],
+            }));
+        }
+        pdus.push(GfxPdu::EndFrame(EndFramePdu { frame_id }));
+        let cpu_update = deliver(&mut stage, &mut image, pdus);
         assert_eq!(crate::avc::decoded_frames() - before, u64::from(frame_id));
         if direct {
             assert_eq!(crate::avc::CPU_FRAMES.get(), cpu_before);
-            assert!(image
-                .data()
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .all(|p| p[..3] == [0; 3]));
-            if frame_id == 3 {
+            for y in dest.top..dest.bottom {
+                for x in dest.left..dest.right {
+                    expected[usize::from(y * width + x)] = color;
+                }
+            }
+            if frame_id == 8 {
+                assert!(cpu_update, "SolidFill produced no CPU graphics update");
+                assert!(!crate::egfx::active());
+                assert!(crate::egfx::take_fallback(), "missing fallback event");
+                assert!(!crate::egfx::take_fallback(), "duplicate fallback event");
+                assert!(
+                    crate::egfx::take_ready().unwrap().is_none(),
+                    "stale direct frame"
+                );
+                assert_eq!((image.width(), image.height()), (width, height));
+                check_fallback(&image, &expected, &fill);
+                continue;
+            }
+            assert!(crate::egfx::active(), "frame {frame_id} was not direct");
+            assert!(
+                !crate::egfx::take_fallback(),
+                "unexpected fallback on frame {frame_id}"
+            );
+            assert!(!cpu_update);
+            if frame_id < 8 {
+                assert!(image
+                    .data()
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .all(|p| p[..3] == [0; 3]));
+            }
+            if matches!(frame_id, 3 | 7) {
                 continue;
             }
             let (w, h, texture) = crate::egfx::take_ready()
                 .unwrap()
                 .expect("missing direct texture");
             assert_eq!((w, h), (width, height));
-            for y in dest.top..dest.bottom {
-                for x in dest.left..dest.right {
-                    expected[usize::from(y * width + x)] = color;
-                }
-            }
             let rgba = crate::resident::readback(&texture, w.into(), h.into()).unwrap();
             assert_eq!(rgba.len(), expected.len() * 4);
             for (i, (pixel, &target)) in rgba.as_chunks::<4>().0.iter().zip(&expected).enumerate() {
@@ -334,6 +390,32 @@ fn encrypted(direct: bool) {
     }
     assert_eq!(crate::avc::decoded_frames() - before, u64::from(frames));
     eprintln!("verified {sent} graphics payload bytes over encrypted UDP, {frames} hardware decoded frames");
+}
+
+// CPU image is BGRA. Check every pixel, including both partial frames,
+// the remnant of frame 5 at the far edge, and untouched red background.
+fn check_fallback(image: &DecodedImage, expected: &[[u8; 3]], fill: &ExclusiveRectangle) {
+    for y in 0..image.height() {
+        for x in 0..image.width() {
+            let offset = usize::from(y) * image.stride() + usize::from(x) * 4;
+            let pixel = &image.data()[offset..offset + 3];
+            let channel =
+                if (fill.left..fill.right).contains(&x) && (fill.top..fill.bottom).contains(&y) {
+                    1
+                } else if expected[usize::from(y * image.width() + x)] == RED {
+                    2
+                } else {
+                    0
+                };
+            assert!(
+                pixel
+                    .iter()
+                    .enumerate()
+                    .all(|(i, &v)| if i == channel { v > 245 } else { v < 10 }),
+                "fallback ({x},{y}) expected BGR channel {channel}, got {pixel:?}"
+            );
+        }
+    }
 }
 
 const RED: [u8; 3] = [81, 90, 240];

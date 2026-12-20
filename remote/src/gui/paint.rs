@@ -362,13 +362,7 @@ impl Painter {
                         (false, true) => "RDP + UDP",
                         _ => p[3],
                     },
-                    if v.texture.is_some() {
-                        "Direct GPU"
-                    } else if self.gpu {
-                        "Direct2D"
-                    } else {
-                        "GDI"
-                    },
+                    v.gpu.label(v.texture.is_some(), self.gpu),
                     v.sample.cap,
                     v.sample.delivered.map_or_else(
                         || "sampling".to_string(),
@@ -603,12 +597,14 @@ pub unsafe fn item(h: HWND, d: &DRAWITEMSTRUCT) {
                 )
             };
             if let Some(texture) = &s.texture {
-                presented = s
-                    .gpu
-                    .present_direct(d.hwndItem, (w, b), texture, key, chrome);
-                if !presented {
-                    s.display_failed.set(true);
-                }
+                presented = s.gpu.present_texture(
+                    d.hwndItem,
+                    (w, b),
+                    texture,
+                    (frame.0, frame.1),
+                    key,
+                    chrome,
+                );
             } else {
                 presented = s.gpu.present(d.hwndItem, (w, b), frame, key, chrome);
             }
@@ -729,6 +725,34 @@ pub unsafe fn base(h: HWND) {
     EndPaint(h, &ps);
 }
 
+#[cfg(all(test, feature = "embedded"))]
+pub(crate) unsafe fn live_test_pixel(session: &sessions::Session) -> u32 {
+    // Memory DC only. Seed with magenta to catch a skipped or stale blit.
+    let h = GetDesktopWindow();
+    let screen = GetDC(h);
+    let dc = CreateCompatibleDC(screen);
+    let side = scale(h, 136);
+    let bmp = CreateCompatibleBitmap(screen, side, side);
+    ReleaseDC(h, screen);
+    assert!(!dc.is_null() && !bmp.is_null());
+    let old = SelectObject(dc, bmp);
+    let mid = side / 2;
+    SetPixel(dc, mid, mid, 0xff00ff);
+    Painter {
+        gpu: false,
+        h,
+        dc,
+        w: 136,
+        b: 136,
+    }
+    .live(session, false, 0, 136);
+    let pixel = GetPixel(dc, mid, mid);
+    SelectObject(dc, old);
+    DeleteObject(bmp);
+    DeleteDC(dc);
+    pixel
+}
+
 #[cfg(feature = "embedded")]
 impl Painter {
     unsafe fn live(&self, s: &sessions::Session, focused: bool, top: i32, bottom: i32) {
@@ -737,7 +761,18 @@ impl Painter {
         let width = r.right - r.left;
         let height = r.bottom - r.top;
         if let Some((x, y, pixels)) = &s.frame {
-            if s.texture.is_some() || pixels.len() != usize::from(*x) * usize::from(*y) * 4 {
+            let snapshot;
+            let pixels = if let Some(texture) = &s.texture {
+                snapshot = s.gpu.snapshot(texture, (*x, *y));
+                let Some(frame) = snapshot.as_ref() else {
+                    rect(self.dc, r, 0);
+                    return;
+                };
+                &frame.2
+            } else {
+                pixels
+            };
+            if pixels.len() != usize::from(*x) * usize::from(*y) * 4 {
                 return;
             }
             let r = sessions::fit(r, *x, *y);

@@ -6,7 +6,7 @@ use ironrdp_egfx::client::{GraphicsPipelineClient, GraphicsPipelineHandler};
 struct Desktop;
 impl GraphicsPipelineHandler for Desktop {}
 
-use crate::avc::{Decoder, Texture};
+use crate::avc::{Decoder, Picture, Texture};
 use ironrdp_egfx::decode::{DecodedFrame, DecoderResult, H264Decoder};
 use ironrdp_pdu::geometry::ExclusiveRectangle;
 use std::sync::{Arc, Mutex};
@@ -17,6 +17,9 @@ struct Output {
     failed: bool,
     ready: Option<Frame>,
     reset: bool,
+    fallback: bool,
+    fallback_damage: bool,
+    legacy: Option<LegacyUpdate>,
 }
 // Each RDP worker processes both DVC routes synchronously on its own thread.
 // One latest completed frame, no stream of textures when the UI is busy.
@@ -38,29 +41,159 @@ pub fn take_ready() -> Result<Option<Frame>, &'static str> {
         }
     })
 }
-struct Shared(Arc<Mutex<Decoder>>);
+// A classic bitmap can arrive outside the graphics DVC. Preserve only
+// its exact changed rectangles, since the CPU desktop can otherwise be stale.
+struct LegacyUpdate {
+    size: (u16, u16),
+    pixels: Vec<u8>,
+    regions: Vec<ironrdp_pdu::geometry::InclusiveRectangle>,
+}
+impl LegacyUpdate {
+    fn merge(self, w: u16, h: u16, rgba: &mut [u8]) -> Option<()> {
+        let pitch = usize::from(w) * 4;
+        if self.size != (w, h)
+            || self.pixels.len() != pitch * usize::from(h)
+            || rgba.len() != self.pixels.len()
+            || self.regions.is_empty()
+            || self.regions.len() > 4096
+        {
+            return None;
+        }
+        let mut budget = rgba.len() * 4;
+        for r in self.regions {
+            if r.left > r.right || r.right >= w || r.top > r.bottom || r.bottom >= h {
+                return None;
+            }
+            let row = usize::from(r.right - r.left + 1) * 4;
+            budget = budget.checked_sub(row * usize::from(r.bottom - r.top + 1))?;
+            for y in r.top..=r.bottom {
+                let i = usize::from(y) * pitch + usize::from(r.left) * 4;
+                for (dst, src) in rgba[i..i + row]
+                    .as_chunks_mut::<4>()
+                    .0
+                    .iter_mut()
+                    .zip(self.pixels[i..i + row].as_chunks::<4>().0)
+                {
+                    *dst = [src[2], src[1], src[0], 255];
+                }
+            }
+        }
+        Some(())
+    }
+}
+
+pub fn restore_bitmap(
+    stage: &mut ironrdp_session::ActiveStage,
+    image: &mut ironrdp_session::image::DecodedImage,
+) -> Result<(), &'static str> {
+    let regions = stage.take_damage_regions();
+    let mut channel = stage
+        .get_dvc_mut::<GraphicsPipelineClient>()
+        .ok_or("Missing graphics channel")?;
+    let client = channel.processor_mut();
+    OUTPUT.with_borrow_mut(|o| {
+        o.legacy = Some(LegacyUpdate {
+            size: (image.width(), image.height()),
+            pixels: image.data().to_vec(),
+            regions,
+        })
+    });
+    let restored = client.restore_direct();
+    OUTPUT.with_borrow_mut(|o| o.legacy = None);
+    if !restored {
+        return Err("Unable to restore desktop for bitmap");
+    }
+    let output = ironrdp_session::composite_graphics_pipeline(client, image)
+        .map_err(|_| "Desktop bitmap recovery failed")?;
+    if output.region.is_none() {
+        return Err("Missing recovered desktop");
+    }
+    Ok(())
+}
+pub fn note_cpu_damage() {
+    OUTPUT.with_borrow_mut(|o| {
+        if o.fallback {
+            o.fallback_damage = true;
+        }
+    });
+}
+pub fn fallback_damage() -> bool {
+    OUTPUT.with_borrow(|o| o.fallback_damage)
+}
+pub fn fallback_pending() -> bool {
+    OUTPUT.with_borrow(|o| o.fallback)
+}
+pub fn take_fallback() -> bool {
+    OUTPUT.with_borrow_mut(|o| std::mem::take(&mut o.fallback))
+}
+
+// A conversion failure can occur after MF has consumed a predictive frame.
+// Return that exact decoded picture to IronRDP on its synchronous CPU path.
+struct Worker {
+    decoder: Decoder,
+    replay: Option<DecodedFrame>,
+}
+struct Shared(Arc<Mutex<Worker>>);
 impl H264Decoder for Shared {
     fn decode(&mut self, data: &[u8]) -> DecoderResult<DecodedFrame> {
-        self.0
+        let mut worker = self
+            .0
             .lock()
-            .map_err(|_| ironrdp_egfx::decode::DecoderError::msg("AVC worker unavailable"))?
-            .decode(data)
+            .map_err(|_| ironrdp_egfx::decode::DecoderError::msg("AVC worker unavailable"))?;
+        if let Some(picture) = worker.replay.take() {
+            return Ok(picture);
+        }
+        worker.decoder.decode(data)
     }
     fn reset(&mut self) {
-        if let Ok(mut d) = self.0.lock() {
-            d.reset();
+        if let Ok(mut worker) = self.0.lock() {
+            worker.replay = None;
+            worker.decoder.reset();
         }
     }
 }
 struct Direct {
-    worker: Arc<Mutex<Decoder>>,
+    worker: Arc<Mutex<Worker>>,
     pending: Option<Frame>,
-    previous: Option<Texture>,
-    compatible: bool,
+    previous: Option<Frame>,
+    size: Option<(u16, u16)>,
 }
 impl GraphicsPipelineHandler for Direct {
     fn direct_enabled(&self) -> bool {
-        self.compatible
+        !OUTPUT.with_borrow(|o| o.failed)
+    }
+    fn take_direct_snapshot(&mut self) -> Option<Vec<u8>> {
+        let (width, height) = self.size?;
+        let mut pixels = if let Some((_, _, texture)) = &self.previous {
+            crate::resident::readback(texture, width.into(), height.into()).ok()?
+        } else {
+            // Reset invalidates the old output before the next picture.
+            if width > 3840 || height > 2160 {
+                return None;
+            }
+            let mut black = vec![0; usize::from(width) * usize::from(height) * 4];
+            for pixel in black.as_chunks_mut::<4>().0 {
+                pixel[3] = 255;
+            }
+            black
+        };
+        OUTPUT.with_borrow_mut(|o| {
+            if let Some(update) = o.legacy.take() {
+                update.merge(width, height, &mut pixels)?;
+            }
+            o.ready = None;
+            o.active = false;
+            o.reset = false;
+            o.fallback = true;
+            o.fallback_damage = false;
+            Some(())
+        })?;
+        self.previous = None;
+        self.pending = None;
+        Some(pixels)
+    }
+    fn on_surface_created(&mut self, surface: &ironrdp_egfx::client::Surface) {
+        self.size = Some((surface.width, surface.height));
     }
     fn on_direct_reset(&mut self) {
         self.previous = None;
@@ -81,9 +214,6 @@ impl GraphicsPipelineHandler for Direct {
         dest: &ExclusiveRectangle,
         regions: &[ExclusiveRectangle],
     ) -> bool {
-        if !self.compatible {
-            return false;
-        }
         // With no region list the AVC image starts at the destination origin.
         // Explicit region coordinates are absolute in the decoded desktop.
         let (dw, dh) = if regions.is_empty() {
@@ -94,33 +224,42 @@ impl GraphicsPipelineHandler for Direct {
         } else {
             (width, height)
         };
-        let texture = self
-            .worker
-            .lock()
-            .ok()
-            .and_then(|mut d| d.texture(data, dw, dh).ok())
-            .and_then(|decoded| {
-                crate::compose::compose(
-                    self.previous.as_ref(),
-                    &decoded,
-                    width,
-                    height,
-                    dest,
-                    regions,
-                )
-                .ok()
-            });
-        OUTPUT.with_borrow_mut(|o| {
-            o.active = true;
-            if let Some(t) = texture {
-                // Keep the most recent composition even if the UI skips a frame.
-                self.previous = Some(t.clone());
-                self.pending = Some((width as u16, height as u16, t));
-            } else {
-                o.failed = true;
+        let result = self.worker.lock().ok().and_then(|mut worker| {
+            let decoded = match worker.decoder.texture(data, dw, dh).ok()? {
+                Picture::Cpu(frame) => {
+                    worker.replay = Some(frame);
+                    return Some(None);
+                }
+                Picture::Gpu(t) => t,
+            };
+            let prior = self.previous.as_ref().map(|(_, _, t)| t);
+            match crate::compose::compose(prior, &decoded, width, height, dest, regions) {
+                Ok(output) => Some(Some(output)),
+                Err(_) => {
+                    let w = dw.next_multiple_of(2);
+                    let h = dh.next_multiple_of(2);
+                    let pixels = crate::resident::readback(&decoded, w, h).ok()?;
+                    worker.replay = Some(DecodedFrame::new(pixels, w, h));
+                    Some(None)
+                }
             }
         });
-        true
+        match result {
+            Some(Some(texture)) => {
+                let frame = (width as u16, height as u16, texture);
+                self.size = Some((frame.0, frame.1));
+                self.previous = Some(frame.clone());
+                self.pending = Some(frame);
+                OUTPUT.with_borrow_mut(|o| o.active = true);
+                true
+            }
+            Some(None) => false,
+            None => {
+                // A failed decode cannot safely be resubmitted as an inter-frame.
+                OUTPUT.with_borrow_mut(|o| o.failed = true);
+                true
+            }
+        }
     }
     fn on_frame_complete(&mut self, _id: u32) {
         if let Some(frame) = self.pending.take() {
@@ -132,9 +271,6 @@ impl GraphicsPipelineHandler for Direct {
             OUTPUT.with_borrow_mut(|o| o.failed = true);
         }
     }
-    fn on_bitmap_updated(&mut self, _update: &ironrdp_egfx::client::BitmapUpdate) {
-        self.compatible = false;
-    }
 }
 
 pub(super) fn pipeline(direct: bool, gpu_color: bool) -> Option<GraphicsPipelineClient> {
@@ -142,19 +278,27 @@ pub(super) fn pipeline(direct: bool, gpu_color: bool) -> Option<GraphicsPipeline
     let create =
         move || Decoder::configured(gpu_color).map(|d| Box::new(d) as Box<dyn H264Decoder>);
     if direct {
-        let worker = Arc::new(Mutex::new(Decoder::configured(true)?));
-        let handler = Direct {
-            worker: worker.clone(),
-            pending: None,
-            previous: None,
-            compatible: true,
-        };
-        return Some(
-            GraphicsPipelineClient::new(Box::new(handler), Some(Box::new(Shared(worker))))
-                .with_h264_decoder_factory(Box::new(create)),
-        );
+        return Some(direct_client(Decoder::configured(true)?, create));
     }
     pipeline_with(create)
+}
+
+fn direct_client(
+    decoder: Decoder,
+    create: impl Fn() -> Option<Box<dyn H264Decoder>> + Send + 'static,
+) -> GraphicsPipelineClient {
+    let worker = Arc::new(Mutex::new(Worker {
+        decoder,
+        replay: None,
+    }));
+    let handler = Direct {
+        worker: worker.clone(),
+        pending: None,
+        previous: None,
+        size: None,
+    };
+    GraphicsPipelineClient::new(Box::new(handler), Some(Box::new(Shared(worker))))
+        .with_h264_decoder_factory(Box::new(create))
 }
 
 fn pipeline_with(
@@ -503,39 +647,7 @@ fn direct_desktop() {
             let now = std::time::Instant::now();
             let frame_id = offset + i as u32 + 1;
             let data = &bytes[span[0]..span[1]];
-            send(
-                &mut client,
-                GfxPdu::StartFrame(StartFramePdu {
-                    frame_id,
-                    timestamp: Timestamp {
-                        milliseconds: 0,
-                        seconds: 0,
-                        minutes: 0,
-                        hours: 0,
-                    },
-                }),
-            );
-            let bitmap_data = encode_vec(&Avc420BitmapStream {
-                rectangles: vec![update.clone()],
-                quant_qual_vals: vec![QuantQuality {
-                    quantization_parameter: 22,
-                    progressive: false,
-                    quality: 100,
-                }],
-                data,
-            })
-            .unwrap();
-            send(
-                &mut client,
-                GfxPdu::WireToSurface1(WireToSurface1Pdu {
-                    surface_id: 7,
-                    codec_id: Codec1Type::Avc420,
-                    pixel_format: PixelFormat::XRgb,
-                    destination_rectangle: rect.clone(),
-                    bitmap_data,
-                }),
-            );
-            send(&mut client, GfxPdu::EndFrame(EndFramePdu { frame_id }));
+            submit_picture(&mut client, frame_id, data, &rect, &update);
             assert_eq!(client.dropped_updates(), 0);
 
             assert!(client.drain_output().is_empty());
@@ -786,4 +898,139 @@ fn partial_regions_allowed_after_direct_commit() {
         send(&mut client, GfxPdu::EndFrame(EndFramePdu { frame_id }));
         assert!(client.drain_output().is_empty());
     }
+}
+
+#[cfg(test)]
+fn submit_picture(
+    client: &mut GraphicsPipelineClient,
+    frame_id: u32,
+    data: &[u8],
+    rect: &ExclusiveRectangle,
+    update: &ExclusiveRectangle,
+) {
+    use ironrdp_egfx::pdu::*;
+    use ironrdp_pdu::encode_vec;
+    send(
+        client,
+        GfxPdu::StartFrame(StartFramePdu {
+            frame_id,
+            timestamp: Timestamp {
+                milliseconds: 0,
+                seconds: 0,
+                minutes: 0,
+                hours: 0,
+            },
+        }),
+    );
+    let bitmap_data = encode_vec(&Avc420BitmapStream {
+        rectangles: vec![update.clone()],
+        quant_qual_vals: vec![QuantQuality {
+            quantization_parameter: 22,
+            progressive: false,
+            quality: 100,
+        }],
+        data,
+    })
+    .unwrap();
+    send(
+        client,
+        GfxPdu::WireToSurface1(WireToSurface1Pdu {
+            surface_id: 7,
+            codec_id: Codec1Type::Avc420,
+            pixel_format: PixelFormat::XRgb,
+            destination_rectangle: rect.clone(),
+            bitmap_data,
+        }),
+    );
+    send(client, GfxPdu::EndFrame(EndFramePdu { frame_id }));
+}
+
+#[test]
+#[ignore = "requires WRT_TEST_AVC and D3D11"]
+fn predictive_fallback_and_recovery() {
+    OUTPUT.with_borrow_mut(|o| *o = Output::default());
+    let mut calls = 0;
+    let decoder = Decoder::with_converter(true, move |surface, w, h| {
+        calls += 1;
+        if calls == 2 {
+            return Err(windows::Win32::Foundation::E_FAIL.into());
+        }
+        crate::resident::convert(surface, w, h)
+    })
+    .unwrap();
+    let mut client = direct_client(decoder, || None);
+    setup_full(&mut client);
+    let (bytes, starts) = crate::avc::clip();
+    let before = crate::avc::decoded_frames();
+    let full = ExclusiveRectangle {
+        left: 0,
+        top: 0,
+        right: 1920,
+        bottom: 1080,
+    };
+    let patch = ExclusiveRectangle {
+        left: 100,
+        top: 40,
+        right: 1200,
+        bottom: 720,
+    };
+    for (i, span) in starts.windows(2).take(5).enumerate() {
+        let partial = i == 1 || i == 2;
+        submit_picture(
+            &mut client,
+            i as u32 + 1,
+            &bytes[span[0]..span[1]],
+            &full,
+            if partial { &patch } else { &full },
+        );
+        assert_eq!(crate::avc::decoded_frames() - before, i as u64 + 1);
+        assert_eq!(client.dropped_updates(), 0);
+        assert_eq!(take_fallback(), i == 1);
+        assert_eq!(take_ready().unwrap().is_some(), !partial);
+        assert_eq!(active(), !partial);
+        assert_eq!(client.drain_output().is_empty(), !partial);
+    }
+    // Simulate a classic bitmap between frames, then a predictive GPU update.
+    let mut bgra = vec![0; 1920 * 1080 * 4];
+    bgra[4..8].copy_from_slice(&[2, 21, 224, 0]);
+    OUTPUT.with_borrow_mut(|o| {
+        o.legacy = Some(LegacyUpdate {
+            size: (1920, 1080),
+            pixels: bgra,
+            regions: vec![ironrdp_pdu::geometry::InclusiveRectangle {
+                left: 1,
+                top: 0,
+                right: 1,
+                bottom: 0,
+            }],
+        })
+    });
+    assert!(client.restore_direct());
+    assert!(take_fallback() && !active());
+    let updates = client.drain_output();
+    assert_eq!(updates.len(), 1);
+    assert_eq!(&updates[0].data[4..8], &[224, 21, 2, 255]);
+    submit_picture(&mut client, 6, &bytes[starts[5]..starts[6]], &full, &full);
+    assert!(active() && take_ready().unwrap().is_some());
+    assert_eq!(crate::avc::decoded_frames() - before, 6);
+}
+
+#[test]
+fn legacy_damage_preserves_gaps_and_swizzles_bgra() {
+    use ironrdp_pdu::geometry::InclusiveRectangle;
+    let pixel = |x| InclusiveRectangle {
+        left: x,
+        top: 0,
+        right: x,
+        bottom: 0,
+    };
+    let mut rgba = vec![7; 12];
+    let update = |x| LegacyUpdate {
+        size: (3, 1),
+        pixels: [9, 5, 3, 0].repeat(3),
+        regions: vec![pixel(0), pixel(x)],
+    };
+    update(2).merge(3, 1, &mut rgba).unwrap();
+    assert_eq!(rgba, [3, 5, 9, 255, 7, 7, 7, 7, 3, 5, 9, 255]);
+    assert!(update(3).merge(3, 1, &mut rgba).is_none());
 }

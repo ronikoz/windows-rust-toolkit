@@ -1,8 +1,9 @@
-//! UI-thread-only Direct2D presenter. The CPU image stays authoritative for
-//! device loss, unsupported adapters and the original GDI paint path.
+//! UI-thread presentation and per-frame compatibility cache.
 #[path = "direct.rs"]
 mod direct;
 use crate::frame::Region;
+#[cfg(test)]
+pub(crate) use direct::tests::{device, texture};
 use std::cell::RefCell;
 use windows::{
     core::{Interface, Result},
@@ -16,11 +17,16 @@ use windows::{
 };
 use windows_sys::Win32::{Foundation::RECT, Graphics::Gdi::HDC};
 
+type Bitmap = (u16, u16, Vec<u8>);
+
 #[derive(Default)]
 pub struct Renderer {
     pub meter: RefCell<crate::motion::Meter>,
     surface: RefCell<Option<Surface>>,
     direct: RefCell<Option<direct::Presenter>>,
+    fallback: RefCell<Option<(crate::avc::Texture, Bitmap)>>,
+    retry: std::cell::Cell<Option<std::time::Instant>>,
+    unavailable: std::cell::Cell<bool>,
     damage: std::cell::Cell<Option<Region>>,
     failed: std::cell::Cell<bool>,
     draws: std::cell::Cell<DrawRate>,
@@ -58,12 +64,21 @@ impl Renderer {
     }
 
     pub fn changed(&mut self, r: Region) {
+        // Session::poll calls this for every new immutable texture, including
+        // same-size replacements and multiple updates consumed in one tick.
+        *self.fallback.get_mut() = None;
+        self.unavailable.set(false);
         self.damage
             .set(Some(self.damage.get().map_or(r, |old| old.union(r))));
     }
     pub fn release(&mut self) {
         *self.surface.get_mut() = None;
         *self.direct.get_mut() = None;
+        *self.fallback.get_mut() = None;
+        self.unavailable.set(false);
+        self.retry.set(None);
+        self.failed.set(false);
+        self.damage.set(None);
         self.draws.set(DrawRate::default());
     }
     pub unsafe fn present(

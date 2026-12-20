@@ -18,6 +18,7 @@ use windows::{
 };
 
 const LIMIT: usize = 8 << 20;
+const SAMPLE_DURATION: i64 = 333_333; // Media Foundation 100 ns units
 const WAIT: Duration = Duration::from_secs(5);
 use std::sync::atomic::{AtomicUsize, Ordering};
 const MAX_WORKERS: usize = 4;
@@ -51,7 +52,7 @@ pub fn decoded_frames() -> u64 {
 }
 
 pub type Texture = ID3D11Texture2D;
-enum Picture {
+pub(crate) enum Picture {
     Cpu(DecodedFrame),
     Gpu(Texture),
 }
@@ -73,6 +74,19 @@ impl Decoder {
         )
     }
     pub fn configured(gpu_color: bool) -> Option<Self> {
+        Self::spawn_worker(gpu_color, crate::resident::convert)
+    }
+    #[cfg(test)]
+    pub(crate) fn with_converter(
+        gpu_color: bool,
+        convert: impl FnMut(&IMFDXGIBuffer, u32, u32) -> Result<Texture> + Send + 'static,
+    ) -> Option<Self> {
+        Self::spawn_worker(gpu_color, convert)
+    }
+    fn spawn_worker(
+        gpu_color: bool,
+        mut convert: impl FnMut(&IMFDXGIBuffer, u32, u32) -> Result<Texture> + Send + 'static,
+    ) -> Option<Self> {
         let slot = Slot::acquire()?;
         let (input, rx) = sync_channel::<DecodeRequest>(1);
         let (tx, output) = sync_channel(1);
@@ -95,6 +109,8 @@ impl Decoder {
                                     engine = new;
                                     engine.gpu_color = gpu_color;
                                 }
+                                #[cfg(test)]
+                                let input_time = engine.time;
                                 let result = match direct {
                                     None => engine.frame(&bytes).map(Picture::Cpu),
                                     Some((width, height)) => engine.picture(&bytes).and_then(
@@ -102,11 +118,24 @@ impl Decoder {
                                             // NV12 uses even dimensions. A destination-only patch
                                             // can be an odd crop of a larger encoded picture.
                                             let (cw, ch) = conversion_size(width, height, w, h)?;
-                                            crate::resident::convert(&surface, cw, ch)
-                                                .map(Picture::Gpu)
+                                            match convert(&surface, cw, ch) {
+                                                Ok(texture) => Ok(Picture::Gpu(texture)),
+                                                // Keep the MF sample alive and copy the original
+                                                // NV12 planes with their decoded dimensions. The
+                                                // destination crop does not describe their stride.
+                                                Err(_) => {
+                                                    cpu_frame(&surface, w, h).map(Picture::Cpu)
+                                                }
+                                            }
                                         },
                                     ),
                                 };
+                                // The MF clock advances once per ProcessInput, even if
+                                // conversion fails. Counting returned frames alone misses retries.
+                                #[cfg(test)]
+                                if result.is_ok() {
+                                    assert_eq!(engine.time - input_time, SAMPLE_DURATION);
+                                }
                                 let stop = result.is_err();
                                 if tx.send(result).is_err() || stop {
                                     break;
@@ -129,11 +158,8 @@ impl Decoder {
     }
 }
 impl Decoder {
-    pub fn texture(&mut self, data: &[u8], w: u32, h: u32) -> DecoderResult<Texture> {
-        match self.submit(data, Some((w, h)))? {
-            Picture::Gpu(t) => Ok(t),
-            _ => Err(DecoderError::msg("GPU surface unavailable")),
-        }
+    pub(crate) fn texture(&mut self, data: &[u8], w: u32, h: u32) -> DecoderResult<Picture> {
+        self.submit(data, Some((w, h)))
     }
     fn submit(&mut self, data: &[u8], direct: Option<(u32, u32)>) -> DecoderResult<Picture> {
         let bytes = annex(data)?;
@@ -151,17 +177,17 @@ impl Decoder {
             .map_err(|e| DecoderError::new("MF AVC420", e))?;
         self.failed = false;
         DECODED.set(decoded_frames().saturating_add(1));
+        #[cfg(test)]
+        if matches!(frame, Picture::Cpu(_)) {
+            CPU_FRAMES.set(CPU_FRAMES.get() + 1);
+        }
         Ok(frame)
     }
 }
 impl H264Decoder for Decoder {
     fn decode(&mut self, data: &[u8]) -> DecoderResult<DecodedFrame> {
         match self.submit(data, None)? {
-            Picture::Cpu(f) => {
-                #[cfg(test)]
-                CPU_FRAMES.set(CPU_FRAMES.get() + 1);
-                Ok(f)
-            }
+            Picture::Cpu(f) => Ok(f),
             _ => Err(DecoderError::msg("CPU picture unavailable")),
         }
     }
@@ -459,8 +485,8 @@ impl Engine {
         b.SetCurrentLength(data.len() as u32)?;
         sample.AddBuffer(&b)?;
         sample.SetSampleTime(self.time)?;
-        sample.SetSampleDuration(333333)?;
-        self.time += 333333;
+        sample.SetSampleDuration(SAMPLE_DURATION)?;
+        self.time += SAMPLE_DURATION;
         self.m.ProcessInput(0, &sample, 0)?;
         for _ in 0..3 {
             let mut out = MFT_OUTPUT_DATA_BUFFER::default();
@@ -501,16 +527,21 @@ impl Engine {
             // Fall back on the SAME picture. Never feed an inter-frame twice.
             self.gpu_color = false;
         }
-        let planar = surface.cast::<IMF2DBuffer>()?;
-        let len = w * h * 3 / 2;
-        if planar.GetContiguousLength()? as usize != len {
-            return Err(E_FAIL.into());
-        }
-        let mut nv = vec![0; len];
-        planar.ContiguousCopyTo(&mut nv)?;
-        rgba(&nv, w, h)
+        cpu_frame(&surface, w, h)
     }
 }
+
+unsafe fn cpu_frame(surface: &IMFDXGIBuffer, w: usize, h: usize) -> Result<DecodedFrame> {
+    let planar = surface.cast::<IMF2DBuffer>()?;
+    let len = w * h * 3 / 2;
+    if planar.GetContiguousLength()? as usize != len {
+        return Err(E_FAIL.into());
+    }
+    let mut nv = vec![0; len];
+    planar.ContiguousCopyTo(&mut nv)?;
+    rgba(&nv, w, h)
+}
+
 fn conversion_size(
     width: u32,
     height: u32,
@@ -574,9 +605,8 @@ fn nv12_range_and_truncation() {
     assert!(rgba(&[0; 5], 2, 2).is_err());
 }
 
-#[test]
-#[ignore = "requires D3D11 AVC hardware"]
-fn synthetic() {
+#[cfg(test)]
+fn red_idr() -> Vec<u8> {
     // Baseline 128x128 IDR, 64 uncompressed I_PCM macroblocks.
     let mut data = vec![
         0, 0, 0, 1, 103, 66, 192, 30, 244, 16, 35, 32, 0, 0, 0, 1, 104, 206, 60, 128, 0, 0, 0, 1,
@@ -591,6 +621,53 @@ fn synthetic() {
         data.extend([240; 64]);
     }
     data.push(128);
+    data
+}
+
+#[test]
+#[ignore = "requires D3D11 AVC hardware"]
+fn direct_conversion_failure_recovers_same_picture() {
+    let mut calls = 0;
+    let mut decoder = Decoder::with_converter(true, move |surface, w, h| {
+        calls += 1;
+        if calls == 2 {
+            assert_eq!((w, h), (64, 56));
+            return Err(E_FAIL.into());
+        }
+        crate::resident::convert(surface, w, h)
+    })
+    .unwrap();
+    let before = (decoded_frames(), CPU_FRAMES.get());
+    assert!(matches!(
+        decoder.texture(&red_idr(), 128, 128).unwrap(),
+        Picture::Gpu(_)
+    ));
+    // Fail conversion of a predictive picture, then continue the same stream.
+    let p1 = [0, 0, 0, 1, 65, 226, 66, 128, 131];
+    let Picture::Cpu(frame) = decoder.texture(&p1, 63, 55).unwrap() else {
+        panic!("expected CPU recovery");
+    };
+    assert_eq!((frame.width(), frame.height()), (128, 128));
+    assert_eq!(frame.data().len(), 128 * 128 * 4);
+    assert!(frame
+        .data()
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .all(|p| p[0] > 250 && p[1] < 4 && p[2] < 4 && p[3] == 255));
+    let p2 = [0, 0, 0, 1, 65, 228, 130, 128, 131];
+    assert!(matches!(
+        decoder.texture(&p2, 128, 128).unwrap(),
+        Picture::Gpu(_)
+    ));
+    assert_eq!(decoded_frames() - before.0, 3);
+    assert_eq!(CPU_FRAMES.get() - before.1, 1);
+}
+
+#[test]
+#[ignore = "requires D3D11 AVC hardware"]
+fn synthetic() {
+    let mut data = red_idr();
     let mut d = Decoder::create().unwrap();
     let before = decoded_frames();
     assert!(d.decode(&[]).is_err());

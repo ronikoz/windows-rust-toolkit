@@ -121,7 +121,7 @@ impl Options {
 
     pub fn hint(self) -> &'static str {
         if self.direct() {
-            "Experimental Direct GPU · Single desktop only · May disconnect"
+            "Experimental Direct GPU · Single desktop only · Auto fallback"
         } else {
             "Display and transport   /   Click or press Space to cycle"
         }
@@ -468,7 +468,7 @@ mod tests {
         assert!(options.gpu_color && !options.direct());
         assert_eq!(options.labels()[1], "32 bit");
         options.cycle(ACCELERATION);
-        assert!(options.direct() && options.hint().contains("May disconnect"));
+        assert!(options.direct() && options.hint().contains("Auto fallback"));
         options.cycle(ACCELERATION);
         assert!(options.acceleration == Acceleration::Classic);
     }

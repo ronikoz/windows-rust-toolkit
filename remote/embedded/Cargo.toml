@@ -44,7 +44,7 @@ zeroize = "1"
 ironrdp-connector = "=0.14.0"
 
 [patch.crates-io]
-ironrdp-egfx = { path = "../experiments/connector-check/generated/ironrdp-egfx-0.6.0-a12" }
+ironrdp-egfx = { path = "../experiments/connector-check/generated/ironrdp-egfx-0.6.0-a13" }
 winscard = { path = "../experiments/connector-check/generated/winscard-0.5.0" }
 async-dnssd = { path = "../experiments/connector-check/generated/async-dnssd-0.5.1" }
 

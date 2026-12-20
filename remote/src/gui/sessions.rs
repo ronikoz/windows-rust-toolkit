@@ -21,7 +21,6 @@ pub struct Session {
     pub sample: quality::Sample,
     pub gpu: gpu::Renderer,
     pub texture: Option<crate::avc::Texture>,
-    pub display_failed: std::cell::Cell<bool>,
     pub frame: Option<(u16, u16, Vec<u8>)>,
     keys: BTreeSet<u16>,
     mouse: (u16, u16, u8),
@@ -90,7 +89,6 @@ impl Pool {
                 terminal: ssh.then(|| vt100::Parser::new(24, 80, 0)),
                 frame: None,
                 texture: None,
-                display_failed: Default::default(),
                 gpu: Default::default(),
                 sample: Default::default(),
                 keys: BTreeSet::new(),
@@ -128,13 +126,10 @@ impl Session {
         }
     }
     fn poll(&mut self) -> Result<bool, &'static str> {
-        if self.display_failed.get() {
-            return Err("Direct GPU presentation failed. Reconnect with Auto GPU.");
-        }
         if self.broken {
             return Err("Input queue unavailable. Session stopped.");
         }
-        let mut dirty = false;
+        let mut dirty = self.texture.is_some() && self.gpu.retry_due();
         for _ in 0..4 {
             match self.rx.try_recv() {
                 Ok(Output::Review(request)) => {
@@ -165,13 +160,20 @@ impl Session {
                         self.texture = Some(t);
                         self.frame = Some((width, height, Vec::new()));
                     } else {
-                        if self.texture.is_some() {
-                            return Err("Incompatible bitmap update. Reconnect with Auto GPU.");
+                        if self.texture.is_some() && region != frame::Region::full(width, height) {
+                            return Err("Missing desktop baseline");
                         }
                         region.apply(&mut self.frame, width, height, bgra)?;
+                        if self.texture.take().is_some() {
+                            self.gpu.release();
+                        }
                     }
                     self.gpu.meter.get_mut().queued(sample);
-                    self.gpu.changed(region);
+                    self.gpu.changed(if self.texture.is_some() {
+                        frame::Region::full(width, height)
+                    } else {
+                        region
+                    });
                     self.sample = sample;
                 }
                 Ok(Output::End(reason)) => return Err(reason),
@@ -625,7 +627,6 @@ mod tests {
             terminal: None,
             frame: None,
             texture: None,
-            display_failed: Default::default(),
             gpu: Default::default(),
             sample: Default::default(),
             keys: BTreeSet::new(),
@@ -666,6 +667,49 @@ mod tests {
         .unwrap();
         assert!(s.poll().unwrap());
         assert_eq!(s.frame.as_ref().unwrap().0, 6);
+    }
+    #[test]
+    #[ignore = "requires D3D11 hardware"]
+    fn hardware_direct_to_cpu() {
+        let texture = unsafe { gpu::texture(&gpu::device(), [10, 20, 30, 255]) };
+        let (mut session, out) = fixture();
+        let full = frame::Region::full(128, 128);
+        let send = |texture, region, bgra| {
+            out.send(Output::Screen {
+                width: 128,
+                height: 128,
+                texture,
+                region,
+                bgra,
+                sample: Default::default(),
+            })
+            .unwrap()
+        };
+        send(Some(texture.clone()), full, vec![]);
+        assert!(session.poll().unwrap());
+        assert_eq!(unsafe { crate::paint::live_test_pixel(&session) }, 0x1e140a);
+        // Simulate an unreadable frame by asking for a larger source box.
+        session.frame = Some((129, 128, Vec::new()));
+        assert_eq!(unsafe { crate::paint::live_test_pixel(&session) }, 0);
+        assert!(!session.poll().unwrap());
+        send(Some(texture.clone()), full, vec![]);
+        assert!(session.poll().unwrap());
+        assert_eq!(unsafe { crate::paint::live_test_pixel(&session) }, 0x1e140a);
+        send(None, full, vec![1; 12]);
+        assert!(session.poll().is_err());
+        send(None, frame::Region::full(2, 2), vec![2; 16]);
+        assert!(session.poll().is_err());
+        assert!(session.texture.is_some());
+        send(None, full, vec![77; 128 * 128 * 4]);
+        assert!(session.poll().unwrap());
+        assert!(session.texture.is_none());
+        assert_eq!(unsafe { crate::paint::live_test_pixel(&session) }, 0x4d4d4d);
+        send(None, frame::Region::full(1, 1), vec![42; 4]);
+        assert!(session.poll().unwrap());
+        assert_eq!(
+            &session.frame.as_ref().unwrap().2[..8],
+            &[42, 42, 42, 42, 77, 77, 77, 77]
+        );
     }
     #[test]
     fn malformed_frame_stops_before_paint() {

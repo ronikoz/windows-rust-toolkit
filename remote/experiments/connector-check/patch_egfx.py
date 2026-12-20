@@ -9,7 +9,11 @@ def patch(folder, replace):
     def before(anchor, code):
         replace(client, anchor, code + anchor)
 
-    before("mod held;", "mod direct;\n")
+    before("mod held;", "mod direct;\n#[cfg(test)]\nmod direct_tests;\n")
+    (client.parent / "direct_tests.rs").write_text(
+        Path(__file__).with_name("direct_tests.rs.in").read_text(encoding="utf8"),
+        encoding="utf8", newline="\n",
+    )
     (client.parent / "direct.rs").write_text(
         Path(__file__).with_name("direct.rs.in").read_text(encoding="utf8"),
         encoding="utf8", newline="\n",
@@ -25,12 +29,19 @@ def patch(folder, replace):
     /// concerns presentation only: ResetGraphics preserves H.264 references.
     fn on_direct_reset(&mut self) {}
 
+    /// Return the latest complete surface, including earlier updates in the
+    /// current frame, as tightly packed top-down RGBA. Retire pending direct
+    /// presentation on success, but keep the shared decoder's reference state.
+    fn take_direct_snapshot(&mut self) -> Option<Vec<u8>> {
+        None
+    }
+
     /// Accept an AVC420 access unit without EGFX metadata. Nonempty regions
     /// use identical absolute source and surface coordinates. When empty,
     /// copy from decoded origin to dest. Right and bottom are exclusive.
     /// Dimensions describe the visible output. Validate the decoded picture before accepting.
-    /// Returning true commits this channel to direct rendering until close. A subsequent
-    /// refusal or unsupported operation is fatal: the CPU surface and decoder are stale.
+    /// On refusal keep the previous surface available for snapshot. If already
+    /// decoded, make this picture available to the shared decoder exactly once.
     fn on_direct_avc420(&mut self, _surface_id: u16, _data: &[u8], _width: u32, _height: u32,
                         _dest: &ExclusiveRectangle, _regions: &[ExclusiveRectangle]) -> bool {
         false
@@ -53,7 +64,10 @@ def patch(folder, replace):
 
     before("        match pdu {\n            GfxPdu::CapabilitiesConfirm(confirm) => {", """
         if self.direct.active && !self.direct_supported(&pdu) {
-            return Err(pdu_other_err!("unsupported operation after direct AVC420"));
+            if !self.can_restore_before(&pdu) {
+                return Err(pdu_other_err!("invalid operation after direct AVC420"));
+            }
+            self.restore_direct_surface(false)?;
         }
 """)
     before("            self.handler.on_reset_graphics(width, height);",
@@ -77,13 +91,25 @@ def patch(folder, replace):
             return Ok(());
         }
         if self.direct.active {
-            return Err(pdu_other_err!("incomplete or refused direct AVC420 picture"));
+            // A valid declined picture falls through to the same decoder. Do
+            // not feed malformed geometry to the tolerant CPU fallback.
+            if !self.valid_direct_picture(surface_id, dest_rect, &stream) {
+                return Err(pdu_other_err!("malformed direct AVC420 picture"));
+            }
+            self.restore_direct_surface(false)?;
         }
 """)
     before("\n            self.drop_update(pdu.codec_id, pdu.surface_id, pdu.bitmap_data.len(), &error);",
-           "\n            if self.direct.active {\n                return Err(error);\n            }")
+           "\n            if self.direct.active || self.direct.cpu_frame {\n                return Err(error);\n            }")
     replace(client, "            if self.state == ClientState::Resetting {\n                self.state = ClientState::Closed;",
-            "            if self.direct.active || self.state == ClientState::Resetting {\n                self.state = ClientState::Closed;")
+            "            if self.direct.active || self.direct.cpu_frame || self.state == ClientState::Resetting {\n                self.state = ClientState::Closed;")
+
+    before("        self.handler.on_frame_complete(frame_id);", "        self.direct.cpu_frame = false;\n")
+    before("                self.drop_update(pdu.codec_id, pdu.surface_id, pdu.bitmap_data.len(), &error);",
+           """                if self.direct.cpu_frame {
+                    return Err(pdu_other_err!("invalid progressive update during fallback"));
+                }
+""")
 
     anchor = "    pub(crate) fn end_frame(&mut self) {"
     replace(compositor, anchor, anchor + """
@@ -94,6 +120,26 @@ def patch(folder, replace):
     pub(crate) fn discard_direct_frame(&mut self) {
         self.finish_frame(false);
         drop(self.drain_output());
+    }
+
+    // apply_bitmap can silently refuse damage under the compositor budget.
+    // Direct mode has no outstanding CPU damage; verify the new entry.
+    pub(crate) fn restore_direct_bitmap(
+        &mut self, id: u16, rect: &ExclusiveRectangle, data: &[u8], immediate: bool,
+    ) -> bool {
+        if !self.frame.is_empty() || !self.has_surface(id) {
+            return false;
+        }
+        self.apply_bitmap(id, rect, data);
+        if self.frame.len() != 1 {
+            return false;
+        }
+        if immediate {
+            let before = self.ready.len();
+            self.end_frame();
+            return self.ready.get(before).is_some_and(|u| u.region == *rect && u.data.len() == data.len());
+        }
+        true
     }
 
     fn finish_frame(&mut self, materialize: bool) {""")

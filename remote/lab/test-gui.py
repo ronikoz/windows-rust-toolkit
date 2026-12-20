@@ -383,9 +383,9 @@ def rdp_login(click, field, tree, drag):
         hint = field(168)
         if expected[177] == "Direct GPU":
             assert "Experimental Direct GPU" in hint and "Single desktop only" in hint, hint
-            assert "May disconnect" in hint and "Full frames only" not in hint, hint
+            assert "Auto fallback" in hint and "Full frames only" not in hint, hint
         else:
-            assert "May disconnect" not in hint, hint
+            assert "Auto fallback" not in hint, hint
 
     verify(defaults)
     compact_editor(click, login=True)

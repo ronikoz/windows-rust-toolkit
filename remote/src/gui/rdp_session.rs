@@ -727,9 +727,7 @@ fn apply(
             }
             StageOutput::GraphicsUpdate(r) => {
                 #[cfg(windows)]
-                if crate::egfx::active() {
-                    return Err("Mixed desktop updates. Reconnect with Auto GPU.");
-                }
+                crate::egfx::note_cpu_damage();
                 use ironrdp_pdu::geometry::Rectangle;
                 *dirty = Some(match dirty.take() {
                     Some(prev) => prev.union(&r),
@@ -843,6 +841,17 @@ fn render(
                 right: w - 1,
                 bottom: h - 1,
             });
+        }
+        #[cfg(windows)]
+        if crate::egfx::take_fallback() {
+            // The texture path has no UI-side CPU baseline. The next CPU
+            // message must include the whole desktop even after backpressure.
+            pending_texture = None;
+            baseline = false;
+            resizing = false;
+            if crate::egfx::active() || !crate::egfx::fallback_damage() {
+                dirty = None;
+            }
         }
         #[cfg(windows)]
         if crate::egfx::take_reset() {
@@ -1019,10 +1028,19 @@ fn render(
             .map_err(|_| {
                 #[cfg(windows)]
                 if crate::egfx::active() {
-                    return "Direct GPU frame changed. Reconnect with Auto GPU.";
+                    return "RDP graphics recovery failed. Try Auto GPU.";
                 }
                 "RDP frame decode"
             })?;
+        #[cfg(windows)]
+        if crate::egfx::active()
+            && !crate::egfx::fallback_pending()
+            && outputs
+                .iter()
+                .any(|out| matches!(out, StageOutput::GraphicsUpdate(_)))
+        {
+            crate::egfx::restore_bitmap(&mut stage, &mut screen.image)?;
+        }
         let mut outputs = outputs;
         #[cfg(windows)]
         for event in &mut outputs {

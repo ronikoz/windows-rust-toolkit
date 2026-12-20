@@ -32,8 +32,103 @@ struct Scaler {
 }
 
 impl Renderer {
+    // The normal UI tick invalidates a static desktop once when retry is due.
+    pub fn retry_due(&self) -> bool {
+        if self
+            .retry
+            .get()
+            .is_some_and(|at| std::time::Instant::now() >= at)
+        {
+            self.retry.set(None);
+            self.failed.set(false);
+            self.unavailable.set(false);
+            return true;
+        }
+        false
+    }
+
+    pub fn label(&self, texture: bool, gpu: bool) -> &'static str {
+        match (texture, gpu) {
+            (true, _) if self.unavailable.get() => "Display unavailable",
+            (true, true) if self.retry.get().is_none() => "Direct GPU",
+            (true, true) => "Direct2D fallback",
+            (true, false) => "GDI fallback",
+            (false, true) => "Direct2D",
+            (false, false) => "GDI",
+        }
+    }
+
+    /// Shared by compatibility D2D and GDI. Never reuse a previous frame
+    /// after a failed Map or a removed device.
+    pub fn snapshot(
+        &self,
+        texture: &ID3D11Texture2D,
+        size: (u16, u16),
+    ) -> Option<std::cell::Ref<'_, super::Bitmap>> {
+        if self.unavailable.get() {
+            return None;
+        }
+        let mut cache = self.fallback.try_borrow_mut().ok()?;
+        let (w, h) = size;
+        let readable = unsafe { texture.GetDevice().and_then(|d| d.GetDeviceRemovedReason()) };
+        if readable.is_err() {
+            *cache = None;
+        } else if cache
+            .as_ref()
+            .is_none_or(|(old, frame)| old != texture || (frame.0, frame.1) != size)
+        {
+            *cache = crate::resident::readback(texture, w.into(), h.into())
+                .ok()
+                .map(|mut pixels| {
+                    for px in pixels.as_chunks_mut::<4>().0 {
+                        px.swap(0, 2);
+                    }
+                    (texture.clone(), (w, h, pixels))
+                });
+        }
+        if cache.is_none() {
+            self.unavailable.set(true);
+            return None;
+        }
+        drop(cache);
+        std::cell::Ref::filter_map(self.fallback.borrow(), |opt| {
+            opt.as_ref().map(|(_, frame)| frame)
+        })
+        .ok()
+    }
+
+    pub unsafe fn present_texture(
+        &self,
+        hwnd: windows_sys::Win32::Foundation::HWND,
+        viewport: (i32, i32),
+        texture: &ID3D11Texture2D,
+        size: (u16, u16),
+        key: String,
+        chrome: impl Fn(HDC) -> RECT,
+    ) -> bool {
+        if self.retry.get().is_none() || self.retry_due() {
+            if self.present_direct(hwnd, viewport, texture, key.clone(), &chrome) {
+                if let Ok(mut cache) = self.fallback.try_borrow_mut() {
+                    *cache = None;
+                }
+                self.unavailable.set(false);
+                return true;
+            }
+            self.retry.set(Some(
+                std::time::Instant::now() + std::time::Duration::from_secs(2),
+            ));
+        }
+        let Some(frame) = self.snapshot(texture, size) else {
+            if let Ok(mut surface) = self.surface.try_borrow_mut() {
+                *surface = None;
+            }
+            return false;
+        };
+        self.present(hwnd, viewport, &frame, key, chrome)
+    }
+
     /// Call on the window thread with a live HWND and the decoder's
-    /// multithread-protected device. A false result requires reconnecting with Auto GPU.
+    /// multithread-protected device. A false result selects compatibility painting.
     pub unsafe fn present_direct(
         &self,
         hwnd: windows_sys::Win32::Foundation::HWND,
@@ -58,6 +153,7 @@ impl Renderer {
         let hwnd = HWND(hwnd);
         let result = (|| -> Result<()> {
             let device = texture.GetDevice()?;
+            device.GetDeviceRemovedReason()?;
             let mut desc = D3D11_TEXTURE2D_DESC::default();
             texture.GetDesc(&mut desc);
             if desc.Format != DXGI_FORMAT_R8G8B8A8_UNORM
@@ -256,13 +352,178 @@ impl Scaler {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE;
     use windows_sys::Win32::{
         Graphics::Gdi::{GetPixel, SetPixel},
         UI::WindowsAndMessaging::*,
     };
+    pub(crate) unsafe fn device() -> ID3D11Device {
+        let mut device = None;
+        D3D11CreateDevice(
+            None,
+            D3D_DRIVER_TYPE_HARDWARE,
+            Default::default(),
+            D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
+            None,
+            D3D11_SDK_VERSION,
+            Some(&mut device),
+            None,
+            None,
+        )
+        .unwrap();
+        device.unwrap()
+    }
+    pub(crate) unsafe fn texture(device: &ID3D11Device, color: [u8; 4]) -> ID3D11Texture2D {
+        let mut tex = None;
+        let mut pixels = vec![color; 128 * 128];
+        pixels[..128 * 16].fill([0, 255, 255, 255]);
+        device
+            .CreateTexture2D(
+                &D3D11_TEXTURE2D_DESC {
+                    Width: 128,
+                    Height: 128,
+                    ArraySize: 1,
+                    MipLevels: 1,
+                    Format: DXGI_FORMAT_R8G8B8A8_UNORM,
+                    SampleDesc: DXGI_SAMPLE_DESC {
+                        Count: 1,
+                        Quality: 0,
+                    },
+                    BindFlags: (D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET).0 as u32,
+                    ..Default::default()
+                },
+                Some(&D3D11_SUBRESOURCE_DATA {
+                    pSysMem: pixels.as_ptr().cast(),
+                    SysMemPitch: 512,
+                    SysMemSlicePitch: 0,
+                }),
+                Some(&mut tex),
+            )
+            .unwrap();
+        tex.unwrap()
+    }
+
+    #[test]
+    #[ignore = "requires D3D11 and Direct2D hardware"]
+    fn hardware_fallback_retry() {
+        use windows::Win32::Graphics::Direct2D::{
+            ID2D1GdiInteropRenderTarget, D2D1_DC_INITIALIZE_MODE_COPY,
+        };
+        unsafe {
+            let hwnd = CreateWindowExW(
+                0,
+                windows_sys::w!("STATIC"),
+                std::ptr::null(),
+                WS_POPUP,
+                0,
+                0,
+                128,
+                128,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null(),
+            );
+            assert!(!hwnd.is_null());
+            let device = device();
+            let red = texture(&device, [255, 0, 0, 255]);
+            let blue = texture(&device, [0, 0, 255, 255]);
+            let bounds = RECT {
+                left: 0,
+                top: 0,
+                right: 128,
+                bottom: 128,
+            };
+            let mut renderer = Renderer::default();
+            let full = crate::frame::Region::full(128, 128);
+            let read = |r: &Renderer| {
+                let slot = r.surface.borrow();
+                let target = &slot.as_ref().unwrap().target;
+                target.BeginDraw();
+                let interop: ID2D1GdiInteropRenderTarget = target.cast().unwrap();
+                let dc = interop.GetDC(D2D1_DC_INITIALIZE_MODE_COPY).unwrap();
+                let pixel = GetPixel(dc.0, 32, 64);
+                interop.ReleaseDC(None).unwrap();
+                target.EndDraw(None, None).unwrap();
+                pixel
+            };
+            renderer.changed(full);
+            // Deliberately reject the direct pane, then supply valid D2D chrome.
+            let first = std::cell::Cell::new(true);
+            assert!(renderer.present_texture(
+                hwnd,
+                (128, 128),
+                &red,
+                (128, 128),
+                "a".into(),
+                |_| if first.replace(false) {
+                    RECT {
+                        right: 129,
+                        ..bounds
+                    }
+                } else {
+                    bounds
+                }
+            ));
+            assert_eq!(renderer.label(true, true), "Direct2D fallback");
+            assert!(!renderer.retry_due());
+            assert_eq!(read(&renderer), 255);
+            renderer.changed(full);
+            assert!(renderer.present_texture(
+                hwnd,
+                (128, 128),
+                &blue,
+                (128, 128),
+                "a".into(),
+                |_| panic!("unexpected chrome recreation")
+            ));
+            assert_eq!(read(&renderer), 0xff0000);
+            // A bad readback must not reuse the preceding blue frame.
+            renderer.changed(full);
+            assert!(!renderer.present_texture(
+                hwnd,
+                (128, 128),
+                &red,
+                (129, 128),
+                "a".into(),
+                |_| bounds
+            ));
+            assert!(renderer.surface.borrow().is_none() && renderer.fallback.borrow().is_none());
+            assert_eq!(renderer.label(true, false), "Display unavailable");
+            renderer.changed(full);
+            renderer.failed.set(true);
+            assert!(!renderer.present_texture(
+                hwnd,
+                (128, 128),
+                &red,
+                (128, 128),
+                "a".into(),
+                |_| bounds
+            ));
+            assert_eq!(renderer.label(true, false), "GDI fallback");
+            assert_eq!(
+                &renderer.snapshot(&red, (128, 128)).unwrap().2[32768..32772],
+                &[0, 0, 255, 255]
+            );
+            renderer.retry.set(Some(std::time::Instant::now()));
+            assert!(renderer.retry_due());
+            assert!(renderer.present_texture(
+                hwnd,
+                (128, 128),
+                &red,
+                (128, 128),
+                "a".into(),
+                |_| bounds
+            ));
+            assert_eq!(renderer.label(true, true), "Direct GPU");
+            assert!(renderer.direct.borrow().is_some() && renderer.fallback.borrow().is_none());
+            renderer.release();
+            DestroyWindow(hwnd);
+        }
+    }
+
     #[test]
     #[ignore = "requires a hardware D3D11 device and an interactive desktop"]
     fn hardware_direct() {
@@ -282,51 +543,9 @@ mod tests {
                 std::ptr::null(),
             );
             assert!(!hwnd.is_null());
-            let mut device = None;
-            D3D11CreateDevice(
-                None,
-                D3D_DRIVER_TYPE_HARDWARE,
-                Default::default(),
-                D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
-                None,
-                D3D11_SDK_VERSION,
-                Some(&mut device),
-                None,
-                None,
-            )
-            .unwrap();
-            let device = device.unwrap();
+            let device = device();
             let mut renderer = Renderer::default();
-            let texture = |color: [u8; 4]| {
-                let mut tex = None;
-                let mut pixels = vec![color; 128 * 128];
-                pixels[..128 * 16].fill([0, 255, 255, 255]);
-                device
-                    .CreateTexture2D(
-                        &D3D11_TEXTURE2D_DESC {
-                            Width: 128,
-                            Height: 128,
-                            ArraySize: 1,
-                            MipLevels: 1,
-                            Format: DXGI_FORMAT_R8G8B8A8_UNORM,
-                            SampleDesc: DXGI_SAMPLE_DESC {
-                                Count: 1,
-                                Quality: 0,
-                            },
-                            BindFlags: (D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET).0
-                                as u32,
-                            ..Default::default()
-                        },
-                        Some(&D3D11_SUBRESOURCE_DATA {
-                            pSysMem: pixels.as_ptr().cast(),
-                            SysMemPitch: 512,
-                            SysMemSlicePitch: 0,
-                        }),
-                        Some(&mut tex),
-                    )
-                    .unwrap();
-                tex.unwrap()
-            };
+            let texture = |color| texture(&device, color);
             let red = texture([255, 0, 0, 255]);
             let blue = texture([0, 0, 255, 255]);
             let paint = |dc| {

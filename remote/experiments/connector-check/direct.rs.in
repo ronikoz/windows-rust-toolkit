@@ -1,8 +1,11 @@
 use super::{Avc420BitmapStream, Codec1Type, ExclusiveRectangle, GfxPdu, GraphicsPipelineClient};
+use ironrdp_pdu::{PduResult, pdu_other_err};
 
 #[derive(Default)]
 pub(super) struct State {
     pub(super) active: bool,
+    // Once CPU composition starts, finish that frame in order before promoting again.
+    pub(super) cpu_frame: bool,
     pub(super) desktop: Option<u16>,
     pub(super) output: Option<(u16, u16)>,
 }
@@ -41,6 +44,137 @@ impl GraphicsPipelineClient {
         }
     }
 
+    // Never turn an invalid frame transition, unknown surface or bad rectangle
+    // into a successful handoff merely because the ordinary compositor clips it.
+    pub(super) fn can_restore_before(&self, pdu: &GfxPdu) -> bool {
+        let known = |id| self.surfaces.contains_key(&id);
+        let valid = |id, r: &ExclusiveRectangle| {
+            self.surfaces.get(&id).is_some_and(|s| {
+                r.left < r.right && r.top < r.bottom && r.right <= s.width && r.bottom <= s.height
+            })
+        };
+        match pdu {
+            GfxPdu::WireToSurface1(p) => {
+                self.current_frame_id.is_some()
+                    && p.codec_id != Codec1Type::Avc420
+                    && self.decodes_or_paints(p.codec_id)
+                    && valid(p.surface_id, &p.destination_rectangle)
+                    && !p.bitmap_data.is_empty()
+                    && (p.codec_id != Codec1Type::Uncompressed || {
+                        let r = &p.destination_rectangle;
+                        let width = usize::from(r.right - r.left);
+                        let height = usize::from(r.bottom - r.top);
+                        width.checked_mul(height).and_then(|n| n.checked_mul(4))
+                            == Some(p.bitmap_data.len())
+                    })
+            }
+            GfxPdu::WireToSurface2(p) => {
+                self.current_frame_id.is_some() && known(p.surface_id) && !p.bitmap_data.is_empty()
+            }
+            GfxPdu::SolidFill(p) => {
+                known(p.surface_id) && p.rectangles.iter().all(|r| valid(p.surface_id, r))
+            }
+            GfxPdu::SurfaceToSurface(p) => {
+                valid(p.source_surface_id, &p.source_rectangle) && known(p.destination_surface_id)
+            }
+            GfxPdu::SurfaceToCache(p) => valid(p.surface_id, &p.source_rectangle),
+            GfxPdu::CacheToSurface(p) => known(p.surface_id),
+            GfxPdu::EvictCacheEntry(_) | GfxPdu::CacheImportReply(_) => true,
+            GfxPdu::DeleteEncodingContext(p) => known(p.surface_id),
+            GfxPdu::CreateSurface(p) => {
+                self.current_frame_id.is_none() && p.width != 0 && p.height != 0
+            }
+            GfxPdu::MapSurfaceToOutput(p) => known(p.surface_id),
+            GfxPdu::MapSurfaceToScaledOutput(p) => {
+                known(p.surface_id) && p.target_width != 0 && p.target_height != 0
+            }
+            GfxPdu::MapSurfaceToWindow(p) => {
+                known(p.surface_id) && p.mapped_width != 0 && p.mapped_height != 0
+            }
+            GfxPdu::MapSurfaceToScaledWindow(p) => {
+                known(p.surface_id)
+                    && p.mapped_width != 0
+                    && p.mapped_height != 0
+                    && p.target_width != 0
+                    && p.target_height != 0
+            }
+            _ => false,
+        }
+    }
+
+    fn decodes_or_paints(&self, codec: Codec1Type) -> bool {
+        !matches!(codec, Codec1Type::Avc444 | Codec1Type::Avc444v2) || self.decodes_avc444()
+    }
+
+    /// Recover the direct desktop for a legacy update. On success drain_output
+    /// immediately contains a full desktop update, even outside StartFrame.
+    /// No EndFrame handler or acknowledgement is synthesized. A failed active
+    /// readback is fatal because the handler may have consumed its texture.
+    #[must_use]
+    pub fn restore_direct(&mut self) -> bool {
+        if !self.is_active() || !self.direct.active {
+            return false;
+        }
+        if self.restore_direct_surface(true).is_err() {
+            self.state = super::ClientState::Closed;
+            return false;
+        }
+        true
+    }
+
+    pub(super) fn restore_direct_surface(&mut self, immediate: bool) -> PduResult<()> {
+        let id = self
+            .direct
+            .desktop
+            .ok_or_else(|| pdu_other_err!("no direct desktop"))?;
+        let surface = self
+            .surfaces
+            .get(&id)
+            .ok_or_else(|| pdu_other_err!("missing direct surface"))?;
+        let (w, h) = (surface.width, surface.height);
+        if immediate && self.direct.output != Some((w, h)) {
+            return Err(pdu_other_err!("direct desktop size changed"));
+        }
+        let len = usize::from(w)
+            .checked_mul(usize::from(h))
+            .and_then(|n| n.checked_mul(4))
+            .ok_or_else(|| pdu_other_err!("direct surface size overflow"))?;
+        let pixels = self
+            .handler
+            .take_direct_snapshot()
+            .filter(|data| data.len() == len)
+            .ok_or_else(|| pdu_other_err!("missing or invalid direct snapshot"))?;
+        let rect = ExclusiveRectangle {
+            left: 0,
+            top: 0,
+            right: w,
+            bottom: h,
+        };
+        if !self
+            .compositor
+            .restore_direct_bitmap(id, &rect, &pixels, immediate)
+        {
+            return Err(pdu_other_err!("direct snapshot could not be composited"));
+        }
+        self.direct.active = false;
+        self.direct.cpu_frame = self.current_frame_id.is_some();
+        Ok(())
+    }
+
+    pub(super) fn valid_direct_picture(
+        &self,
+        id: u16,
+        dest: &ExclusiveRectangle,
+        stream: &Avc420BitmapStream<'_>,
+    ) -> bool {
+        self.direct.desktop == Some(id)
+            && !stream.data.is_empty()
+            && self.surfaces.get(&id).is_some_and(|s| {
+                self.direct.output == Some((s.width, s.height))
+                    && valid_update(dest, &stream.rectangles, s.width, s.height, true)
+            })
+    }
+
     pub(super) fn reset_direct_output(&mut self) {
         if self.direct.active {
             self.compositor.discard_direct_frame();
@@ -59,6 +193,9 @@ impl GraphicsPipelineClient {
         };
         let (w, h) = (surface.width, surface.height);
         if self.current_frame_id.is_none()
+            || self.direct.cpu_frame
+            || self.surface_h264_decoders.contains_key(&id)
+            || self.h264_decoder_surface.is_some_and(|owner| owner != id)
             || !self.handler.direct_enabled()
             || !self.is_active()
             || !self.codec_caps.avc420
@@ -83,7 +220,7 @@ impl GraphicsPipelineClient {
         }
         // A shared decoder still owns this surface's reference pictures. Let
         // end_h264_stream reset it on deletion/recreation, never on ResetGraphics.
-        if self.h264_decoder_factory.is_some() && !self.surface_h264_decoders.contains_key(&id) {
+        if self.h264_decoder_factory.is_some() {
             self.h264_decoder_surface.get_or_insert(id);
         }
         self.direct.active = true;

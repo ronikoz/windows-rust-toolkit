@@ -1,0 +1,295 @@
+use super::{GraphicsPipelineClient as Client, GraphicsPipelineHandler};
+use crate::{
+    decode::{DecodedFrame, DecoderResult, H264Decoder},
+    pdu::*,
+};
+use ironrdp_dvc::DvcProcessor;
+use ironrdp_pdu::{encode_vec, geometry::ExclusiveRectangle as Rect};
+use std::sync::{Arc, Mutex};
+
+#[derive(Clone, Default)]
+struct Probe(Arc<Mutex<Vec<u8>>>);
+impl GraphicsPipelineHandler for Probe {
+    fn direct_enabled(&self) -> bool {
+        true
+    }
+    fn on_direct_avc420(
+        &mut self,
+        _: u16,
+        data: &[u8],
+        _: u32,
+        _: u32,
+        _: &Rect,
+        _: &[Rect],
+    ) -> bool {
+        self.0.lock().unwrap().push(data[0]);
+        data[0] != 9
+    }
+    fn take_direct_snapshot(&mut self) -> Option<Vec<u8>> {
+        let mut events = self.0.lock().unwrap();
+        let last = *events.last().unwrap();
+        events.push(100);
+        match last {
+            7 => None,
+            8 => Some(vec![0; 15]),
+            3 => Some([7, 8, 9, 255].repeat(4)),
+            _ => Some([1, 2, 3, 255].repeat(4)),
+        }
+    }
+}
+impl H264Decoder for Probe {
+    fn decode(&mut self, data: &[u8]) -> DecoderResult<DecodedFrame> {
+        self.0.lock().unwrap().push(10 + data[0]);
+        Ok(DecodedFrame::new([4, 5, 6, 255].repeat(4), 2, 2))
+    }
+    fn reset(&mut self) {
+        self.0.lock().unwrap().push(200);
+    }
+}
+
+fn rect(right: u16) -> Rect {
+    Rect {
+        left: 0,
+        top: 0,
+        right,
+        bottom: 2,
+    }
+}
+fn frame(id: u32) -> GfxPdu {
+    GfxPdu::StartFrame(StartFramePdu {
+        frame_id: id,
+        timestamp: Timestamp {
+            hours: 0,
+            minutes: 0,
+            seconds: 0,
+            milliseconds: 0,
+        },
+    })
+}
+fn end(id: u32) -> GfxPdu {
+    GfxPdu::EndFrame(EndFramePdu { frame_id: id })
+}
+fn picture(byte: u8, right: u16) -> GfxPdu {
+    let bitmap_data = encode_vec(&Avc420BitmapStream {
+        rectangles: vec![rect(right)],
+        quant_qual_vals: vec![QuantQuality {
+            quantization_parameter: 22,
+            progressive: false,
+            quality: 100,
+        }],
+        data: &[byte],
+    })
+    .unwrap();
+    GfxPdu::WireToSurface1(WireToSurface1Pdu {
+        surface_id: 7,
+        codec_id: Codec1Type::Avc420,
+        pixel_format: PixelFormat::XRgb,
+        destination_rectangle: rect(2),
+        bitmap_data,
+    })
+}
+fn fill() -> GfxPdu {
+    GfxPdu::SolidFill(SolidFillPdu {
+        surface_id: 7,
+        fill_pixel: Color {
+            r: 10,
+            g: 20,
+            b: 30,
+            xa: 255,
+        },
+        rectangles: vec![rect(1)],
+    })
+}
+fn setup() -> (Client, Probe) {
+    let probe = Probe::default();
+    let mut c = Client::new(Box::new(probe.clone()), Some(Box::new(probe.clone())));
+    c.start(1).unwrap();
+    for p in [
+        GfxPdu::CapabilitiesConfirm(CapabilitiesConfirmPdu::from_typed(&CapabilitySet::V8_1 {
+            flags: CapabilitiesV81Flags::AVC420_ENABLED,
+        })),
+        GfxPdu::ResetGraphics(ResetGraphicsPdu {
+            width: 2,
+            height: 2,
+            monitors: vec![],
+        }),
+        GfxPdu::CreateSurface(CreateSurfacePdu {
+            surface_id: 7,
+            width: 2,
+            height: 2,
+            pixel_format: PixelFormat::XRgb,
+        }),
+        GfxPdu::MapSurfaceToOutput(MapSurfaceToOutputPdu {
+            surface_id: 7,
+            output_origin_x: 0,
+            output_origin_y: 0,
+        }),
+        frame(1),
+    ] {
+        c.handle_pdu(p).unwrap();
+    }
+    (c, probe)
+}
+
+#[test]
+fn fill_triggers_one_snapshot_and_reentry_requires_full_picture() {
+    let (mut c, p) = setup();
+    for cmd in [picture(1, 2), fill(), fill(), end(1)] {
+        c.handle_pdu(cmd).unwrap();
+    }
+    assert_eq!(
+        c.drain_output()[0].data,
+        [10, 20, 30, 255, 1, 2, 3, 255].repeat(2)
+    );
+    for cmd in [
+        frame(2),
+        picture(2, 1),
+        end(2),
+        frame(3),
+        picture(3, 2),
+        end(3),
+    ] {
+        c.handle_pdu(cmd).unwrap();
+    }
+    assert_eq!(*p.0.lock().unwrap(), [1, 100, 12, 3]);
+}
+
+#[test]
+fn cache_fill_and_reentry() {
+    let (mut c, p) = setup();
+    for cmd in [
+        picture(1, 2),
+        picture(2, 1),
+        GfxPdu::SurfaceToCache(SurfaceToCachePdu {
+            surface_id: 7,
+            cache_key: 42,
+            cache_slot: 0,
+            source_rectangle: rect(1),
+        }),
+        fill(),
+        end(1),
+    ] {
+        c.handle_pdu(cmd).unwrap();
+    }
+    let out = c.drain_output();
+    assert_eq!(out[0].data, [10, 20, 30, 255, 1, 2, 3, 255].repeat(2));
+    for cmd in [
+        frame(2),
+        picture(3, 2),
+        GfxPdu::CacheToSurface(CacheToSurfacePdu {
+            surface_id: 7,
+            cache_slot: 0,
+            destination_points: vec![Point { x: 0, y: 0 }],
+        }),
+        end(2),
+    ] {
+        c.handle_pdu(cmd).unwrap();
+    }
+    assert_eq!(
+        c.drain_output()[0].data,
+        [1, 2, 3, 255, 7, 8, 9, 255].repeat(2)
+    );
+    assert_eq!(*p.0.lock().unwrap(), [1, 2, 100, 3, 100]);
+}
+
+#[test]
+fn refusal_replays_once_and_composes_over_snapshot() {
+    let (mut c, p) = setup();
+    for cmd in [picture(1, 2), picture(9, 1), end(1)] {
+        c.handle_pdu(cmd).unwrap();
+    }
+    assert_eq!(
+        c.drain_output()[0].data,
+        [4, 5, 6, 255, 1, 2, 3, 255].repeat(2)
+    );
+    for cmd in [
+        frame(2),
+        picture(2, 1),
+        end(2),
+        frame(3),
+        picture(3, 2),
+        end(3),
+    ] {
+        c.handle_pdu(cmd).unwrap();
+    }
+    assert_eq!(*p.0.lock().unwrap(), [1, 9, 100, 19, 12, 3]);
+}
+
+#[test]
+fn immediate_restore_in_and_out_of_frame() {
+    for open in [false, true] {
+        let (mut c, p) = setup();
+        assert!(!c.restore_direct());
+        c.handle_pdu(picture(1, 2)).unwrap();
+        if !open {
+            c.handle_pdu(end(1)).unwrap();
+        }
+        assert!(c.restore_direct());
+        assert_eq!(c.drain_output()[0].data, [1, 2, 3, 255].repeat(4));
+        assert!(!c.restore_direct());
+        if open {
+            c.handle_pdu(picture(2, 2)).unwrap();
+            c.handle_pdu(end(1)).unwrap();
+        }
+        assert_eq!(
+            p.0.lock().unwrap().as_slice(),
+            if open {
+                &[1, 100, 12][..]
+            } else {
+                &[1, 100][..]
+            }
+        );
+    }
+}
+
+#[test]
+fn invalid_snapshot_or_geometry_fails_closed() {
+    for byte in [1, 7, 8] {
+        let (mut c, p) = setup();
+        c.handle_pdu(picture(byte, 2)).unwrap();
+        let cmd = if byte == 1 { picture(2, 3) } else { fill() };
+        let wire = ironrdp_graphics::zgfx::wrap_uncompressed(&encode_vec(&cmd).unwrap());
+        assert!(c.process(1, &wire).is_err());
+        assert!(!c.is_active());
+        assert!(c.drain_output().is_empty());
+        if byte == 1 {
+            assert_eq!(*p.0.lock().unwrap(), [1]);
+        }
+    }
+}
+
+#[test]
+fn mapping_restores_before_scaling() {
+    let (mut c, p) = setup();
+    for cmd in [
+        picture(1, 2),
+        end(1),
+        GfxPdu::MapSurfaceToScaledOutput(MapSurfaceToScaledOutputPdu {
+            surface_id: 7,
+            output_origin_x: 0,
+            output_origin_y: 0,
+            target_width: 1,
+            target_height: 1,
+        }),
+        frame(2),
+        end(2),
+    ] {
+        c.handle_pdu(cmd).unwrap();
+    }
+    assert_eq!(c.drain_output()[0].data, [1, 2, 3, 255]);
+    assert_eq!(*p.0.lock().unwrap(), [1, 100]);
+}
+
+#[test]
+fn another_decoder_precludes_direct() {
+    for other in [false, true] {
+        let (mut c, p) = setup();
+        if other {
+            c.h264_decoder_surface = Some(8);
+        } else {
+            c.surface_h264_decoders.insert(7, Some(Box::new(p.clone())));
+        }
+        c.handle_pdu(picture(1, 2)).unwrap();
+        assert_eq!(*p.0.lock().unwrap(), [11]);
+    }
+}
