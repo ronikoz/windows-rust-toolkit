@@ -65,6 +65,26 @@ def palette(h,q):
  assert send(child(child(h,219),222),0x18b,0,0)==1,q
  post(child(child(h,219),221),256,13,0)
  wait(lambda:not visible(child(child(h,219),221)),q)
+def check_layout(h,app):
+ context=ui('GetWindowDpiAwarenessContext',H,H)(h)
+ assert ui('AreDpiAwarenessContextsEqual',w.BOOL,H,H)(context,H(-5)),(app,'GDI scaling')
+ move=ui('SetWindowPos',w.BOOL,H,H,c.c_int,c.c_int,c.c_int,c.c_int,w.UINT)
+ original=rect(h)
+ for width,height in [(960,680),(1280,800),(original.right-original.left,original.bottom-original.top)]:
+  assert move(h,None,0,0,width,height,0x16)
+  frame=rect(h)
+  rail=[child(h,i) for i in range(200,206)]
+  assert all(visible(button) and read(button).strip() for button in rail),(app,'unnamed navigation')
+  boxes=list(map(rect,rail))
+  assert all(a.bottom<=b.top for a,b in zip(boxes,boxes[1:])),(app,'overlap')
+  assert all(frame.left<=r.left<r.right<=frame.right and frame.top<=r.top<r.bottom<=frame.bottom for r in boxes),(app,'clipping')
+  click(h,204)
+  panel=child(h,219)
+  box=rect(panel)
+  assert frame.left<=box.left<box.right<=frame.right and frame.top<=box.top<box.bottom<=frame.bottom,(app,'palette bounds')
+  post(child(panel,221),256,27,0)
+  wait(lambda:not visible(panel),'dismiss after resize')
+
 def check(out,folder,desk):
  actual=c.create_unicode_buffer(256);n=w.DWORD()
  hd=ui('GetThreadDesktop',H,w.DWORD)(k.GetCurrentThreadId())
@@ -83,9 +103,24 @@ def check(out,folder,desk):
    table=child(h,30)
    wait(lambda:send(table,4100,0,0)>0,app+' rows')
    time.sleep(.3)
+   check_layout(h,app)
    bar=child(h,211)
    start=rect(bar).top
-   palette(h,'larger')
+   click(h,204)
+   panel=child(h,219)
+   query=child(panel,221)
+   choices=child(panel,222)
+   write(query,'unknown-command-xyz')
+   assert send(choices,0x18b,0,0)==0
+   post(query,256,13,0)
+   time.sleep(.1)
+   assert visible(query),'empty Enter closed palette'
+   for phrase in ['reload','shortcuts','find','expand details']:
+    write(query,phrase)
+    assert send(choices,0x18b,0,0)==1,(app,phrase)
+   post(query,256,27,0)
+   wait(lambda:not visible(query),'dismiss')
+   palette(h,'expand details')
    wait(lambda:rect(bar).top<start,app+' inspector')
    palette(h,'reset inspector')
    wait(lambda:rect(bar).top==start,'reset')

@@ -135,6 +135,14 @@ def demo(click, field, tree, drag):
     click(123)
     assert field(21) == "2 of 7 profiles"
     click(120)
+    field(101, "db8   SSH")
+    assert field(21) == "1 of 7 profiles"
+    assert ui.PostMessageW(c.c_void_p(click.control(101)), 256, 27, 0)
+    for _ in range(50):
+        if not field(101):
+            break
+        time.sleep(.02)
+    assert field(21) == "7 of 7 profiles"
     field(101, "db8")
     assert field(21) == "1 of 7 profiles" and "Core Gateway" in field(130)
     tree(2)
@@ -155,8 +163,79 @@ def demo(click, field, tree, drag):
     assert field(22) == "Choose a profile"
 
 
+def compact_editor(click, profile=False):
+    # Match the app's per-monitor coordinates even under a DPI-unaware Python host.
+    awareness = ui.SetThreadDpiAwarenessContext
+    awareness.argtypes = [w.HANDLE]
+    awareness.restype = w.HANDLE
+    previous = awareness(-4)
+    assert previous
+    try:
+        check_bounds(click, profile)
+    finally:
+        awareness(previous)
+
+
+def check_bounds(click, profile):
+    h = w.HWND(click.parent)
+    ui.GetDpiForWindow.argtypes = [w.HWND]
+    dpi = ui.GetDpiForWindow(h)
+    assert dpi
+    assert ui.SetWindowPos(h, None, 0, 0, round(900 * dpi / 96),
+                           round(620 * dpi / 96), 0x16)  # keep position, Z order and activation
+
+    def bounds(i):
+        rect = w.RECT()
+        assert ui.GetWindowRect(w.HWND(click.control(i)), c.byref(rect))
+        assert rect.bottom > rect.top and rect.right > rect.left
+        return rect
+
+    window = w.RECT()
+    assert ui.GetWindowRect(h, c.byref(window))
+    assert window.bottom - window.top <= round(620 * dpi / 96) + 1
+    if profile:
+        assert bounds(111).bottom <= bounds(5).top
+        assert bounds(112).right <= bounds(176).left
+        assert bounds(176).bottom <= bounds(6).top
+        assert bounds(113).bottom <= bounds(8).top
+        assert bounds(115).bottom <= bounds(23).top
+    else:
+        assert bounds(26).bottom <= bounds(5).top
+        assert bounds(112).bottom <= bounds(23).top
+    assert bounds(23).bottom <= bounds(105).top
+    assert bounds(105).bottom <= bounds(20).top
+
+
+def cancel_picker(click, field):
+    class ThreadInfo(c.Structure):
+        _fields_ = [("size", w.DWORD), ("flags", w.DWORD),
+                    ("windows", w.HWND * 6), ("caret", w.RECT)]
+
+    info = ThreadInfo()
+    info.size = c.sizeof(info)
+    h = w.HWND(click.parent)
+    thread = ui.GetWindowThreadProcessId(h, None)
+    assert thread and "F4" in field(176)
+    assert ui.PostMessageW(w.HWND(click.control(112)), 0x100, 0x73, 0)  # F4
+    for _ in range(100):
+        if ui.GetGUIThreadInfo(thread, c.byref(info)) and info.flags & 4:  # GUI_INMENUMODE
+            break
+        time.sleep(.02)
+    else:
+        raise AssertionError("Folder menu did not open")
+    send(h, 0x1F)  # WM_CANCELMODE
+    for _ in range(100):
+        if ui.GetGUIThreadInfo(thread, c.byref(info)) and not info.flags & 4:
+            break
+        time.sleep(.02)
+    else:
+        raise AssertionError("Folder menu did not close")
+    assert field(112) == "Sites/North"
+
+
 def groups(click, field, tree, drag):
     click(175)
+    compact_editor(click)
     field(112, "Lab//invalid")
     click(105)
     assert "levels" in field(20)
@@ -165,6 +244,8 @@ def groups(click, field, tree, drag):
     assert tree() == 2 and "created" in field(20)
     click(103)
     assert field(112) == "Sites/North"
+    compact_editor(click, profile=True)
+    cancel_picker(click, field)
     field(111, "First")
     field(113, "first.example.invalid")
     click(105)

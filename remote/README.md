@@ -16,6 +16,12 @@ Back up your Windows catalogue before saving folders. Older clients may reject t
 
 ![RDP and SSH connections grouped under London before sign-in](../docs/guide/remote-overview.png)
 
+## Find a connection in the development build
+
+Windows search matches every word across the folder, name, protocol, endpoint and production marker. Try **ssh london 22**. The current filter still applies. Press **Ctrl+F** to select the query, **Esc** in search to clear it or **Enter** to focus the tree. This does not connect.
+
+On Mac the saved menu sorts accounts naturally. Adding an entry from the other pane keeps the selected endpoint, even if its position changes.
+
 ## Import a Windows desktop
 
 Choose **Import .rdp** or drop a local .rdp file onto the EXE in File Explorer. Review the host, port, name, folder and production flag. **Save profile** writes the profile. **Cancel** discards it. Import never opens a connection.

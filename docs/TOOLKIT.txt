@@ -11,6 +11,7 @@ Choose a question
 * What happened at that time? Open event-viewer.exe
 
 Press Ctrl+K and type part of a command. Use arrows and Enter or double-click.
+Try reload, find, shortcuts or expand details.
 Esc closes the palette. F1 shows the current viewer's keyboard guide.
 Drag the short divider above details or use the inspector commands.
 
@@ -19,7 +20,7 @@ and proposed search. Decline if you do not trust the destination. Search
 terms are visible to local process inspection. No results are transferred.
 Confirm the time and process identity separately. Windows can reuse PIDs.
 
-Keep the four viewer executables together. The additional snapshot and
+Keep the five viewer executables together. The additional snapshot and
 poc executables are optional CLI tools. See reference for per-tool guides.
 The root manifest covers this folder. Component manifests refer to the
 original individual archives.

@@ -6,7 +6,7 @@ pub fn kind(e: &Entry) -> &'static str {
     }
 }
 pub fn filtered(data: &Catalogue, q: &str, filter: i32) -> Vec<usize> {
-    let q = q.trim().to_ascii_lowercase();
+    let q = q.to_lowercase();
     let mut ids: Vec<_> = data
         .connections
         .iter()
@@ -18,7 +18,11 @@ pub fn filtered(data: &Catalogue, q: &str, filter: i32) -> Vec<usize> {
                 3 => e.production,
                 _ => true,
             };
-            visible && e.summary(false).to_ascii_lowercase().contains(&q)
+            if !visible || q.trim().is_empty() {
+                return visible;
+            }
+            let summary = e.summary(false).to_lowercase();
+            q.split_whitespace().all(|word| summary.contains(word))
         })
         .map(|(i, _)| i)
         .collect();

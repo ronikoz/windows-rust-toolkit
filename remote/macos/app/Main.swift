@@ -101,7 +101,7 @@ final class Pane: NSView {
     let fingerprint = NSTextField()
     private let shortcut = NSTextField(labelWithString: "")
     private let heading = NSTextField(labelWithString: "Connect to a server")
-    private let guidance = NSTextField(labelWithString: "Verify the SHA256 fingerprint independently before connecting.")
+    private let guidance = NSTextField(labelWithString: "Verify the SHA256 fingerprint independently.")
     private let feedback = NSTextField(labelWithString: "")
     private let labels = ["Host", "Port", "Username", "Password", "Host key fingerprint"].map {
         NSTextField(labelWithString: $0)
@@ -122,31 +122,45 @@ final class Pane: NSView {
     private let save = NSButton(title: "Save", target: nil, action: nil)
     private var libraryControls: [NSControl] { [folder, addFolder, saved, save] }
     private var book = ConnectionBook()
+    private var displayed: [SavedEndpoint] = []
     private var group: String { folder.titleOfSelectedItem ?? "General" }
     var libraryChanged: (() -> Void)?
 
     func reloadLibrary() {
         do {
             let current = group
-            let selection = saved.indexOfSelectedItem
+            let index = saved.indexOfSelectedItem - 1
+            let previous = displayed.indices.contains(index) ? displayed[index] : nil
             book = try ConnectionBook.load()
             folder.removeAllItems()
-            folder.addItems(withTitles: book.folders.keys.sorted())
+            folder.addItems(withTitles: book.folders.keys.sorted {
+                $0.localizedStandardCompare($1) == .orderedAscending
+            })
             folder.selectItem(withTitle: current)
-            refreshEndpoints()
-            if selection > 0 && selection < saved.numberOfItems { saved.selectItem(at: selection) }
+            refreshEndpoints(selecting: current == group ? previous : nil)
         } catch {
             update("Library unavailable", issue: "Cannot read saved connections.")
         }
     }
 
-    private func refreshEndpoints() {
+    private func refreshEndpoints(selecting selection: SavedEndpoint? = nil) {
+        // The other pane can insert an earlier row. Keep selection by value.
+        displayed = (book.folders[group] ?? []).sorted {
+            $0.label.localizedStandardCompare($1.label) == .orderedAscending
+        }
         saved.removeAllItems()
         saved.addItem(withTitle: "New connection")
-        for endpoint in book.folders[group] ?? [] {
+        for endpoint in displayed {
             saved.addItem(withTitle: endpoint.label)
+            saved.lastItem?.toolTip = endpoint.label
         }
-        saved.selectItem(at: 0)
+        folder.toolTip = group
+        if let selection, let index = displayed.firstIndex(of: selection) {
+            saved.selectItem(at: index + 1)
+        } else {
+            saved.selectItem(at: 0)
+        }
+        saved.toolTip = saved.titleOfSelectedItem
     }
 
     @objc private func switchGroup() {
@@ -160,7 +174,8 @@ final class Pane: NSView {
         password.stringValue = ""
         fingerprint.stringValue = ""
         let index = saved.indexOfSelectedItem - 1
-        let entries = book.folders[group] ?? []
+        saved.toolTip = saved.titleOfSelectedItem
+        let entries = displayed
         let entry = entries.indices.contains(index) ? entries[index] : nil
         host.stringValue = entry?.host ?? ""
         port.stringValue = String(entry?.port ?? 22)
@@ -174,6 +189,7 @@ final class Pane: NSView {
         alert.messageText = "New connection folder"
         let name = NSTextField(frame: NSRect(x: 0, y: 0, width: 280, height: 24))
         name.placeholderString = "Folder name"
+        name.setAccessibilityLabel("Folder name")
         alert.accessoryView = name
         alert.addButton(withTitle: "Create")
         alert.addButton(withTitle: "Cancel")
@@ -221,8 +237,7 @@ final class Pane: NSView {
                 libraryChanged?()
             }
             book = next
-            refreshEndpoints()
-            if let index = entries.firstIndex(of: entry) { saved.selectItem(at: index + 1) }
+            refreshEndpoints(selecting: entry)
             update("Saved locally")
         } catch { update("Save failed", issue: "Cannot save connection.") }
     }
@@ -256,6 +271,21 @@ final class Pane: NSView {
             && other.user.stringValue == "fixture" && other.password.stringValue.isEmpty
             && other.fingerprint.stringValue.isEmpty && password.stringValue == "secret-marker"
             && process == nil && other.process == nil
+        user.stringValue = "alpha"
+        saveEndpoint()
+        guard saved.indexOfSelectedItem == 1, other.saved.indexOfSelectedItem == 2,
+              other.user.stringValue == "fixture", other.host.stringValue == "example.invalid"
+        else { return false }
+        saveEndpoint()
+        guard saved.numberOfItems == 3, other.saved.indexOfSelectedItem == 2 else { return false }
+        other.saved.selectItem(at: 1)
+        other.selectEndpoint()
+        guard other.user.stringValue == "alpha", other.saved.toolTip == other.saved.titleOfSelectedItem
+        else { return false }
+        other.saved.selectItem(at: 0)
+        other.selectEndpoint()
+        guard other.host.stringValue.isEmpty, other.user.stringValue.isEmpty,
+              other.port.stringValue == "22" else { return false }
         for pane in [self, other] {
             pane.folder.selectItem(withTitle: "General")
             pane.switchGroup()
@@ -335,11 +365,19 @@ final class Pane: NSView {
         }
         folder.setAccessibilityLabel("\(name) Folder")
         saved.setAccessibilityLabel("\(name) Saved connection")
+        addFolder.setAccessibilityLabel("\(name) Create folder")
+        save.setAccessibilityLabel("\(name) Save connection")
+        saved.setAccessibilityHelp("Loads host, port and username. Clears password and fingerprint.")
+        folder.setAccessibilityHelp("Changing folders resets the login form.")
+        shortcut.setAccessibilityLabel("Focus \(name) with Command \(key)")
+        status.lineBreakMode = .byTruncatingTail
+        feedback.lineBreakMode = .byTruncatingTail
         folder.action = #selector(switchGroup)
         saved.action = #selector(selectEndpoint)
         addFolder.action = #selector(promptFolder)
         save.action = #selector(saveEndpoint)
         save.toolTip = "Save only the host, port and username in this folder"
+        save.setAccessibilityHelp(save.toolTip)
         reloadLibrary()
     }
 
@@ -352,11 +390,25 @@ final class Pane: NSView {
         let editing = !live && responder != nil && fields.contains {
             responder === $0 || responder === $0.currentEditor()
         }
-        let active = window?.isKeyWindow == true && (typing || editing || responder === action)
+        let browsing = libraryControls.contains { responder === $0 }
+        let active = window?.isKeyWindow == true && (typing || editing || browsing || responder === action)
         layer?.borderColor = active ? accent.cgColor : NSColor(white: 0.23, alpha: 1).cgColor
         layer?.borderWidth = active ? 2 : 1
         shortcut.textColor = active ? accent : .secondaryLabelColor
-        if live { status.stringValue = active && typing ? "●  Live · Keyboard active" : "●  Live" }
+        if live { status.stringValue = active && typing ? "●  Live · Input" : "●  Live" }
+    }
+
+    func testLayout() -> Bool {
+        let controls: [NSView] = [title, shortcut, status, action, folder, addFolder, saved, save,
+                                  heading, guidance, feedback, destination, viewport]
+        let visible = (controls + fields + labels).filter { !$0.isHidden }
+        for (index, view) in visible.enumerated() {
+            guard !view.frame.isEmpty, bounds.contains(view.frame),
+                  !visible.dropFirst(index + 1).contains(where: { view.frame.intersects($0.frame) })
+            else { return false }
+        }
+        return action.accessibilityLabel() == "\(title.stringValue) \(action.title)"
+            && libraryControls.allSatisfy { $0.accessibilityLabel()?.hasPrefix(title.stringValue) == true }
     }
 
     override func layout() {
@@ -364,33 +416,39 @@ final class Pane: NSView {
         let w = bounds.width - 32
         title.frame = NSRect(x: 18, y: 16, width: 84, height: 22)
         shortcut.frame = NSRect(x: 104, y: 18, width: 36, height: 18)
-        status.frame = NSRect(x: 142, y: 18, width: max(0, w - 250), height: 20)
+        status.frame = NSRect(x: 142, y: 18, width: max(0, w - (live ? 242 : 142)), height: 20)
         destination.frame = NSRect(x: 18, y: 49, width: max(0, w - 4), height: 22)
 
-        let width = max(0, min(440, w - 32))
+        // AppKit points keep controls at native size on both standard and Retina displays.
+        let width = max(0, min(480, floor(w)))
         let x = floor((bounds.width - width) / 2)
-        let row = viewport.isHidden ? max(62, floor((bounds.height - 374) / 2)) : 54
-        heading.frame = NSRect(x: x, y: row, width: width, height: 30)
-        folder.frame = NSRect(x: x - 2, y: row + 38, width: 106, height: 26)
-        addFolder.frame = NSRect(x: x + 104, y: row + 38, width: 74, height: 26)
-        saved.frame = NSRect(x: x + 180, y: row + 38, width: max(0, width - 240), height: 26)
-        save.frame = NSRect(x: x + width - 58, y: row + 38, width: 62, height: 26)
-        let y = row + 42
+        let compact = bounds.height < 570 || !viewport.isHidden
+        let gap: CGFloat = compact ? 56 : 66
+        let row: CGFloat = viewport.isHidden ? max(46, floor((bounds.height - 380) / 2)) : 46
+        heading.frame = NSRect(x: x, y: row, width: width, height: 28)
+        // Separate rows leave room for long account and server names in either pane.
+        let pickerWidth = max(0, width - 88)
+        folder.frame = NSRect(x: x, y: row + 32, width: pickerWidth, height: 26)
+        addFolder.frame = NSRect(x: x + pickerWidth + 6, y: row + 32, width: 82, height: 26)
+        saved.frame = folder.frame.offsetBy(dx: 0, dy: 30)
+        save.frame = addFolder.frame.offsetBy(dx: 0, dy: 30)
+        let y = row + 112
         let half = floor((width - 14) / 2)
-        host.frame = NSRect(x: x, y: y + 66, width: max(0, width - 94), height: 28)
-        port.frame = NSRect(x: x + width - 80, y: y + 66, width: 80, height: 28)
-        user.frame = NSRect(x: x, y: y + 134, width: max(0, half), height: 28)
+        host.frame = NSRect(x: x, y: y, width: max(0, width - 94), height: 28)
+        port.frame = NSRect(x: x + width - 80, y: y, width: 80, height: 28)
+        user.frame = NSRect(x: x, y: y + gap, width: max(0, half), height: 28)
         password.frame = user.frame.offsetBy(dx: half + 14, dy: 0)
-        fingerprint.frame = NSRect(x: x, y: y + 202, width: width, height: 28)
+        fingerprint.frame = NSRect(x: x, y: y + 2 * gap, width: width, height: 28)
         for (label, field) in zip(labels, fields) {
             label.frame = NSRect(x: field.frame.minX, y: field.frame.minY - 21, width: field.frame.width, height: 18)
         }
-        guidance.frame = NSRect(x: x, y: y + 236, width: width, height: 20)
-        feedback.frame = NSRect(x: x, y: y + 278, width: max(0, width - 120), height: 22)
+        let footer = fingerprint.frame.maxY + 4
+        guidance.frame = NSRect(x: x, y: footer, width: width, height: 18)
+        feedback.frame = NSRect(x: x, y: footer + 21, width: width, height: 20)
         action.frame = live ? NSRect(x: w - 96, y: 10, width: 116, height: 32)
-                            : NSRect(x: x + width - 110, y: y + 270, width: 116, height: 34)
+                            : NSRect(x: x + width - 116, y: footer + 42, width: 116, height: 34)
         guard !viewport.isHidden else { return }
-        let top: CGFloat = live ? 80 : y + 322
+        let top: CGFloat = live ? 80 : action.frame.maxY + 8
         viewport.frame = NSRect(x: 16, y: top, width: max(0, w), height: max(0, bounds.height - top - 16))
         let size = max(13, min(18, (w - 26) / 49, (viewport.bounds.height - 34) / 33))
         let area = NSSize(width: max(w, 50 * size + 26), height: max(viewport.bounds.height, 34 * size + 34))
@@ -408,6 +466,8 @@ final class Pane: NSView {
         highlight()
         status.textColor = live ? accent : .secondaryLabelColor
         action.title = process == nil ? "Connect" : "Disconnect"
+        action.setAccessibilityLabel("\(title.stringValue) \(action.title)")
+        feedback.toolTip = issue.isEmpty ? nil : issue
         action.isEnabled = !closing
         for field in fields { field.isEnabled = process == nil; field.isHidden = live }
         for control in libraryControls { control.isHidden = live; control.isEnabled = process == nil }
@@ -415,6 +475,12 @@ final class Pane: NSView {
         destination.stringValue = host.stringValue == "Loopback" && CommandLine.arguments.contains("--self-test") ? "fixture @ localhost   /   Echo server" : "\(user.stringValue)@\(host.stringValue) : \(port.stringValue)"
         destination.toolTip = destination.stringValue
         needsLayout = true
+        if !issue.isEmpty, let window {
+            NSAccessibility.post(element: window, notification: .announcementRequested, userInfo: [
+                .announcement: "\(title.stringValue) \(issue)",
+                .priority: NSAccessibilityPriorityLevel.high.rawValue
+            ])
+        }
     }
 
     @objc func toggle() {
@@ -535,7 +601,7 @@ final class Controller: NSObject, NSApplicationDelegate {
         window.title = "Remote Manager   ·   SSH   /   80 × 24   ·   Made by Ron Kozach"
         window.appearance = NSAppearance(named: .darkAqua)
         window.backgroundColor = NSColor(white: 0.085, alpha: 1)
-        window.contentMinSize = NSSize(width: 1020, height: 550)
+        window.contentMinSize = NSSize(width: 840, height: 500)
         window.isReleasedWhenClosed = false
         let root = window.contentView!
         for pane in [left, right] {
@@ -586,6 +652,11 @@ final class Controller: NSObject, NSApplicationDelegate {
             _exit(1)
         }
         capture("login.png")
+        let originalSize = root.bounds.size
+        window.setContentSize(window.contentMinSize)
+        capture("compact-login.png")
+        guard left.testLayout(), right.testLayout() else { fail("compact login layout or accessibility") }
+        window.setContentSize(originalSize)
         do {
             guard try left.testLibrary(with: right) else { fail("saved connection grouping or selection") }
             print("PASS: isolated folder, save, reload and selection")
@@ -647,9 +718,14 @@ final class Controller: NSObject, NSApplicationDelegate {
             guard left.live && right.live, left.terminal.string.contains("LEFT42"),
                   right.terminal.string.contains("RIGHT73") else { return }
             capture()
+            window.setContentSize(window.contentMinSize)
+            capture("compact-split.png")
+            guard left.testLayout(), right.testLayout() else { fail("compact terminal layout or accessibility") }
             left.action.performClick(nil)
         case 2:
             guard left.cleanExit && right.live else { return }
+            window.contentView?.layoutSubtreeIfNeeded()
+            guard left.testLayout(), right.testLayout() else { fail("compact closed and live layout") }
             if right.terminal.string.contains("ALIVE") { fail("prior echo") }
             typeMarker("ALIVE", into: right)
         case 3:

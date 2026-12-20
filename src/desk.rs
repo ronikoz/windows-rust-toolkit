@@ -34,6 +34,7 @@ const COMMANDS: [&str; 11] = [
     "Keyboard help     F1",
 ];
 thread_local! {
+ static PALETTE_FONT:Cell<(i32, HFONT)>=const{Cell::new((0, null_mut()))};
  static APP:Cell<usize>=const{Cell::new(0)};
  static SHADE:Cell<bool>=const{Cell::new(false)};
  static HEIGHT:Cell<i32>=const{Cell::new(0)};
@@ -178,7 +179,7 @@ unsafe extern "system" fn bar(h: HWND, m: u32, w: usize, l: isize) -> isize {
             SetDCBrushColor(
                 dc,
                 if SHADE.get() {
-                    0x171310
+                    0x221710
                 } else {
                     GetSysColor(COLOR_BTNFACE)
                 },
@@ -192,7 +193,7 @@ unsafe extern "system" fn bar(h: HWND, m: u32, w: usize, l: isize) -> isize {
             SetDCBrushColor(
                 dc,
                 if SHADE.get() {
-                    0xc1e069
+                    0xbdd655
                 } else {
                     GetSysColor(COLOR_BTNTEXT)
                 },
@@ -295,12 +296,7 @@ unsafe fn setup(h: HWND) {
     );
     ShowWindow(panel, SW_HIDE);
     for (id, class, name, style) in [
-        (
-            220,
-            "STATIC",
-            "   COMMANDS       /       Enter to run     •     Esc to close",
-            0x200, /* SS_CENTERIMAGE */
-        ),
+        (220, "STATIC", "", 0x200 /* SS_CENTERIMAGE */),
         (221, "EDIT", "", ES_AUTOHSCROLL as u32 | WS_BORDER),
         (
             222,
@@ -309,13 +305,7 @@ unsafe fn setup(h: HWND) {
             LBS_NOTIFY as u32 | LBS_NOINTEGRALHEIGHT as u32 | WS_BORDER | WS_VSCROLL,
         ),
     ] {
-        let rect = match id {
-            220 => [12, 6, 494, 36],
-            221 => [12, 44, 494, 32],
-            _ => [12, 86, 494, 216],
-        };
-        let c = child(panel, id, class, name, style, rect);
-        SendMessageW(c, WM_SETFONT, FONTS.get()[0] as usize, 1);
+        child(panel, id, class, name, style, [0; 4]);
     }
     SendMessageW(
         GetDlgItem(GetDlgItem(h, PANEL), INPUT),
@@ -327,22 +317,95 @@ unsafe fn setup(h: HWND) {
 unsafe fn position(h: HWND) {
     let mut r = zeroed();
     GetClientRect(h, &mut r);
+    let slot = ((r.bottom - 16) / 6).clamp(1, 70);
+    let gap = (slot / 10).min(6);
     for i in 0..6 {
         let y = if i < 4 {
-            14 + i * 70
+            8 + i * slot
         } else {
-            r.bottom - 148 + (i - 4) * 69
+            r.bottom - 8 - (6 - i) * slot
         };
-        MoveWindow(GetDlgItem(h, 200 + i), 4, y, RAIL - 8, 64, 1);
+        MoveWindow(GetDlgItem(h, 200 + i), 4, y, RAIL - 8, slot - gap, 1);
     }
+
+    let panel = GetDlgItem(h, PANEL);
+    let dc = GetDC(h);
+    let dpi = GetDeviceCaps(dc, LOGPIXELSY as i32).max(96);
+    ReleaseDC(h, dc);
+    // Keep room for the longest action and at least one result on compact desktops.
+    let scale = dpi.min(r.right / 3).min(r.bottom / 2).max(96);
+    let px = |v: i32| (v * scale + 48) / 96;
+    let width = px(520).min((r.right - 12).max(1));
+    let height = px(316).min((r.bottom - 12).max(1));
     SetWindowPos(
-        GetDlgItem(h, PANEL),
+        panel,
         HWND_TOP,
-        (r.right - 520) / 2,
-        50,
-        520,
-        316,
+        (r.right - width) / 2,
+        px(50).min((r.bottom - height) / 2),
+        width,
+        height,
         SWP_NOACTIVATE,
+    );
+    let size = px(14);
+    if PALETTE_FONT.get().0 != size {
+        let font = CreateFontW(
+            -size,
+            0,
+            0,
+            0,
+            500,
+            0,
+            0,
+            0,
+            DEFAULT_CHARSET as u32,
+            0,
+            0,
+            CLEARTYPE_QUALITY as u32,
+            0,
+            wide("Segoe UI").as_ptr(),
+        );
+        if !font.is_null() {
+            let (_, old) = PALETTE_FONT.replace((size, font));
+            for id in 220..=222 {
+                SendMessageW(GetDlgItem(panel, id), WM_SETFONT, font as usize, 1);
+            }
+            if !old.is_null() {
+                DeleteObject(old);
+            }
+        }
+    }
+    GetClientRect(panel, &mut r);
+    let pad = px(10).min(r.bottom / 16);
+    let inner = (r.right - 2 * pad).max(1);
+    let head = px(32).min(r.bottom / 4);
+    let edit = px(30).min(r.bottom / 3);
+    let y = head + edit + pad;
+    MoveWindow(GetDlgItem(panel, 220), pad, 0, inner, head, 1);
+    MoveWindow(GetDlgItem(panel, INPUT), pad, head, inner, edit, 1);
+    MoveWindow(
+        GetDlgItem(panel, LIST),
+        pad,
+        y,
+        inner,
+        (r.bottom - y - pad).max(1),
+        1,
+    );
+    caption(panel);
+}
+unsafe fn caption(panel: HWND) {
+    let label = GetDlgItem(panel, 220);
+    let mut rect = zeroed();
+    GetClientRect(label, &mut rect);
+    let compact = rect.right < 27 * PALETTE_FONT.get().0;
+    let empty = SendMessageW(GetDlgItem(panel, LIST), LB_GETCOUNT, 0, 0) == 0;
+    set(
+        label,
+        match (empty, compact) {
+            (true, true) => "No commands found",
+            (true, false) => "No commands found    •    Edit your search or press Esc",
+            (false, true) => "↑ ↓ Select   Enter Run   Esc Close",
+            (false, false) => "COMMANDS    /    ↑ ↓ Select    •    Enter Run    •    Esc Close",
+        },
     );
 }
 unsafe extern "system" fn panel_proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
@@ -355,7 +418,7 @@ unsafe extern "system" fn panel_proc(h: HWND, m: u32, w: usize, l: isize) -> isi
             SetDCBrushColor(
                 dc,
                 if SHADE.get() {
-                    0x29211c
+                    0x332419
                 } else {
                     GetSysColor(COLOR_BTNFACE)
                 },
@@ -366,14 +429,14 @@ unsafe extern "system" fn panel_proc(h: HWND, m: u32, w: usize, l: isize) -> isi
         WM_CTLCOLORSTATIC | WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX if SHADE.get() => {
             let dc = w as HDC;
             let bg = if m == WM_CTLCOLORSTATIC {
-                0x29211c
+                0x332419
             } else {
-                0x171310
+                0x221710
             };
             SetTextColor(
                 dc,
                 if m == WM_CTLCOLORSTATIC {
-                    0xc1e069
+                    0xbdd655
                 } else {
                     0xfbf4ee
                 },
@@ -391,8 +454,8 @@ unsafe fn paint(d: &DRAWITEMSTRUCT) {
     let mut rect = d.rcItem;
     let active = APP.get() == i || d.itemState & ODS_SELECTED != 0;
     let (bg, fg) = match (SHADE.get(), active) {
-        (true, true) => (0x383d15, 0xc1e069),
-        (true, false) => (0x211b17, 0xc7b8ac),
+        (true, true) => (0x403b19, 0xbdd655),
+        (true, false) => (0x2c1e14, 0xd6c2b1),
         (false, true) => (
             GetSysColor(COLOR_HIGHLIGHT),
             GetSysColor(COLOR_HIGHLIGHTTEXT),
@@ -407,7 +470,16 @@ unsafe fn paint(d: &DRAWITEMSTRUCT) {
     let glyph = [
         "\u{e9d9}", "\u{ea18}", "\u{e713}", "\u{e968}", "\u{e721}", "\u{e897}",
     ][i];
-    for (n, t, y) in [(1, glyph, 9), (0, NAMES[i], 36)] {
+    let height = rect.bottom - rect.top;
+    let label_y = if height < 50 {
+        (height - 17) / 2
+    } else {
+        (height + 8) / 2
+    };
+    for (n, t, y) in [(1, glyph, (height - 46) / 2), (0, NAMES[i], label_y)] {
+        if n == 1 && height < 50 {
+            continue;
+        }
         SelectObject(dc, FONTS.get()[n]);
         rect.top = y;
         DrawTextW(
@@ -419,7 +491,12 @@ unsafe fn paint(d: &DRAWITEMSTRUCT) {
         );
     }
     if d.itemState & ODS_FOCUS != 0 {
-        DrawFocusRect(dc, &d.rcItem);
+        let mut ring = d.rcItem;
+        InflateRect(&mut ring, -2, -2);
+        SetDCBrushColor(dc, fg);
+        FrameRect(dc, &ring, GetStockObject(DC_BRUSH));
+        InflateRect(&mut ring, -1, -1);
+        FrameRect(dc, &ring, GetStockObject(DC_BRUSH));
     }
     RestoreDC(dc, saved);
 }
@@ -428,10 +505,25 @@ unsafe fn update(h: HWND) {
     let list = GetDlgItem(GetDlgItem(h, PANEL), LIST);
     SendMessageW(list, LB_RESETCONTENT, 0, 0);
     for (i, name) in COMMANDS.iter().enumerate() {
+        let aliases = match i {
+            0 => "logs",
+            1 => "rules policy",
+            2 => "startup",
+            3 => "ports sockets",
+            4 => "find filter",
+            5 => "reload",
+            6 => "handoff",
+            7 => "expand details",
+            8 => "shrink details",
+            9 => "restore size",
+            10 => "shortcuts",
+            _ => "",
+        };
+        let label = name.to_lowercase();
         if i == APP.get()
             || !q
                 .split_whitespace()
-                .all(|s| name.to_lowercase().contains(s))
+                .all(|s| label.contains(s) || aliases.contains(s))
         {
             continue;
         }
@@ -440,15 +532,7 @@ unsafe fn update(h: HWND) {
             SendMessageW(list, LB_SETITEMDATA, idx as usize, i as isize);
         }
     }
-    let count = SendMessageW(list, LB_GETCOUNT, 0, 0);
-    set(
-        GetDlgItem(GetDlgItem(h, PANEL), 220),
-        if count == 0 {
-            "   No commands found    •    Edit your search or press Esc"
-        } else {
-            "   COMMANDS       /       Enter to run     •     Esc to close"
-        },
-    );
+    caption(GetDlgItem(h, PANEL));
     SendMessageW(list, LB_SETCURSEL, 0, 0);
 }
 unsafe fn close(h: HWND) {
@@ -519,6 +603,23 @@ pub unsafe fn key(h: HWND, msg: &MSG) -> bool {
         return true;
     }
     if !open {
+        let id = GetDlgCtrlID(msg.hwnd);
+        if (200..=205).contains(&id) && GetParent(msg.hwnd) == h {
+            match msg.wParam as u16 {
+                VK_UP | VK_DOWN => {
+                    let delta = if msg.wParam == VK_UP as usize { -1 } else { 1 };
+                    SetFocus(GetDlgItem(h, 200 + (id - 200 + delta).rem_euclid(6)));
+                    return true;
+                }
+                VK_RETURN => {
+                    if msg.lParam & (1 << 30) == 0 {
+                        SendMessageW(msg.hwnd, BM_CLICK, 0, 0);
+                    }
+                    return true;
+                }
+                _ => {}
+            }
+        }
         return false;
     }
     if msg.wParam == VK_F1 as usize
@@ -607,6 +708,10 @@ pub unsafe fn handle(
             return Some(0);
         }
         WM_NCDESTROY => {
+            let (_, font) = PALETTE_FONT.replace((0, null_mut()));
+            if !font.is_null() {
+                DeleteObject(font);
+            }
             for f in FONTS.replace([null_mut(); 2]) {
                 if !f.is_null() {
                     DeleteObject(f);

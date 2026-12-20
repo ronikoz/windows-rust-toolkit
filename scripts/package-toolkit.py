@@ -51,6 +51,8 @@ def main():
                 if name == "SHA256SUMS.txt":
                     continue
                 if name in expected:
+                    if name.endswith("-viewer.exe") and b"gdiScaling" not in data:
+                        raise ValueError(f"Missing GDI scaling manifest in {name}")
                     files[name] = data
                 elif name in ("LICENSE-MIT", "LICENSE-APACHE") or name.startswith("notices/"):
                     if files.setdefault(name, data) != data:

@@ -316,41 +316,49 @@ unsafe fn layout(h: HWND) {
     place(CONNECT, x + full - 157, b - 98, 157, 36);
 
     let full = full.min(690);
+    let compact = b < 640;
+    let top = if compact { 76 } else { 108 };
+    let stride = if compact { 61 } else { 71 };
+    let name = top + if compact { 41 } else { 53 };
+    let folder = name + stride;
+    let host = folder + stride;
+    let options = host + stride + if compact { 0 } else { 3 };
     let login = GetWindowLongW(GetDlgItem(h, 165), GWL_STYLE) as u32 & WS_VISIBLE != 0;
     #[cfg(feature = "embedded")]
     {
         for k in 0..3 {
-            place(166 + k, x, 243 + k * 79, full, 22);
-            place(162 + k, x, 267 + k * 79, full, 34);
+            place(166 + k, x, top + 135 + k * 74, full, 22);
+            place(162 + k, x, top + 159 + k * 74, full, 34);
         }
         place(165, x, b - 103, 141, 36);
     }
-    place(DETAIL, x, 108, full - 138, 36);
-    place(ENV, x + full - 130, 115, 130, 25);
-    place(4, x, 161, full, 20);
-    place(NAME, x, 185, full, 32);
-    place(5, x, 232, full, 20);
-    place(FOLDER, x, 256, full - 119, 32);
-    place(CHOOSE_FOLDER, x + full - 107, 256, 107, 32);
-    place(6, x, 303, full - 119, 20);
-    place(HOST, x, 327, full - 119, 32);
-    place(7, x + full - 107, 303, 107, 20);
-    place(PORT, x + full - 107, 327, 107, 32);
+    place(DETAIL, x, top, full - 138, 36);
+    place(ENV, x + full - 130, top + 7, 130, 25);
+    place(4, x, name, full, 20);
+    place(NAME, x, name + 24, full, 32);
+    place(5, x, folder, full, 20);
+    place(FOLDER, x, folder + 24, full - 119, 32);
+    place(CHOOSE_FOLDER, x + full - 107, folder + 24, 107, 32);
+    place(6, x, host, full - 119, 20);
+    place(HOST, x, host + 24, full - 119, 32);
+    place(7, x + full - 107, host, 107, 20);
+    place(PORT, x + full - 107, host + 24, 107, 32);
     let half = (full - 14) / 2;
-    place(8, x, 377, half, 20);
-    place(PROTOCOL, x, 401, half, 35);
-    place(9, x + half + 14, 377, half, 20);
-    place(PROD, x + half + 14, 401, half, 35);
-    place(GUIDE, x, 154, full, 42);
+    place(8, x, options, half, 20);
+    place(PROTOCOL, x, options + 24, half, 35);
+    place(9, x + half + 14, options, half, 20);
+    place(PROD, x + half + 14, options + 24, half, 35);
+    place(GUIDE, x, top + 46, full, 42);
     let cards = full.min(690);
     for (i, id) in [NEW_RDP, NEW_SSH, FROM_FILE].into_iter().enumerate() {
         place(id, x, 208 + i as i32 * 80, cards, 70);
     }
     place(RESET_SEARCH, 18, 280, SIDE - 36, 36);
     if login {
-        place(POLICY, x, 160, full, 80);
+        place(POLICY, x, top + 52, full, 80);
     } else {
-        place(POLICY, x, 453, full, b - 558);
+        let y = options + 76;
+        place(POLICY, x, y, full, (b - 105 - y).max(0));
     }
     let show_edit = !split || full >= 650;
     EnableWindow(GetDlgItem(h, EDIT), show_edit as i32);
@@ -437,7 +445,7 @@ impl App {
         );
         button(ADD, "New profile")?;
         button(NEW_FOLDER, "+   New folder")?;
-        button(CHOOSE_FOLDER, "Choose…")?;
+        button(CHOOSE_FOLDER, "Choose F4")?;
         button(IMPORT, "Import .rdp")?;
         #[cfg(feature = "embedded")]
         {
@@ -940,7 +948,7 @@ impl App {
             wide(default).as_ptr() as isize,
         );
         let tip = if editing {
-            format!("Click protocol or environment to switch. Blank port uses {default}.")
+            format!("Use Space on protocol or environment to switch. Blank port uses {default}.")
         } else if ssh {
             "SSH terminal profile. No session is running.".into()
         } else {
@@ -1353,12 +1361,22 @@ kind(e),e.folder,e.name,e.endpoint());
             }
             CHOOSE_FOLDER if matches!(self.page, Page::New | Page::Edit) => {
                 let paths = self.data.folder_paths();
+                if paths.is_empty() {
+                    return Ok(());
+                }
+                let current = field(FOLDER);
                 let menu = CreatePopupMenu();
                 if menu.is_null() {
                     return Err("Folder picker unavailable. Enter the folder path directly.");
                 }
                 for (i, path) in paths.iter().enumerate() {
-                    if AppendMenuW(menu, MF_STRING, i + 1, wide(path).as_ptr()) == 0 {
+                    let flags = if path.eq_ignore_ascii_case(current.trim()) {
+                        MF_STRING | MF_CHECKED
+                    } else {
+                        MF_STRING
+                    };
+                    let label = wide(&path.replace('&', "&&"));
+                    if AppendMenuW(menu, flags, i + 1, label.as_ptr()) == 0 {
                         DestroyMenu(menu);
                         return Err("Cannot display all folders. Enter the folder path directly.");
                     }
@@ -1375,6 +1393,7 @@ kind(e),e.folder,e.name,e.endpoint());
                     null(),
                 );
                 DestroyMenu(menu);
+                SetFocus(GetDlgItem(h, FOLDER));
                 if chosen > 0 {
                     if let Some(path) = paths.get(chosen as usize - 1) {
                         put(h, FOLDER, path);
@@ -1567,7 +1586,7 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
             let m = &mut *(l as *mut MINMAXINFO);
             m.ptMinTrackSize = POINT {
                 x: scale(h, 900),
-                y: scale(h, 690),
+                y: scale(h, 620),
             };
             0
         }
@@ -1813,7 +1832,19 @@ unsafe fn run() -> Result<(), &'static str> {
                 (VK_I, true) => IMPORT,
                 (VK_F6, false) => SECOND,
                 (VK_S, true) => SAVE,
+                (VK_F4, false) if msg.hwnd == GetDlgItem(h, FOLDER) => CHOOSE_FOLDER,
                 (VK_F5, false) => RELOAD,
+                (VK_ESCAPE, false) if msg.hwnd == GetDlgItem(h, SEARCH) => {
+                    put(h, SEARCH, "");
+                    continue;
+                }
+                (VK_RETURN, false) if msg.hwnd == GetDlgItem(h, SEARCH) => {
+                    let list = GetDlgItem(h, LIST);
+                    if SendMessageW(list, LB_GETCOUNT, 0, 0) > 0 {
+                        SetFocus(list);
+                    }
+                    continue;
+                }
                 (VK_ESCAPE, false) => CANCEL,
                 (VK_RETURN, false) if msg.hwnd == GetDlgItem(h, LIST) => LIST,
                 _ => 0,
@@ -1874,6 +1905,10 @@ mod tests {
         assert_eq!(filtered(&c, "", 0), vec![1, 0]);
         assert_eq!(filtered(&c, "3389", 3), vec![0]);
         assert_eq!(filtered(&c, "LaB", 2), vec![1]);
+        assert_eq!(filtered(&c, "db8  LAB ssh", 0), vec![1]);
+        assert_eq!(filtered(&c, "3389 production desktop", 1), vec![0]);
+        assert!(filtered(&c, "console windows", 0).is_empty());
+        assert!(filtered(&c, "ssh lab", 1).is_empty());
         assert!(filtered(&c, "db8", 1).is_empty());
     }
 
