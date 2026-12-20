@@ -1,6 +1,6 @@
 # Remote Manager
 
-**Alpha 3 · Made by Ron Kozach** · [Windows x64](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-rc.3/Remote-Manager-v0.1.0-alpha.3-windows-x64-unsigned.zip) · [Apple Silicon](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-rc.3/Remote-Manager-v0.1.0-alpha.3-macos-arm64.zip) · [SHA-256](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-rc.3/SHA256SUMS.txt)
+**Alpha 4 · Made by Ron Kozach** · [Windows x64](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-rc.4/Remote-Manager-v0.1.0-alpha.4-windows-x64-unsigned.zip) · [Apple Silicon](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-rc.4/Remote-Manager-v0.1.0-alpha.4-macos-arm64.zip) · [SHA-256](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-rc.4/SHA256SUMS.txt)
 
 Use only in an authorized lab. Extract the unsigned Windows archive and run `remote-workspace.exe` as a standard user. On Mac follow the [AppKit guide](../docs/REMOTE-MANAGER-MACOS.md). Desktop login on a separate Windows Server and physical peripheral testing remain open.
 
@@ -9,14 +9,14 @@ Back up your Windows catalogue before saving folders. Older clients may reject t
 ### Group connections on Windows
 
 1. Choose **New folder** or press **Ctrl+Shift+N**. Enter `Sites/London` to create a nested group. Press **Create folder**. Empty folders persist after restart.
-2. Select the folder and choose **New profile**. Enter a name, protocol and destination, then save with **Ctrl+S**. Use **Choose** to select an existing folder in the editor.
+2. Select the folder and choose **New profile**. Enter a name, protocol and destination, then save with **Ctrl+S**. Press **F4** in the editor to pick a folder. A check mark identifies the current folder. **Esc** closes the picker without moving the connection.
 3. Drag a disconnected profile onto another folder and review the move, or change **Folder** in **Edit profile**. Only the local catalogue changes. No session starts automatically.
 
 ![Creating the Sites/London folder](../docs/guide/remote-folder.png)
 
 ![RDP and SSH connections grouped under London before sign-in](../docs/guide/remote-overview.png)
 
-## Find a connection in the development build
+## Find a connection
 
 Windows search matches every word across the folder, name, protocol, endpoint and production marker. Try **ssh london 22**. The current filter still applies. Press **Ctrl+F** to select the query, **Esc** in search to clear it or **Enter** to focus the tree. This does not connect.
 

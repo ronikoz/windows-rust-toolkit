@@ -1,5 +1,15 @@
 # Implementation status
 
+## RC4 and Remote Manager Alpha 4 · 2026-12-20
+
+[Release source](https://github.com/ronikoz/windows-rust-toolkit/commit/c406d7154d293a691f74028079124b5ca2c5e82e) · [Windows verification](https://github.com/ronikoz/windows-rust-toolkit/actions/runs/undefined) · [Native Apple Silicon](https://github.com/ronikoz/windows-rust-toolkit/actions/runs/undefined)
+
+- Windows viewer tests verify the GDI scaling context, named navigation buttons, palette bounds, filtering, no-match behavior and divider resizing. The harness requests 960 × 680 and 1280 × 800 windows and restores the original size. A reused local Resource Viewer executable lacked the scaling manifest. An isolated build passed. Packaging checks for the marker before bundling.
+- Windows Remote Manager checks include a 620 logical pixel editor height, F4 menu cancellation, multi-word filters, folder persistence, split input ownership and two loopback SSH sessions.
+- The AppKit test checks compact form and terminal bounds, accessibility labels, selection after reordering and independent SSH echo sessions. The five administration viewers target Windows only.
+- Extracted Windows packages passed the viewer and Remote Manager GUI checks. Event details, severity counts and five live IDs matched Get-WinEvent. All 347 visible services matched. Network comparison found zero missing keys among 1,707 stable endpoints and confirmed 22 additional keys with netstat. Firewall filtering, ticket and refresh passed. Resource returned two populated samples. Counts reflect this host and interval.
+- These are automated checks. Physical monitor transitions at 125%, 150% and 200%, screen-reader speech, real shell testing, successful RDP sign-in and peripheral testing remain open. Keep earlier verified archives and back up saved catalogues before upgrading.
+
 ## RC3 and Remote Manager Alpha 3 · 2026-12-19
 
 Release source [e07c530](https://github.com/ronikoz/windows-rust-toolkit/commit/e07c5304711b131e8c3cd353567a2499a0db8cd0). [Windows CI](https://github.com/ronikoz/windows-rust-toolkit/actions/runs/50535655151) and [Apple Silicon CI](https://github.com/ronikoz/windows-rust-toolkit/actions/runs/50535655172) passed. Use [versioned downloads](../README.md#download-for-windows-x64) for evaluation.

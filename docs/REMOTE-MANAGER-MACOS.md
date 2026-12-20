@@ -2,7 +2,7 @@
 
 ## Try the SSH preview
 
-[Download Alpha 3 for Apple Silicon](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-rc.3/Remote-Manager-v0.1.0-alpha.3-macos-arm64.zip). Extract the ZIP and open Remote Manager.app. The build uses ad hoc signing without Developer ID or notarization. Keep Gatekeeper enabled. If launch is blocked, build locally under your organization’s policy.
+[Download Alpha 4 for Apple Silicon](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-rc.4/Remote-Manager-v0.1.0-alpha.4-macos-arm64.zip). Extract the ZIP and open Remote Manager.app. The build uses ad hoc signing without Developer ID or notarization. Keep Gatekeeper enabled. If launch is blocked, build locally under your organization’s policy.
 
 Choose **+ Folder** to create a group. Enter a host, port and username and choose **Save**. Both panes use the same library at `~/Library/Application Support/Remote Manager/connections.json`. Switching endpoints clears credentials and the fingerprint. Verify each endpoint independently.
 
@@ -16,6 +16,12 @@ Choose **+ Folder** to create a group. Enter a host, port and username and choos
 4. Disconnect one pane and verify the other is still responsive. Disconnect both before closing the window.
 
 The app sends keystrokes to real systems. The test servers only echo bytes. Use test systems and keep secrets out of screenshots. Passwords pass through a secure input field and process memory. They are sent to the worker through a pipe and are absent from process arguments and profiles. Full memory erasure is unverified.
+
+## Working in a smaller window
+
+The minimum content size is 840 × 500 points. Hover over a long account name to read its destination. Use Command-1 and Command-2 to switch panes. Verify the active side before typing. Each pane has separate accessibility labels for saving a connection and creating a group.
+
+![Two SSH echo sessions at minimum window size](guide/remote-compact-split.png)
 
 ## Build locally
 

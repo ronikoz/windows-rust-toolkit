@@ -7,7 +7,7 @@ The walkthroughs use fictional data.
 ## Follow a finding across viewers
 
 1. Select a row. The details pane shows the evidence behind it. Drag the divider to make more room. Status text stays visible alongside color cues.
-2. Press **Ctrl+K** or use the left rail. Type part of an action, use the arrow keys and press **Enter**. **Esc** closes the menu. In the development build, try **reload**, **find**, **shortcuts** or **expand details**. Enter leaves the palette open when nothing matches. Search for **inspector** to adjust or reset its size without a mouse.
+2. Press **Ctrl+K** or use the left rail. Type part of an action, use the arrow keys and press **Enter**. **Esc** closes the menu. Try **reload**, **find**, **shortcuts** or **expand details**. Enter leaves the palette open when nothing matches. Search for **inspector** to adjust or reset its size without a mouse.
 
 ![Network Viewer command menu with actions and shortcuts](guide/palette.png)
 
