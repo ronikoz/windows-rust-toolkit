@@ -1,0 +1,302 @@
+use ironrdp_connector as c;
+use std::{
+    net::TcpStream,
+    os::windows::io::AsRawSocket,
+    time::{Duration, Instant},
+};
+use windows_sys::Win32::Networking::WinSock::{TCP_INFO_v0, WSAIoctl, SIO_TCP_INFO};
+
+#[derive(Default, Clone, Copy)]
+pub struct Options {
+    size: usize,
+    color: usize,
+    speed: usize,
+}
+const SIZES: [(u16, u16, u32); 6] = [
+    (1920, 1080, 100),
+    (1280, 720, 100),
+    (1600, 900, 100),
+    (1920, 1080, 100),
+    (2560, 1440, 150),
+    (3840, 2160, 200),
+];
+const COLORS: [u32; 4] = [32, 16, 24, 32];
+const FPS: [u32; 5] = [0, 15, 24, 30, 60];
+impl Options {
+    pub fn cycle(&mut self, id: i32) {
+        match id {
+            169 => self.size = (self.size + 1) % SIZES.len(),
+            170 => self.color = (self.color + 1) % COLORS.len(),
+            171 => self.speed = (self.speed + 1) % FPS.len(),
+            _ => (),
+        }
+    }
+    pub fn labels(self) -> [&'static str; 3] {
+        [
+            [
+                "Auto size",
+                "720p",
+                "900p",
+                "1080p",
+                "1440p 150%",
+                "4K 200%",
+            ][self.size],
+            ["Auto color", "16 bit", "24 bit", "32 bit"][self.color],
+            ["Auto FPS", "15 FPS", "24 FPS", "30 FPS", "60 FPS"][self.speed],
+        ]
+    }
+    pub fn configure(self, mut cfg: c::Config) -> c::Config {
+        let (width, height, scale) = SIZES[self.size];
+        cfg.desktop_size = c::DesktopSize { width, height };
+        cfg.desktop_scale_factor = scale;
+        cfg.device_scale_factor = Some(if scale == 100 {
+            100
+        } else {
+            if scale == 150 {
+                140
+            } else {
+                180
+            }
+        });
+        let depth = if self.color == 0 && self.size == 1 {
+            16
+        } else {
+            COLORS[self.color]
+        };
+        if depth != 32 {
+            cfg.bitmap = Some(c::BitmapConfig {
+                color_depth: depth,
+                lossy_compression: false,
+                codecs: ironrdp_pdu::rdp::capability_sets::BitmapCodecs(vec![]),
+                drawing_orders: false,
+            });
+        }
+        cfg
+    }
+    pub fn attach(self, connector: &mut c::ClientConnector) {
+        if self.size == 0 {
+            let control = ironrdp_displaycontrol::client::DisplayControlClient::new(|_| Ok(vec![]));
+            connector.attach_static_channel(
+                ironrdp_dvc::DrdynvcClient::new()
+                    .with_max_message_size(65536)
+                    .with_max_transport_message_size(65536)
+                    .with_dynamic_channel(control),
+            );
+        }
+    }
+}
+
+fn stats(socket: &TcpStream) -> Option<(u64, u32)> {
+    use std::mem::{size_of_val, zeroed};
+    let version = 0u32;
+    let mut returned = 0;
+    // Synchronous read of fixed-size TCP_INFO v0 for this socket only.
+    unsafe {
+        let mut info: TCP_INFO_v0 = zeroed();
+        let size = size_of_val(&info) as u32;
+        let result = WSAIoctl(
+            socket.as_raw_socket() as _,
+            SIO_TCP_INFO,
+            (&version as *const u32).cast(),
+            4,
+            (&mut info as *mut TCP_INFO_v0).cast(),
+            size,
+            &mut returned,
+            std::ptr::null_mut(),
+            None,
+        );
+        (result == 0 && returned == size && info.RttUs > 0).then_some((info.BytesIn, info.RttUs))
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+pub struct Sample {
+    pub cap: u32,
+    pub network: Option<(u64, u32)>,
+}
+pub struct Adaptive {
+    network: Option<(u64, u32)>,
+    options: Options,
+    tier: usize,
+    vote: i8,
+    last: Instant,
+    bytes: Option<u64>,
+    full: u8,
+    last_resize: Instant,
+    pending: Option<(u16, u16)>,
+    disabled: bool,
+}
+impl Adaptive {
+    pub fn new(options: Options) -> Self {
+        let now = Instant::now();
+        Self {
+            network: None,
+            options,
+            tier: 2,
+            vote: 0,
+            last: now,
+            bytes: None,
+            full: 0,
+            last_resize: now,
+            pending: None,
+            disabled: false,
+        }
+    }
+    fn cap(&self) -> u32 {
+        let mut fps = FPS[self.options.speed];
+        if fps == 0 {
+            fps = [15, 24, 30, 60][self.tier];
+        }
+        fps
+    }
+    pub fn sample(&self) -> Sample {
+        Sample {
+            cap: self.cap(),
+            network: self.network,
+        }
+    }
+    pub fn interval(&self) -> Duration {
+        Duration::from_nanos(1_000_000_000u64.div_ceil(self.cap() as u64))
+    }
+    pub fn congested(&mut self) {
+        self.full = self.full.saturating_add(1);
+    }
+    fn observe(&mut self, kbps: u64, rtt: u32, full: bool) {
+        // Passive throughput is demand, not link capacity. Never downgrade an idle desktop.
+        let change = if full || (kbps >= 64 && rtt >= 180_000) {
+            -1
+        } else if kbps >= [384, 768, 1500, 1500][self.tier] && rtt <= 80_000 {
+            1
+        } else {
+            0
+        };
+        if change == 0 || self.vote.signum() != change {
+            self.vote = 0;
+        }
+        self.vote += change;
+        if self.vote <= -3 {
+            self.tier = self.tier.saturating_sub(1);
+            self.vote = 0;
+        }
+        if self.vote >= 8 {
+            self.tier = (self.tier + 1).min(3);
+            self.vote = 0;
+        }
+    }
+    pub fn poll(
+        &mut self,
+        socket: &TcpStream,
+        current: (u16, u16),
+        supported: bool,
+    ) -> Option<(u16, u16)> {
+        let elapsed = self.last.elapsed();
+        if elapsed < Duration::from_secs(1) {
+            return None;
+        }
+        self.last = Instant::now();
+        let full = std::mem::take(&mut self.full);
+        if let Some((bytes, rtt)) = stats(socket) {
+            let previous = self.bytes.replace(bytes)?;
+            let kbps =
+                bytes.saturating_sub(previous).saturating_mul(8) / elapsed.as_millis() as u64;
+            self.network = Some((kbps, rtt / 1000));
+            self.observe(kbps, rtt, full >= 3);
+        } else {
+            self.network = None;
+            self.bytes = None;
+            self.vote = 0;
+            return None;
+        }
+        self.resize(current, supported)
+    }
+    fn resize(&mut self, current: (u16, u16), supported: bool) -> Option<(u16, u16)> {
+        if self.options.size != 0 || self.disabled || !supported {
+            return None;
+        }
+        if let Some(target) = self.pending {
+            if current == target {
+                self.pending = None;
+            } else {
+                if self.last_resize.elapsed() > Duration::from_secs(15) {
+                    self.disabled = true;
+                }
+                return None;
+            }
+        }
+        let (w, h, _) = SIZES[1 + self.tier.min(2)];
+        if current == (w, h) || self.last_resize.elapsed() < Duration::from_secs(15) {
+            return None;
+        }
+        self.pending = Some((w, h));
+        self.last_resize = Instant::now();
+        Some((w, h))
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn idle_and_spikes_do_not_degrade() {
+        let mut a = Adaptive::new(Options::default());
+        for _ in 0..50 {
+            a.observe(0, 300000, false);
+        }
+        a.observe(600, 250000, false);
+        a.observe(600, 250000, false);
+        assert_eq!(a.tier, 2);
+        a.observe(600, 250000, false);
+        assert_eq!(a.tier, 1);
+        for _ in 0..7 {
+            a.observe(6000, 20000, false);
+        }
+        assert_eq!(a.tier, 1);
+        a.observe(6000, 20000, false);
+        assert_eq!(a.tier, 2);
+    }
+    #[test]
+    fn resize_requires_support_and_acknowledgement() {
+        let mut a = Adaptive::new(Options::default());
+        a.tier = 0;
+        let current = (1920, 1080);
+        assert_eq!(a.resize(current, true), None);
+        a.last_resize -= Duration::from_secs(16);
+        assert_eq!(a.resize(current, false), None);
+        assert_eq!(a.resize(current, true), Some((1280, 720)));
+        a.last_resize -= Duration::from_secs(16);
+        assert_eq!(a.resize(current, true), None);
+        assert!(a.disabled);
+    }
+    #[test]
+    fn windows_socket_reports_received_bytes() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut rx = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (mut tx, _) = listener.accept().unwrap();
+        rx.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        tx.write_all(&[42; 4096]).unwrap();
+        rx.read_exact(&mut [0; 4096]).unwrap();
+        let (received, _) = stats(&rx).expect("Windows TCP statistics");
+        assert!(received >= 4096);
+    }
+    #[test]
+    fn recovery_does_not_require_full_hd_traffic_at_720p() {
+        let mut a = Adaptive::new(Options::default());
+        a.tier = 0;
+        for _ in 0..16 {
+            a.observe(1000, 25000, false);
+        }
+        assert_eq!(a.tier, 2);
+    }
+    #[test]
+    fn manual_fps_is_fixed() {
+        let mut a = Adaptive::new(Options {
+            speed: 4,
+            ..Default::default()
+        });
+        for _ in 0..10 {
+            a.observe(500, 250000, true);
+        }
+        assert_eq!(a.tier, 0);
+        assert_eq!(a.interval().as_micros(), 16666);
+    }
+}

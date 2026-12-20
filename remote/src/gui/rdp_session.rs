@@ -217,10 +217,34 @@ impl Transport {
         Ok(())
     }
 }
+// Poll the active socket so an idle frame does not require cancelling a
+// blocking receive on every input tick. TLS negotiation keeps its own deadline.
+#[cfg(windows)]
+fn wait_readable(tcp: &TcpStream, millis: i32) -> io::Result<()> {
+    use std::os::windows::io::AsRawSocket;
+    use windows_sys::Win32::Networking::WinSock::{
+        WSAGetLastError, WSAPoll, POLLRDNORM, WSAPOLLFD,
+    };
+    let mut fd = WSAPOLLFD {
+        fd: tcp.as_raw_socket() as _,
+        events: POLLRDNORM,
+        revents: 0,
+    };
+    // One initialized descriptor, borrowed for this synchronous call only.
+    match unsafe { WSAPoll(&mut fd, 1, millis) } {
+        0 => Err(ErrorKind::WouldBlock.into()),
+        -1 => Err(io::Error::from_raw_os_error(unsafe { WSAGetLastError() })),
+        _ => Ok(()), // Let read distinguish bytes, orderly shutdown and socket errors.
+    }
+}
 impl Read for Transport {
     fn read(&mut self, b: &mut [u8]) -> io::Result<usize> {
         loop {
             self.check()?;
+            #[cfg(windows)]
+            if self.deadline.is_none() && !b.is_empty() {
+                wait_readable(&self.tcp, 8)?;
+            }
             match self.tcp.read(b) {
                 Err(e)
                     if self.deadline.is_some()
@@ -260,6 +284,8 @@ pub fn run(req: Request, rx: Inbox, tx: SyncSender<Output>) -> Result<(), &'stat
         return Ok(());
     }
     let Request {
+        #[cfg(windows)]
+        quality,
         host,
         port,
         user,
@@ -297,9 +323,14 @@ pub fn run(req: Request, rx: Inbox, tx: SyncSender<Output>) -> Result<(), &'stat
         .and_then(|_| tcp.set_write_timeout(Some(Duration::from_secs(5))))
         .map_err(|_| "RDP socket setup")?;
     let mut connector = c::ClientConnector::new(
+        #[cfg(windows)]
+        quality.configure(config(&user)),
+        #[cfg(not(windows))]
         config(&user),
         tcp.local_addr().map_err(|_| "RDP local address")?,
     );
+    #[cfg(windows)]
+    quality.attach(&mut connector);
     let mut framed = driver::Framed::new(Transport {
         tcp,
         rx: Mutex::new(rx),
@@ -342,9 +373,19 @@ pub fn run(req: Request, rx: Inbox, tx: SyncSender<Output>) -> Result<(), &'stat
     socket.deadline = None;
     socket
         .tcp
-        .set_read_timeout(Some(Duration::from_millis(12)))
+        .set_read_timeout(Some(Duration::from_millis(if cfg!(windows) {
+            150
+        } else {
+            12
+        })))
         .map_err(|_| "RDP frame timeout")?;
-    render(framed, r, tx)
+    render(
+        framed,
+        r,
+        #[cfg(windows)]
+        quality,
+        tx,
+    )
 }
 
 fn events(input: Input, held: &mut u8, width: u16, height: u16) -> Session<Vec<Event>> {
@@ -461,7 +502,7 @@ impl Screen {
 }
 
 fn desktop(width: u16, height: u16) -> Session<DecodedImage> {
-    if width == 0 || height == 0 || width > 1920 || height > 1080 {
+    if width == 0 || height == 0 || width > 3840 || height > 2160 {
         return Err("Unsupported RDP desktop size");
     }
     Ok(DecodedImage::new(PixelFormat::BgrA32, width, height))
@@ -562,9 +603,19 @@ fn apply(
     Ok(())
 }
 
+// Keep the target cadence through small scheduler jitter, without banking
+// a burst of frames while the desktop is idle.
+fn next_deadline(previous: Instant, start: Instant, interval: Duration) -> Instant {
+    if start >= previous + interval {
+        start + interval
+    } else {
+        previous + interval
+    }
+}
 fn render(
     mut framed: driver::Framed<Stream>,
     r: c::ConnectionResult,
+    #[cfg(windows)] quality: crate::quality::Options,
     tx: SyncSender<Output>,
 ) -> Session<()> {
     let (mut width, mut height) = (r.desktop_size.width, r.desktop_size.height);
@@ -574,7 +625,12 @@ fn render(
     // NLA-only session, no legacy encryption or multitransport. Avoid retaining
     // the connector's credential-bearing config for subsequent activations.
     drop(r.activation_factory);
-    let factory = ConnectionActivationFactory::new(config(""), r.io_channel_id, r.user_channel_id);
+    #[cfg(windows)]
+    let mut adaptive = crate::quality::Adaptive::new(quality);
+    let activation = config("");
+    #[cfg(windows)]
+    let activation = quality.configure(activation);
+    let factory = ConnectionActivationFactory::new(activation, r.io_channel_id, r.user_channel_id);
     let mut stage = ActiveStageBuilder {
         static_channels: r.static_channels,
         user_channel_id: r.user_channel_id,
@@ -640,18 +696,45 @@ fn render(
                 .map_err(|_| "RDP input encoding")?;
             apply(&mut framed, outputs, &mut dirty)?;
         }
+        #[cfg(windows)]
+        if let Some((w, h)) = adaptive.poll(
+            &framed.get_inner_mut().0.sock.tcp,
+            (width, height),
+            stage.display_control_capabilities().is_some(),
+        ) {
+            if let Some(Ok(bytes)) = stage.encode_resize(w.into(), h.into(), Some(100), None) {
+                framed
+                    .write_all(&bytes)
+                    .map_err(|_| "RDP display resize write")?;
+                framed
+                    .get_inner_mut()
+                    .0
+                    .flush()
+                    .map_err(|_| "RDP display resize flush")?;
+            }
+        }
         if dirty && Instant::now() >= next_frame {
+            let frame_start = Instant::now();
             // Retry the newest complete image even if no other update arrives.
             match tx.try_send(Output::Screen {
                 width,
                 height,
                 bgra: screen.image.data().to_vec(),
+                #[cfg(windows)]
+                sample: adaptive.sample(),
             }) {
                 Ok(()) => dirty = false,
-                Err(TrySendError::Full(_)) => {}
+                Err(TrySendError::Full(_)) => {
+                    #[cfg(windows)]
+                    adaptive.congested();
+                }
                 Err(TrySendError::Disconnected(_)) => return Ok(()),
             }
-            next_frame = Instant::now() + Duration::from_millis(33);
+            #[cfg(windows)]
+            let delay = adaptive.interval();
+            #[cfg(not(windows))]
+            let delay = Duration::from_millis(33);
+            next_frame = next_deadline(next_frame, frame_start, delay);
         }
         let (action, data) = match framed.read_pdu() {
             Ok(pdu) => pdu,
@@ -687,6 +770,42 @@ fn render(
 mod tests {
     use super::*;
     #[test]
+    #[cfg(windows)]
+    fn idle_read_does_not_consume_or_lose_data() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut rx = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (mut tx, _) = listener.accept().unwrap();
+        assert_eq!(
+            wait_readable(&rx, 2).unwrap_err().kind(),
+            ErrorKind::WouldBlock
+        );
+        tx.write_all(b"ab").unwrap();
+        wait_readable(&rx, 1000).unwrap();
+        let mut buf = [0; 2];
+        rx.read_exact(&mut buf).unwrap();
+        assert_eq!(&buf, b"ab");
+        drop(tx);
+        wait_readable(&rx, 1000).unwrap();
+        assert_eq!(rx.read(&mut buf).unwrap(), 0);
+    }
+    #[test]
+    fn pacing_tolerates_windows_tick_jitter_without_catchup_bursts() {
+        let start = Instant::now();
+        let mut due = start;
+        let mut count = 0;
+        let interval = Duration::from_nanos(16_666_667);
+        for i in 0..64 {
+            let tick = start + Duration::from_micros(15_625 * i);
+            if tick >= due {
+                count += 1;
+                due = next_deadline(due, tick, interval);
+            }
+        }
+        assert_eq!(count, 60);
+        let later = start + Duration::from_secs(60);
+        assert!(next_deadline(due, later, interval) >= later + interval / 2);
+    }
+    #[test]
     fn negotiated_input_path() {
         assert!(!fast_input(InputFlags::empty()));
         assert!(fast_input(InputFlags::FASTPATH_INPUT));
@@ -706,9 +825,38 @@ mod tests {
         assert_eq!(unit.flags.bits(), 0x8000);
     }
     #[test]
+    #[cfg(windows)]
+    fn display_requests_keep_nla() {
+        let mut options = crate::quality::Options::default();
+        for (width, height, scale) in [
+            (1920, 1080, 100),
+            (1280, 720, 100),
+            (1600, 900, 100),
+            (1920, 1080, 100),
+            (2560, 1440, 150),
+            (3840, 2160, 200),
+        ] {
+            for depth in [if width == 1280 { 16 } else { 32 }, 16, 24, 32] {
+                let cfg = options.configure(config("test"));
+                assert_eq!(
+                    (
+                        cfg.desktop_size.width,
+                        cfg.desktop_size.height,
+                        cfg.desktop_scale_factor
+                    ),
+                    (width, height, scale)
+                );
+                assert_eq!(cfg.bitmap.map_or(32, |b| b.color_depth), depth);
+                assert!(cfg.enable_credssp && !cfg.enable_standard_rdp_security);
+                options.cycle(170);
+            }
+            options.cycle(169);
+        }
+    }
+    #[test]
     fn activation_size_limits() {
         assert!(desktop(0, 600).is_err());
-        assert!(desktop(1921, 1080).is_err());
+        assert!(desktop(3841, 1080).is_err());
         assert_eq!(desktop(80, 60).unwrap().data().len(), 80 * 60 * 4);
     }
     #[test]
@@ -850,6 +998,8 @@ fn nla_upgrade_starts_tls_and_rejects_invalid_peer() {
     let (_input, rx) = std::sync::mpsc::channel();
     let (tx, out) = std::sync::mpsc::sync_channel(1);
     let req = Request {
+        #[cfg(windows)]
+        quality: Default::default(),
         host: "127.0.0.1".into(),
         port,
         user: "fixture".into(),

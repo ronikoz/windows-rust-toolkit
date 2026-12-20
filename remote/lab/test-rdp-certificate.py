@@ -70,6 +70,18 @@ def trial(root, name, approve):
                 return popup, text.value
 
         click(135)
+        for control, choices in [
+            (169, ["Auto size", "720p", "900p", "1080p", "1440p 150%", "4K 200%"]),
+            (170, ["Auto color", "16 bit", "24 bit", "32 bit"]),
+            (171, ["Auto FPS", "15 FPS", "24 FPS", "30 FPS", "60 FPS"]),
+        ]:
+            for choice in choices:
+                assert field(control) == choice, (control, field(control))
+                click(control)
+            assert field(control) == choices[0]
+        if approve:
+            for control in (169, 170, 171):
+                click(control)
         field(162, "fixture")
         field(163, "synthetic")
         assert ui.PostMessageW(c.c_void_p(h), 0x111, 165, 0)

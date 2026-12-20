@@ -464,6 +464,8 @@ mod tests {
             });
         });
         let req = Request {
+            #[cfg(windows)]
+            quality: Default::default(),
             host: Ipv4Addr::LOCALHOST.to_string(),
             port,
             user: "fixture".into(),

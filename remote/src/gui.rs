@@ -12,6 +12,9 @@ const IMPORT: i32 = 136;
 #[path = "gui/live.rs"]
 mod live;
 #[cfg(feature = "embedded")]
+#[path = "gui/quality.rs"]
+mod quality;
+#[cfg(feature = "embedded")]
 #[path = "gui/rdp_session.rs"]
 mod rdp_session;
 #[cfg(feature = "embedded")]
@@ -331,6 +334,15 @@ unsafe fn layout(h: HWND) {
             place(162 + k, x, top + 159 + k * 74, full, 34);
         }
         place(165, x, b - 103, 141, 36);
+        for k in 0..3 {
+            place(
+                169 + k,
+                x + k * (full + 6) / 3,
+                top + 307,
+                (full - 12) / 3,
+                34,
+            );
+        }
     }
     place(DETAIL, x, top, full - 138, 36);
     place(ENV, x + full - 130, top + 7, 130, 25);
@@ -463,7 +475,10 @@ impl App {
             label(168, "SSH host key fingerprint   ·   SHA256:…")?;
             input(164, 128)?;
             button(165, "Connect")?;
-            for id in 162..=168 {
+            for id in 169..=171 {
+                button(id, "Display")?;
+            }
+            for id in 162..=171 {
                 visible(h, id, false);
             }
         }
@@ -557,7 +572,7 @@ impl App {
                 wide("Segoe UI").as_ptr(),
             )
         });
-        for id in (1..=10).chain(20..=26).chain(101..=168) {
+        for id in (1..=10).chain(20..=26).chain(101..=171) {
             let ctl = GetDlgItem(h, id);
             if ctl.is_null() {
                 continue;
@@ -1168,7 +1183,7 @@ impl App {
                 self.unfocus();
             }
             if self.page == Page::Login {
-                if matches!(id, CANCEL | sessions::SUBMIT) && !self.demo {
+                if matches!(id, CANCEL | sessions::SUBMIT | 169..=171) && !self.demo {
                     return self.auth(id);
                 }
                 return Ok(());

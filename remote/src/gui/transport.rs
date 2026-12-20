@@ -1,6 +1,8 @@
 use std::sync::mpsc::{Receiver, TryRecvError};
 use zeroize::Zeroizing;
 pub struct Request {
+    #[cfg(windows)]
+    pub quality: crate::quality::Options,
     pub host: String,
     pub port: u16,
     pub user: String,
@@ -27,6 +29,8 @@ pub enum Output {
         width: u16,
         height: u16,
         bgra: Vec<u8>,
+        #[cfg(windows)]
+        sample: crate::quality::Sample,
     },
     Terminal(Vec<u8>),
     End(&'static str),

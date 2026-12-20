@@ -18,6 +18,7 @@ pub struct Session {
     rx: Receiver<Output>,
     pub ready: bool,
     pub terminal: Option<vt100::Parser>,
+    pub sample: quality::Sample,
     pub frame: Option<(u16, u16, Vec<u8>)>,
     keys: BTreeSet<u16>,
     mouse: (u16, u16, u8),
@@ -26,6 +27,7 @@ pub struct Session {
 }
 #[derive(Default)]
 pub struct Pool {
+    quality: quality::Options,
     pub ended: HashMap<usize, &'static str>,
     pub active: HashMap<usize, Session>,
     retiring: Vec<thread::JoinHandle<()>>,
@@ -50,7 +52,7 @@ impl Pool {
         let (tx, rx) = mpsc::sync_channel(128);
         let cancelled = Arc::new(AtomicBool::new(false));
         let input = Inbox::new(rx, cancelled.clone());
-        let (output, rx) = mpsc::sync_channel(3);
+        let (output, rx) = mpsc::sync_channel(if ssh { 3 } else { 1 });
         let worker = thread::Builder::new()
             .name("session".into())
             .stack_size(8 * 1024 * 1024)
@@ -75,6 +77,7 @@ impl Pool {
                 ready: false,
                 terminal: ssh.then(|| vt100::Parser::new(24, 80, 0)),
                 frame: None,
+                sample: Default::default(),
                 keys: BTreeSet::new(),
                 mouse: (0, 0, 0),
                 broken: false,
@@ -127,6 +130,7 @@ impl Session {
                     width,
                     height,
                     bgra,
+                    sample,
                 }) => {
                     if width == 0
                         || height == 0
@@ -134,6 +138,7 @@ impl Session {
                     {
                         return Err("Invalid desktop frame");
                     }
+                    self.sample = sample;
                     self.frame = Some((width, height, bgra));
                 }
                 Ok(Output::End(reason)) => return Err(reason),
@@ -203,6 +208,18 @@ impl App {
         let i = self.selected.ok_or("Select a profile")?;
         let e = &self.data.connections[i];
         let ssh = kind(e) == "SSH";
+        if !ssh && (id == CONNECT || (169..=171).contains(&id)) {
+            if id == CONNECT {
+                self.pool.quality = Default::default();
+            }
+            self.pool.quality.cycle(id);
+            for (k, title) in self.pool.quality.labels().iter().enumerate() {
+                put(h, 169 + k as i32, title);
+            }
+            if id != CONNECT {
+                return Ok(());
+            }
+        }
         if id == CONNECT {
             if self.pool.active.remove(&i).is_some() {
                 put(h, STATUS, "Disconnect requested");
@@ -218,7 +235,19 @@ impl App {
                 visible(h, ctl, false);
             }
             for ctl in LOGIN..=168 {
-                visible(h, ctl, ssh || !matches!(ctl, PIN | 168));
+                visible(h, ctl, ssh || ctl != PIN);
+            }
+            put(
+                h,
+                168,
+                if ssh {
+                    "SSH host key fingerprint   ·   SHA256:…"
+                } else {
+                    "Display   /   click to cycle size, color and FPS"
+                },
+            );
+            for ctl in 169..=171 {
+                visible(h, ctl, !ssh);
             }
             layout(h);
             put(h, DETAIL, &format!("Sign in   /   {}", e.name));
@@ -282,6 +311,7 @@ impl App {
                 return Err("Profiles changed on disk. Cancel and reload.");
             }
             let req = Request {
+                quality: self.pool.quality,
                 host: e.host.clone(),
                 port: e.port.unwrap_or(if ssh { 22 } else { 3389 }),
                 user,
@@ -289,7 +319,7 @@ impl App {
                 pin,
             };
             self.pool.start(i, req, ssh)?;
-            if SetTimer(h, 1, 33, None) == 0 {
+            if SetTimer(h, 1, 16, None) == 0 {
                 self.pool.active.remove(&i);
                 return Err("Could not start UI timer");
             }
@@ -297,7 +327,7 @@ impl App {
         } else {
             put(h, STATUS, "Sign-in cancelled");
         }
-        for ctl in LOGIN..=168 {
+        for ctl in LOGIN..=171 {
             visible(h, ctl, false);
         }
         for ctl in LOGIN..=PIN {
@@ -543,6 +573,7 @@ mod tests {
             ready: false,
             terminal: None,
             frame: None,
+            sample: Default::default(),
             keys: BTreeSet::new(),
             mouse: (0, 0, 0),
             broken: false,
@@ -552,6 +583,7 @@ mod tests {
             width: 4,
             height: 4,
             bgra: vec![0; 12],
+            sample: Default::default(),
         })
         .unwrap();
         assert!(s.poll().is_err());

@@ -341,13 +341,22 @@ impl Painter {
             WHITE,
             0,
         );
-        self.write(
-            [0, 41, w - 6, 22],
-            &format!("{}   /   {}   /   {}", p[0], p[3], p[2]),
-            small.0,
-            MUTED,
-            0,
-        );
+        let subtitle = format!("{}   /   {}   /   {}", p[0], p[3], p[2]);
+        #[cfg(feature = "embedded")]
+        let subtitle = if let Some(v) = session.filter(|_| advanced) {
+            if let Some((x, y, _)) = &v.frame {
+                let metrics = v.sample.network.map_or_else(
+                    || "TCP unavailable".to_owned(),
+                    |(kbps, ms)| format!("{kbps} kb/s in · {ms} ms RTT"),
+                );
+                format!("{} · {x}×{y} · {} FPS cap · {metrics}", p[3], v.sample.cap)
+            } else {
+                subtitle
+            }
+        } else {
+            subtitle
+        };
+        self.write([0, 41, w - 6, 22], &subtitle, small.0, MUTED, 0);
         if w < 540 {
             self.write(
                 [w - 92, 0, 92, 38],
