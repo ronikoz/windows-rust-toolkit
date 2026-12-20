@@ -33,7 +33,7 @@ struct Scaler {
 
 impl Renderer {
     /// Call on the window thread with a live HWND and the decoder's
-    /// multithread-protected device. A false result selects the CPU fallback.
+    /// multithread-protected device. A false result requires reconnecting with Auto GPU.
     pub unsafe fn present_direct(
         &self,
         hwnd: windows_sys::Win32::Foundation::HWND,
@@ -83,6 +83,10 @@ impl Renderer {
         if result.is_err() {
             *slot = None;
             return false;
+        }
+        // Tab exposure and a chrome repaint can reuse the same texture.
+        if self.damage.take().is_none() {
+            return true;
         }
         let now = std::time::Instant::now();
         let mut rate = self.draws.get();
@@ -347,7 +351,11 @@ mod tests {
                 surface.ReleaseDC(None).unwrap();
                 assert_eq!(pixel, expected, "pixel {x},{y}");
             };
+            renderer.changed(crate::frame::Region::full(128, 128));
             assert!(renderer.present_direct(hwnd, (256, 192), &red, "a".into(), paint));
+            assert_eq!(renderer.draws.get().count, 1);
+            assert!(renderer.present_direct(hwnd, (256, 192), &red, "a".into(), paint));
+            assert_eq!(renderer.draws.get().count, 1);
             check(&renderer, 4, 4, 0xff00);
             check(&renderer, 220, 160, 255);
             check(&renderer, 220, 30, 0xffff00);
