@@ -9,6 +9,21 @@ def patch(folder, replace):
     def before(anchor, code):
         replace(client, anchor, code + anchor)
 
+    before("    /// Returns the capability sets to advertise to the server", """
+    /// Called once per completed frame, before sending the mandatory ACK.
+    fn take_decoder_reset(&mut self) -> bool { false }
+
+""")
+    replace(client, "        Ok(vec![Box::new(ack) as DvcMessage])", """
+        let mut responses = vec![Box::new(ack) as DvcMessage];
+        // Use the same DVC route for TCP and reliable UDP. Never reset a
+        // partial frame or interrupt an active direct composition.
+        if self.handler.take_decoder_reset() {
+            if let Some(reset) = self.request_protocol_reset() {
+                responses.push(Box::new(reset));
+            }
+        }
+        Ok(responses)""")
     before("mod held;", "mod direct;\n#[cfg(test)]\nmod direct_tests;\n")
     (client.parent / "direct_tests.rs").write_text(
         Path(__file__).with_name("direct_tests.rs.in").read_text(encoding="utf8"),

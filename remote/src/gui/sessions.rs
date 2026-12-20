@@ -225,7 +225,14 @@ impl App {
                     "Connected   ·   Click the left pane to type. Ctrl+Alt+Home releases input.",
                 );
             }
-            if result == Ok(true) {
+            // Advance the visible presentation window even when a static
+            // desktop stops submitting frames. Never count a timer repaint.
+            let diagnostics_changed = session.frame.is_some()
+                && (self.selected == Some(*i) || self.secondary == Some(*i))
+                && session
+                    .gpu
+                    .refresh_diagnostics(std::time::Instant::now(), session.sample);
+            if result == Ok(true) || (self.advanced && diagnostics_changed) {
                 for (id, index) in [(CANVAS, self.selected), (SECOND, self.secondary)] {
                     if Some(*i) == index {
                         InvalidateRect(GetDlgItem(h, id), null(), 0);

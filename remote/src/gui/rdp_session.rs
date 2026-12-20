@@ -277,6 +277,9 @@ struct Transport {
     tcp: TcpStream,
     rx: Mutex<Inbox>,
     deadline: Option<Instant>,
+    // Separate from authentication: yielding a partial PDU is not a timeout.
+    #[cfg(windows)]
+    read_until: Option<Instant>,
 }
 
 // Never replay input typed before authentication into the remote desktop.
@@ -302,6 +305,19 @@ impl Transport {
         Ok(())
     }
 }
+const IO_TICK: Duration = Duration::from_millis(8);
+
+#[cfg(windows)]
+fn poll_millis(now: Instant, until: Instant) -> io::Result<i32> {
+    let remaining = until.saturating_duration_since(now).min(IO_TICK);
+    if remaining.is_zero() {
+        return Err(ErrorKind::WouldBlock.into());
+    }
+    // WSAPoll accepts whole milliseconds. Rounding down would spin on the
+    // final fraction of a millisecond before a pending frame.
+    Ok(remaining.as_nanos().div_ceil(1_000_000) as i32)
+}
+
 // Poll the active socket so an idle frame does not require cancelling a
 // blocking receive on every input tick. TLS negotiation keeps its own deadline.
 #[cfg(windows)]
@@ -328,7 +344,9 @@ impl Read for Transport {
             self.check()?;
             #[cfg(windows)]
             if self.deadline.is_none() && !b.is_empty() {
-                wait_readable(&self.tcp, 8)?;
+                let now = Instant::now();
+                let millis = poll_millis(now, self.read_until.unwrap_or(now + IO_TICK))?;
+                wait_readable(&self.tcp, millis)?;
             }
             match self.tcp.read(b) {
                 Err(e)
@@ -432,6 +450,8 @@ pub fn run(req: Request, rx: Inbox, tx: SyncSender<Output>) -> Result<(), &'stat
     let mut framed = driver::Framed::new(Transport {
         tcp,
         rx: Mutex::new(rx),
+        #[cfg(windows)]
+        read_until: None,
         deadline: Some(Instant::now() + Duration::from_secs(40)),
     });
     let upgrade = negotiate(&mut framed, &mut connector)?;
@@ -758,6 +778,51 @@ fn next_deadline(previous: Instant, start: Instant, interval: Duration) -> Insta
         previous + interval
     }
 }
+
+struct FramePacer {
+    due: Instant,
+    retry: bool,
+}
+
+impl FramePacer {
+    fn new(now: Instant) -> Self {
+        Self {
+            due: now,
+            retry: false,
+        }
+    }
+
+    #[cfg(windows)]
+    fn read_until(&self, now: Instant, pending: bool) -> Instant {
+        let idle = now + IO_TICK;
+        if pending {
+            idle.min(self.due)
+        } else {
+            idle
+        }
+    }
+
+    fn sent(&mut self, start: Instant, interval: Duration) {
+        // A late retry is a new cadence anchor, not a reason to send the
+        // following frame immediately after the queue starts draining.
+        self.due = if self.retry {
+            start + interval
+        } else {
+            next_deadline(self.due, start, interval)
+        };
+        self.retry = false;
+    }
+
+    // Retry once early, then wait out the rest of the interval. Count only
+    // the first rejection so retries do not double the adaptive pressure.
+    fn full(&mut self, now: Instant, interval: Duration) -> bool {
+        let early = IO_TICK.min(interval / 2);
+        self.due = now + if self.retry { interval - early } else { early };
+        self.retry = !self.retry;
+        self.retry
+    }
+}
+
 fn render(
     mut framed: driver::Framed<Stream>,
     r: c::ConnectionResult,
@@ -825,7 +890,7 @@ fn render(
     } else {
         None
     };
-    let mut next_frame = Instant::now();
+    let mut pacer = FramePacer::new(Instant::now());
     loop {
         #[cfg(windows)]
         if let Some(side) = &mut hybrid {
@@ -876,7 +941,8 @@ fn render(
         #[cfg(all(debug_assertions, not(test)))]
         if let Some((file, next, count)) = &mut lab {
             if *count < 300 && Instant::now() >= *next {
-                let _ = writeln!(file, "{:?}", crate::egfx::lab_counters());
+                let (direct_frames, restarts, decode_failures) = crate::egfx::diagnostics();
+                let _ = writeln!(file, "{:?} direct_frames={direct_frames} restarts={restarts} decode_failures={decode_failures}", crate::egfx::lab_counters());
                 *next = Instant::now() + Duration::from_secs(1);
                 *count += 1;
             }
@@ -902,6 +968,7 @@ fn render(
             // Never retry an old texture after reset, even on a full UI queue.
             pending_texture = None;
             dirty = None;
+            pacer = FramePacer::new(Instant::now());
             resizing = true;
         }
         #[cfg(windows)]
@@ -1002,7 +1069,7 @@ fn render(
                     .map_err(|_| "RDP display resize flush")?;
             }
         }
-        if let Some(changed) = dirty.as_ref().filter(|_| Instant::now() >= next_frame) {
+        if let Some(changed) = dirty.as_ref().filter(|_| Instant::now() >= pacer.due) {
             #[cfg(windows)]
             let region = if baseline {
                 crate::frame::Region::bounded(changed, width, height)
@@ -1011,6 +1078,12 @@ fn render(
             };
             #[cfg(not(windows))]
             let _ = changed;
+            #[cfg(windows)]
+            let (direct_frames, restarts, decode_failures) = crate::egfx::diagnostics();
+            #[cfg(windows)]
+            let delay = adaptive.interval();
+            #[cfg(not(windows))]
+            let delay = Duration::from_millis(33);
             let frame_start = Instant::now();
             // Retry the newest complete image even if no other update arrives.
             match tx.try_send(Output::Screen {
@@ -1034,6 +1107,9 @@ fn render(
                         .as_ref()
                         .map_or(0, crate::hybrid::Hybrid::graphics_bytes),
                     avc_frames: crate::avc::decoded_frames(),
+                    direct_frames,
+                    restarts,
+                    decode_failures,
                     enqueued: Some(Instant::now()),
                     udp: stage.reliable_udp_dvc_tunnel_in_use(),
                     gfx,
@@ -1041,6 +1117,7 @@ fn render(
                 },
             }) {
                 Ok(()) => {
+                    pacer.sent(frame_start, delay);
                     dirty = None;
                     #[cfg(windows)]
                     {
@@ -1051,18 +1128,27 @@ fn render(
                     }
                 }
                 Err(TrySendError::Full(_)) => {
-                    #[cfg(windows)]
-                    adaptive.congested();
+                    if pacer.full(Instant::now(), delay) {
+                        #[cfg(windows)]
+                        adaptive.congested();
+                    }
                 }
                 Err(TrySendError::Disconnected(_)) => return Ok(()),
             }
-            #[cfg(windows)]
-            let delay = adaptive.interval();
-            #[cfg(not(windows))]
-            let delay = Duration::from_millis(33);
-            next_frame = next_deadline(next_frame, frame_start, delay);
         }
-        let (action, data) = match framed.read_pdu() {
+        // Framed retains incomplete PDUs on WouldBlock. Share one absolute
+        // wait budget across all TLS reads, including fragmented packets.
+        #[cfg(windows)]
+        {
+            framed.get_inner_mut().0.sock.read_until =
+                Some(pacer.read_until(Instant::now(), dirty.is_some()));
+        }
+        let pdu = framed.read_pdu();
+        #[cfg(windows)]
+        {
+            framed.get_inner_mut().0.sock.read_until = None;
+        }
+        let (action, data) = match pdu {
             Ok(pdu) => pdu,
             Err(e) if matches!(e.kind(), ErrorKind::TimedOut | ErrorKind::WouldBlock) => continue,
             Err(_) => return Err("RDP read"),
@@ -1135,6 +1221,7 @@ fn render(
                 let _ = crate::egfx::take_ready()?;
             }
             screen.resize(width, height)?;
+            pacer = FramePacer::new(Instant::now());
             dirty = None;
             #[cfg(windows)]
             {
@@ -1167,6 +1254,72 @@ mod tests {
         wait_readable(&rx, 1000).unwrap();
         assert_eq!(rx.read(&mut buf).unwrap(), 0);
     }
+    #[test]
+    #[cfg(windows)]
+    fn pending_frame_yields_between_fragments_without_losing_a_pdu() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let tcp = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (mut peer, _) = listener.accept().unwrap();
+        let (_tx, rx) = std::sync::mpsc::channel();
+        let mut framed = driver::Framed::new(Transport {
+            tcp,
+            rx: Mutex::new(Inbox::from(rx)),
+            deadline: None,
+            read_until: Some(Instant::now()),
+        });
+        let packet = [3, 0, 0, 7, 2, 0xf0, 0x80];
+        framed.get_inner_mut().1.extend_from_slice(&packet[..4]);
+        peer.write_all(&packet[4..]).unwrap();
+        wait_readable(&framed.get_inner().0.tcp, 1000).unwrap();
+        assert_eq!(framed.read_pdu().unwrap_err().kind(), ErrorKind::WouldBlock);
+        assert_eq!(framed.peek(), &packet[..4]);
+        framed.get_inner_mut().0.read_until = None;
+        let (_, bytes) = framed.read_pdu().unwrap();
+        assert_eq!(&bytes[..], &packet[..]);
+        assert!(framed.peek().is_empty());
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn pending_frame_bounds_all_reads_without_idle_spin() {
+        let start = Instant::now();
+        let pacer = FramePacer::new(start + Duration::from_micros(3250));
+        let until = pacer.read_until(start, true);
+        assert_eq!(poll_millis(start, until).unwrap(), 4);
+        assert_eq!(
+            poll_millis(start + Duration::from_millis(3), until).unwrap(),
+            1
+        );
+        assert_eq!(
+            poll_millis(until, until).unwrap_err().kind(),
+            ErrorKind::WouldBlock
+        );
+        assert_eq!(pacer.read_until(until, false), until + IO_TICK);
+        assert_eq!(pacer.read_until(start + IO_TICK, true), until);
+        assert_eq!(
+            FramePacer::new(start + Duration::from_secs(1)).read_until(start, true),
+            start + IO_TICK
+        );
+    }
+
+    #[test]
+    fn backpressure_retries_once_per_interval_and_resumes_cadence() {
+        for fps in [15u64, 24, 30, 60] {
+            let interval = Duration::from_nanos(1_000_000_000u64.div_ceil(fps));
+            let start = Instant::now();
+            let mut pacer = FramePacer::new(start);
+            assert!(pacer.full(start, interval));
+            assert_eq!(pacer.due, start + IO_TICK);
+            assert!(!pacer.full(pacer.due, interval));
+            assert_eq!(pacer.due, start + interval);
+            assert!(pacer.full(pacer.due, interval));
+            let accepted = pacer.due + interval / 2;
+            pacer.sent(accepted, interval);
+            assert_eq!(pacer.due, accepted + interval);
+            assert!(pacer.full(pacer.due, interval));
+        }
+    }
+
     #[test]
     fn pacing_tolerates_windows_tick_jitter_without_catchup_bursts() {
         let start = Instant::now();

@@ -4,7 +4,26 @@
 use ironrdp_egfx::client::{GraphicsPipelineClient, GraphicsPipelineHandler};
 
 struct Desktop;
-impl GraphicsPipelineHandler for Desktop {}
+impl GraphicsPipelineHandler for Desktop {
+    fn take_decoder_reset(&mut self) -> bool {
+        take_decoder_reset()
+    }
+
+    #[cfg(any(debug_assertions, test))]
+    fn on_bitmap_updated(&mut self, update: &ironrdp_egfx::client::BitmapUpdate) {
+        note_codec(update.codec_id);
+    }
+
+    #[cfg(any(debug_assertions, test))]
+    fn on_frame_complete(&mut self, _id: u32) {
+        OUTPUT.with_borrow_mut(|o| o.lab.finish_frame());
+    }
+
+    #[cfg(any(debug_assertions, test))]
+    fn on_reset_graphics(&mut self, _width: u32, _height: u32) {
+        OUTPUT.with_borrow_mut(|o| o.lab.current = Default::default());
+    }
+}
 
 use crate::avc::{Decoder, Picture, Texture};
 use ironrdp_egfx::decode::{DecodedFrame, DecoderResult, H264Decoder};
@@ -13,6 +32,9 @@ use std::sync::{Arc, Mutex};
 type Frame = (u16, u16, Texture);
 #[derive(Default)]
 struct Output {
+    direct_pictures: u64,
+    reset_pending: bool,
+    decoder_resets: u8,
     active: bool,
     failed: bool,
     recovery: Option<Refresh>,
@@ -31,11 +53,29 @@ struct Output {
 thread_local! {
     static OUTPUT:std::cell::RefCell<Output>=Default::default();
 }
+/// Per RDP worker, reset on pipeline creation. Direct pictures count completed
+/// textures handed to the ready slot, not wire updates or monitor refreshes.
+pub fn diagnostics() -> (u64, u64, u64) {
+    let (restarts, failures) = crate::avc::diagnostics();
+    (
+        OUTPUT.with_borrow(|o| o.direct_pictures),
+        restarts,
+        failures,
+    )
+}
+
 /// Per-pipeline counts, read on the RDP worker. No frame or session data.
 #[cfg(any(debug_assertions, test))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct LabCounters {
+    // EGFX frames observed via direct input or CPU bitmap callbacks. A frame
+    // containing both codecs contributes once to each, irrespective of tiles.
+    pub avc420_frames: u64,
+    pub avc444_frames: u64,
+    pub submissions: u64,
     pub direct_frames: u64,
+    pub decoder_restarts: u64,
+    pub failures: u64,
     pub injected: u64,
     pub suppressed: u64,
     pub refresh_requests: u64,
@@ -47,10 +87,35 @@ pub struct LabCounters {
 struct Lab {
     at: Option<u64>,
     counts: LabCounters,
+    current: FrameCodecs,
+}
+
+#[cfg(any(debug_assertions, test))]
+#[derive(Default)]
+struct FrameCodecs {
+    avc420: bool,
+    avc444: bool,
+}
+
+#[cfg(any(debug_assertions, test))]
+fn note_codec(codec: ironrdp_egfx::pdu::Codec1Type) {
+    use ironrdp_egfx::pdu::Codec1Type;
+    OUTPUT.with_borrow_mut(|o| match codec {
+        Codec1Type::Avc420 => o.lab.current.avc420 = true,
+        Codec1Type::Avc444 | Codec1Type::Avc444v2 => o.lab.current.avc444 = true,
+        _ => (),
+    });
 }
 
 #[cfg(any(debug_assertions, test))]
 impl Lab {
+    fn finish_frame(&mut self) {
+        let frame = std::mem::take(&mut self.current);
+        let c = &mut self.counts;
+        c.avc420_frames = c.avc420_frames.saturating_add(u64::from(frame.avc420));
+        c.avc444_frames = c.avc444_frames.saturating_add(u64::from(frame.avc444));
+    }
+
     fn parse(value: &str) -> Option<u64> {
         if value.len() > 20 || !value.bytes().all(|b| b.is_ascii_digit()) {
             return None;
@@ -60,8 +125,8 @@ impl Lab {
 
     fn advance(&mut self, forced: bool) -> bool {
         let c = &mut self.counts;
-        c.direct_frames = c.direct_frames.saturating_add(1);
-        if !forced && self.at != Some(c.direct_frames) {
+        c.submissions = c.submissions.saturating_add(1);
+        if !forced && self.at != Some(c.submissions) {
             return false;
         }
         self.at = None;
@@ -72,7 +137,62 @@ impl Lab {
 
 #[cfg(any(debug_assertions, test))]
 pub fn lab_counters() -> LabCounters {
-    OUTPUT.with_borrow(|o| o.lab.counts)
+    let (direct_frames, decoder_restarts, failures) = diagnostics();
+    LabCounters {
+        direct_frames,
+        decoder_restarts,
+        failures,
+        ..OUTPUT.with_borrow(|o| o.lab.counts)
+    }
+}
+
+#[cfg(any(debug_assertions, test))]
+pub(super) fn lab_loss_due() -> bool {
+    OUTPUT.with_borrow_mut(|o| {
+        #[cfg(test)]
+        let forced = std::mem::take(&mut o.inject_loss);
+        #[cfg(not(test))]
+        let forced = false;
+        o.lab.advance(forced)
+    })
+}
+
+// A compatibility decoder with no replay anchor can stall indefinitely.
+// Limit renegotiation even when a peer repeatedly sends unusable pictures.
+pub(super) fn missing_reference() {
+    OUTPUT.with_borrow_mut(|o| {
+        if !o.active && o.decoder_resets < 2 {
+            o.reset_pending = true;
+        }
+    });
+}
+fn take_decoder_reset() -> bool {
+    OUTPUT.with_borrow_mut(|o| {
+        if std::mem::take(&mut o.reset_pending) && !o.active {
+            o.decoder_resets += 1;
+            return true;
+        }
+        false
+    })
+}
+#[test]
+fn missing_reference_reset_is_per_pipeline_and_bounded() {
+    OUTPUT.with_borrow_mut(|o| *o = Output::default());
+    for attempt in 0..4 {
+        missing_reference();
+        missing_reference();
+        assert_eq!(take_decoder_reset(), attempt < 2);
+        assert!(!take_decoder_reset());
+    }
+    OUTPUT.with_borrow_mut(|o| {
+        *o = Output {
+            active: true,
+            ..Default::default()
+        }
+    });
+    missing_reference();
+    assert!(!take_decoder_reset());
+    OUTPUT.with_borrow_mut(|o| *o = Output::default());
 }
 
 // Bound redraw requests even if every subsequent update is unusable.
@@ -132,8 +252,28 @@ fn lab_loss_is_one_based_bounded_and_once() {
     assert!(!lab.advance(false));
     assert!(lab.advance(false));
     assert!(!lab.advance(false));
-    assert_eq!(lab.counts.direct_frames, 3);
+    assert_eq!(lab.counts.submissions, 3);
     assert_eq!(lab.counts.injected, 1);
+}
+
+#[test]
+fn codec_frames_deduplicate_regions_views_and_fallback() {
+    use ironrdp_egfx::pdu::Codec1Type::*;
+    OUTPUT.with_borrow_mut(|o| *o = Output::default());
+    let mut desktop = Desktop;
+    for codec in [Avc420, Avc420, Avc444, Avc444v2, Planar] {
+        note_codec(codec);
+    }
+    desktop.on_frame_complete(1);
+    desktop.on_frame_complete(2);
+    note_codec(Avc420);
+    desktop.on_reset_graphics(128, 128);
+    desktop.on_frame_complete(3);
+    let c = lab_counters();
+    assert_eq!(
+        (c.avc420_frames, c.avc444_frames, c.direct_frames),
+        (1, 1, 0)
+    );
 }
 
 #[test]
@@ -305,6 +445,10 @@ struct Direct {
     size: Option<(u16, u16)>,
 }
 impl GraphicsPipelineHandler for Direct {
+    fn take_decoder_reset(&mut self) -> bool {
+        take_decoder_reset()
+    }
+
     fn direct_enabled(&self) -> bool {
         !OUTPUT.with_borrow(|o| o.failed)
     }
@@ -367,6 +511,8 @@ impl GraphicsPipelineHandler for Direct {
         dest: &ExclusiveRectangle,
         regions: &[ExclusiveRectangle],
     ) -> bool {
+        #[cfg(any(debug_assertions, test))]
+        note_codec(ironrdp_egfx::pdu::Codec1Type::Avc420);
         // With no region list the AVC image starts at the destination origin.
         // Explicit region coordinates are absolute in the decoded desktop.
         let (dw, dh) = if regions.is_empty() {
@@ -377,21 +523,6 @@ impl GraphicsPipelineHandler for Direct {
         } else {
             (width, height)
         };
-        #[cfg(any(debug_assertions, test))]
-        if OUTPUT.with_borrow_mut(|o| {
-            #[cfg(test)]
-            let forced = std::mem::take(&mut o.inject_loss);
-            #[cfg(not(test))]
-            let forced = false;
-            o.lab.advance(forced)
-        }) {
-            if let Ok(mut worker) = self.worker.lock() {
-                worker.decoder.lose_device_for_test();
-            }
-            self.previous = None;
-            self.pending = None;
-            lost_baseline();
-        }
         let full = |r: &ExclusiveRectangle| {
             r.left == 0
                 && r.top == 0
@@ -405,7 +536,15 @@ impl GraphicsPipelineHandler for Direct {
         };
         let mut waiting = false;
         let result = self.worker.lock().ok().and_then(|mut worker| {
+            #[cfg(any(debug_assertions, test))]
+            let injected = OUTPUT.with_borrow(|o| o.lab.counts.injected);
             let picture = worker.decoder.texture(data, dw, dh).ok();
+            #[cfg(any(debug_assertions, test))]
+            if OUTPUT.with_borrow(|o| o.lab.counts.injected != injected) {
+                self.previous = None;
+                self.pending = None;
+                lost_baseline();
+            }
             if picture.is_none() {
                 waiting = worker.decoder.needs_keyframe();
                 return None;
@@ -495,9 +634,22 @@ impl GraphicsPipelineHandler for Direct {
             }
         }
     }
+    #[cfg(any(debug_assertions, test))]
+    fn on_bitmap_updated(&mut self, update: &ironrdp_egfx::client::BitmapUpdate) {
+        note_codec(update.codec_id);
+    }
+    #[cfg(any(debug_assertions, test))]
+    fn on_reset_graphics(&mut self, _width: u32, _height: u32) {
+        OUTPUT.with_borrow_mut(|o| o.lab.current = Default::default());
+    }
     fn on_frame_complete(&mut self, _id: u32) {
+        #[cfg(any(debug_assertions, test))]
+        OUTPUT.with_borrow_mut(|o| o.lab.finish_frame());
         if let Some(frame) = self.pending.take() {
-            OUTPUT.with_borrow_mut(|o| o.ready = Some(frame));
+            OUTPUT.with_borrow_mut(|o| {
+                o.direct_pictures = o.direct_pictures.saturating_add(1);
+                o.ready = Some(frame);
+            });
         }
     }
     fn on_close(&mut self) {
@@ -509,16 +661,17 @@ impl GraphicsPipelineHandler for Direct {
 
 pub(super) fn pipeline(direct: bool, gpu_color: bool) -> Option<GraphicsPipelineClient> {
     OUTPUT.with_borrow_mut(|o| *o = Output::default());
+    crate::avc::reset_diagnostics();
     let create =
         move || Decoder::configured(gpu_color).map(|d| Box::new(d) as Box<dyn H264Decoder>);
+    #[cfg(all(debug_assertions, not(test)))]
+    OUTPUT.with_borrow_mut(|o| {
+        o.lab.at = std::env::var("WRT_LAB_LOSS_AT")
+            .ok()
+            .as_deref()
+            .and_then(Lab::parse);
+    });
     if direct {
-        #[cfg(all(debug_assertions, not(test)))]
-        OUTPUT.with_borrow_mut(|o| {
-            o.lab.at = std::env::var("WRT_LAB_LOSS_AT")
-                .ok()
-                .as_deref()
-                .and_then(Lab::parse);
-        });
         let planar = || {
             let mut decoder = Decoder::configured(true)?;
             decoder.enable_yuv();
@@ -1286,10 +1439,43 @@ fn legacy_damage_preserves_gaps_and_swizzles_bgra() {
 #[test]
 #[ignore = "requires WRT_TEST_AVC and D3D11"]
 fn lost_desktop_waits_for_complete_picture() {
+    crate::avc::reset_diagnostics();
     OUTPUT.with_borrow_mut(|o| *o = Output::default());
     verify_recovery(
         direct_client(Decoder::configured(true).unwrap(), || None),
         true,
+    );
+}
+
+#[test]
+#[ignore = "requires WRT_TEST_AVC and D3D11"]
+fn scheduled_compatibility_loss() {
+    let mut client = pipeline(false, false).unwrap();
+    OUTPUT.with_borrow_mut(|o| o.lab.at = Lab::parse("2"));
+    setup_full(&mut client);
+    let (bytes, starts) = crate::avc::clip();
+    let full = ExclusiveRectangle {
+        left: 0,
+        top: 0,
+        right: 1920,
+        bottom: 1080,
+    };
+    for (i, span) in starts.windows(2).take(3).enumerate() {
+        submit_picture(
+            &mut client,
+            i as u32 + 1,
+            &bytes[span[0]..span[1]],
+            &full,
+            &full,
+        );
+        assert!(!client.drain_output().is_empty());
+    }
+    assert_eq!(client.dropped_updates(), 0);
+    assert_eq!(diagnostics(), (0, 1, 0));
+    let c = lab_counters();
+    assert_eq!(
+        (c.avc420_frames, c.avc444_frames, c.submissions, c.injected),
+        (3, 0, 3, 1)
     );
 }
 
@@ -1343,11 +1529,68 @@ fn verify_recovery(mut client: GraphicsPipelineClient, manual: bool) {
     assert_eq!(
         lab_counters(),
         LabCounters {
-            direct_frames: 4,
+            avc420_frames: 4,
+            avc444_frames: 0,
+            submissions: 4,
+            direct_frames: 2,
+            decoder_restarts: 1,
+            failures: 0,
             injected: 1,
             suppressed: 2,
             refresh_requests: 1,
             recovered: 1,
         }
     );
+}
+
+#[test]
+fn compatibility_failure_acknowledges_before_reset_and_accepts_confirmation() {
+    use ironrdp_dvc::DvcProcessor;
+    use ironrdp_egfx::pdu::*;
+    use ironrdp_pdu::encode_vec;
+    struct Planar;
+    impl H264Decoder for Planar {
+        fn supports_yuv420(&self) -> bool {
+            true
+        }
+        fn decode(&mut self, _: &[u8]) -> DecoderResult<DecodedFrame> {
+            unreachable!()
+        }
+    }
+    OUTPUT.with_borrow_mut(|o| *o = Output::default());
+    let mut client = GraphicsPipelineClient::new(Box::new(Desktop), Some(Box::new(Planar)));
+    client.start(1).unwrap();
+    let caps = CapabilitySet::V10_6 {
+        flags: CapabilitiesV104Flags::SMALL_CACHE,
+    };
+    let confirm = || GfxPdu::CapabilitiesConfirm(CapabilitiesConfirmPdu::from_typed(&caps));
+    send(&mut client, confirm());
+    assert!(client.is_active());
+    send(
+        &mut client,
+        GfxPdu::StartFrame(StartFramePdu {
+            frame_id: 42,
+            timestamp: Timestamp {
+                milliseconds: 0,
+                seconds: 0,
+                minutes: 0,
+                hours: 0,
+            },
+        }),
+    );
+    missing_reference();
+    let end = GfxPdu::EndFrame(EndFramePdu { frame_id: 42 });
+    let wire = ironrdp_graphics::zgfx::wrap_uncompressed(&encode_vec(&end).unwrap());
+    let responses = client.process(1, &wire).unwrap();
+    assert_eq!(responses.len(), 2);
+    let pdus: Vec<GfxPdu> = responses
+        .iter()
+        .map(|p| ironrdp_pdu::decode(&encode_vec(p.as_ref()).unwrap()).unwrap())
+        .collect();
+    assert!(matches!(&pdus[0],GfxPdu::FrameAcknowledge(a) if a.frame_id==42));
+    assert!(matches!(&pdus[1], GfxPdu::CapabilitiesAdvertise(_)));
+    assert!(!client.is_active());
+    send(&mut client, confirm());
+    assert!(client.is_active());
+    OUTPUT.with_borrow_mut(|o| *o = Output::default());
 }

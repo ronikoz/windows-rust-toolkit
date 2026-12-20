@@ -310,10 +310,10 @@ impl Painter {
         s: &str,
         #[cfg(feature = "embedded")] session: Option<&sessions::Session>,
         #[cfg(feature = "embedded")] focused: bool,
-    ) {
+    ) -> bool {
         let p = s.split(" | ").collect::<Vec<_>>();
         if !(6..=7).contains(&p.len()) {
-            return;
+            return false;
         }
         #[cfg(feature = "embedded")]
         let state = session.map(|v| {
@@ -342,43 +342,14 @@ impl Painter {
             WHITE,
             0,
         );
-        let subtitle = format!("{}   /   {}   /   {}", p[0], p[3], p[2]);
         #[cfg(feature = "embedded")]
-        let subtitle = if let Some(v) = session.filter(|_| advanced) {
-            if let Some((x, y, _)) = &v.frame {
-                let metrics = v.sample.network.map_or_else(
-                    || "TCP unavailable".to_owned(),
-                    |(kbps, ms)| format!("TCP {kbps} kb/s in · {ms} ms RTT"),
-                );
-                format!(
-                    "{} · {} · {x}×{y} · {} FPS cap · {} · {metrics}",
-                    match (v.sample.gfx, v.sample.udp) {
-                        _ if v.sample.udp_gfx_bytes > 0 && v.sample.avc_frames > 0 =>
-                            "AVC · GFX/UDP",
-                        _ if v.sample.udp_gfx_bytes > 0 => "GFX/UDP",
-                        _ if v.sample.avc_frames > 0 => "AVC",
-                        (true, true) => "EGFX + UDP",
-                        (true, false) => "EGFX",
-                        (false, true) => "RDP + UDP",
-                        _ => p[3],
-                    },
-                    v.gpu.label(v.texture.is_some(), self.gpu),
-                    v.sample.cap,
-                    v.sample.delivered.map_or_else(
-                        || "sampling".to_string(),
-                        |n| match v.gpu.draw_rate().filter(|_| self.gpu) {
-                            Some(d) => format!("{n}/s queued · {d}/s drawn"),
-                            None => format!("{n}/s queued"),
-                        }
-                    )
-                )
-            } else {
-                subtitle
-            }
-        } else {
-            subtitle
-        };
-        self.write([0, 41, w - 6, 22], &subtitle, small.0, MUTED, 0);
+        let show_metrics = session.is_some_and(|s| advanced && s.frame.is_some());
+        #[cfg(not(feature = "embedded"))]
+        let show_metrics = false;
+        if !show_metrics {
+            let subtitle = format!("{}   /   {}   /   {}", p[0], p[3], p[2]);
+            self.write([0, 41, w - 6, 22], &subtitle, small.0, MUTED, 0);
+        }
         if w < 540 {
             self.write(
                 [w - 92, 0, 92, 38],
@@ -435,11 +406,11 @@ impl Painter {
         DeleteObject(region);
         #[cfg(feature = "embedded")]
         if let Some(v) = session {
-            if !self.gpu {
-                self.live(v, focused, top, bottom);
-            }
+            let blitted = !self.gpu && self.live(v, focused, top, bottom);
             RestoreDC(self.dc, saved);
-            if advanced {
+            if show_metrics {
+                self.diagnostics(v, focused, tag.0, small.0);
+            } else if advanced {
                 self.write(
                     [0, b - 48, w, 41],
                     if focused {
@@ -452,7 +423,7 @@ impl Painter {
                     0,
                 );
             }
-            return;
+            return blitted;
         }
         // A saved profile must never resemble an authenticated desktop.
         let inset = if w < 420 { 16 } else { 30 };
@@ -532,6 +503,7 @@ impl Painter {
                 0,
             );
         }
+        false
     }
 }
 
@@ -570,13 +542,12 @@ pub unsafe fn item(h: HWND, d: &DRAWITEMSTRUCT) {
                 frame.1,
                 advanced.then_some((
                     s.sample.udp_gfx_bytes > 0,
-                    s.sample.avc_frames > 0,
                     s.sample.udp,
                     s.sample.gfx,
                     s.sample.cap,
                     s.sample.delivered,
                     s.sample.network,
-                    s.gpu.draw_rate()
+                    s.gpu.meter.borrow().diagnostics
                 ))
             );
             let chrome = |dc| {
@@ -644,6 +615,8 @@ pub unsafe fn item(h: HWND, d: &DRAWITEMSTRUCT) {
             BG
         },
     );
+    #[cfg(feature = "embedded")]
+    let mut gdi_session = None;
     match id {
         1 => painter.brand(),
         CANVAS | SECOND => {
@@ -655,11 +628,13 @@ pub unsafe fn item(h: HWND, d: &DRAWITEMSTRUCT) {
                 } else {
                     a.secondary
                 };
-                painter.canvas(
+                if painter.canvas(
                     &desc,
                     index.and_then(|i| a.pool.active.get(&i)),
                     id == CANVAS && a.focused == index && GetFocus() == d.hwndItem,
-                );
+                ) {
+                    gdi_session = index;
+                }
             });
             #[cfg(not(feature = "embedded"))]
             painter.canvas(&desc);
@@ -690,7 +665,17 @@ pub unsafe fn item(h: HWND, d: &DRAWITEMSTRUCT) {
         InflateRect(&mut focus, -3, -3);
         DrawFocusRect(dc, &focus);
     }
-    BitBlt(d.hDC, r.left, r.top, w, b, dc, 0, 0, SRCCOPY);
+    let copied = BitBlt(d.hDC, r.left, r.top, w, b, dc, 0, 0, SRCCOPY);
+    #[cfg(not(feature = "embedded"))]
+    let _ = copied;
+    #[cfg(feature = "embedded")]
+    if let Some(i) = gdi_session.filter(|_| copied != 0 && GetObjectType(d.hDC) == OBJ_DC as u32) {
+        with_app(|a| {
+            if let Some(s) = a.pool.active.get(&i) {
+                s.gpu.gdi_drawn(std::time::Instant::now());
+            }
+        });
+    }
     SelectObject(dc, old);
     DeleteObject(bmp);
     DeleteDC(dc);
@@ -755,7 +740,101 @@ pub(crate) unsafe fn live_test_pixel(session: &sessions::Session) -> u32 {
 
 #[cfg(feature = "embedded")]
 impl Painter {
-    unsafe fn live(&self, s: &sessions::Session, focused: bool, top: i32, bottom: i32) {
+    unsafe fn diagnostics(&self, s: &sessions::Session, focused: bool, tag: HFONT, small: HFONT) {
+        let Some((x, y, _)) = &s.frame else { return };
+        let (w, b) = (self.w, self.b);
+        let data = s.gpu.meter.borrow().diagnostics;
+        let sample = s.sample;
+        let renderer = s.gpu.label(s.texture.is_some(), self.gpu);
+        let transport = match (sample.gfx, sample.udp) {
+            _ if sample.udp_gfx_bytes > 0 => "GFX/UDP",
+            (true, true) => "EGFX + UDP",
+            (true, false) => "EGFX/TCP",
+            (false, true) => "RDP + UDP",
+            _ => "RDP/TCP",
+        };
+        let narrow = w < 520;
+        let network_width = if narrow { 0 } else { 220 };
+        self.write(
+            [0, 36, w - network_width, 21],
+            &format!("{renderer}  ·  {transport}  ·  {x}×{y}"),
+            tag,
+            LILAC,
+            0,
+        );
+        if !narrow {
+            let network = sample.network.map_or_else(
+                || "TCP stats unavailable".to_owned(),
+                |(kbps, ms)| format!("TCP {kbps} kb/s in  ·  {ms} ms RTT"),
+            );
+            self.write(
+                [w - network_width, 36, network_width, 21],
+                &network,
+                tag,
+                MUTED,
+                DT_RIGHT,
+            );
+        }
+        let drawn = data.drawn.map_or_else(|| "—".into(), |v| v.to_string());
+        let delay = data
+            .queue_ms
+            .map_or_else(|| "—".into(), |v| format!("{v} ms"));
+        let divider = if narrow { w * 3 / 5 } else { w / 2 };
+        self.write(
+            [0, 56, divider, 22],
+            &format!("{drawn} FPS drawn  /  {} cap", sample.cap),
+            tag,
+            WHITE,
+            0,
+        );
+        let queue = match sample.delivered {
+            Some(n) if !narrow && data.drawn != Some(0) => {
+                format!("{n}/s queued  ·  Last queue {delay}")
+            }
+            _ => format!("Queue {delay}"),
+        };
+        self.write([divider, 56, w - divider, 22], &queue, tag, MUTED, DT_RIGHT);
+
+        let counts = format!("AVC {}  ·  Direct {}", data.avc, data.direct);
+        let health = format!("Restarts {}  ·  Failures {}", data.restarts, data.failures);
+        let health_color = if data.failures > 0 || data.restarts > 0 {
+            GOLD
+        } else {
+            MUTED
+        };
+        if narrow {
+            self.write([0, b - 52, w, 17], &counts, tag, WHITE, 0);
+            self.write([0, b - 35, w, 17], &health, tag, health_color, 0);
+        } else {
+            self.write([0, b - 49, w / 2, 22], &counts, small, WHITE, 0);
+            self.write(
+                [w / 2, b - 49, w - w / 2, 22],
+                &format!("Decoder  ·  {health}"),
+                tag,
+                health_color,
+                DT_RIGHT,
+            );
+        }
+        let hint = if focused {
+            "Ctrl+Alt+Home to release input"
+        } else {
+            "Select left pane for input"
+        };
+        self.write(
+            [
+                0,
+                b - if narrow { 18 } else { 26 },
+                w,
+                if narrow { 17 } else { 22 },
+            ],
+            hint,
+            tag,
+            MINT,
+            0,
+        );
+    }
+
+    unsafe fn live(&self, s: &sessions::Session, focused: bool, top: i32, bottom: i32) -> bool {
         let w = self.w;
         let r = self.r(2, top, w - 4, bottom - top - 2);
         let width = r.right - r.left;
@@ -766,14 +845,14 @@ impl Painter {
                 snapshot = s.gpu.snapshot(texture, (*x, *y));
                 let Some(frame) = snapshot.as_ref() else {
                     rect(self.dc, r, 0);
-                    return;
+                    return false;
                 };
                 &frame.2
             } else {
                 pixels
             };
             if pixels.len() != usize::from(*x) * usize::from(*y) * 4 {
-                return;
+                return false;
             }
             let r = sessions::fit(r, *x, *y);
             let width = r.right - r.left;
@@ -784,7 +863,7 @@ impl Painter {
             info.bmiHeader.biHeight = -(*y as i32);
             info.bmiHeader.biPlanes = 1;
             info.bmiHeader.biBitCount = 32;
-            StretchDIBits(
+            let lines = StretchDIBits(
                 self.dc,
                 r.left,
                 r.top,
@@ -799,6 +878,7 @@ impl Painter {
                 DIB_RGB_COLORS,
                 SRCCOPY,
             );
+            return lines > 0;
         } else if let Some(term) = s.terminal.as_ref().filter(|_| s.ready) {
             let scr = term.screen();
             let used = scr
@@ -864,5 +944,6 @@ impl Painter {
                 DT_CENTER,
             );
         }
+        false
     }
 }

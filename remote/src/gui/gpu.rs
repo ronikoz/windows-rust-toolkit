@@ -53,19 +53,52 @@ struct DrawRate {
     last: Option<u32>,
 }
 impl DrawRate {
-    fn record(&mut self, now: std::time::Instant) {
+    fn advance(&mut self, now: std::time::Instant) {
         let dt = now.duration_since(*self.start.get_or_insert(now));
         if dt.as_secs() >= 1 {
             self.last = Some((f64::from(self.count) / dt.as_secs_f64()).round() as u32);
             self.start = Some(now);
             self.count = 0;
         }
+    }
+    fn record(&mut self, now: std::time::Instant) {
+        self.advance(now);
         self.count = self.count.saturating_add(1);
     }
 }
 impl Renderer {
+    #[cfg(test)]
     pub fn draw_rate(&self) -> Option<u32> {
         self.draws.get().last
+    }
+
+    pub fn refresh_diagnostics(
+        &mut self,
+        now: std::time::Instant,
+        sample: crate::quality::Sample,
+    ) -> bool {
+        let mut rate = self.draws.get();
+        rate.advance(now);
+        self.draws.set(rate);
+        self.meter
+            .get_mut()
+            .refresh(rate.start.unwrap_or(now), rate.last, sample)
+    }
+
+    pub fn gdi_drawn(&self, now: std::time::Instant) {
+        // A GPU retry of this sample is a repaint. Drop the stale D2D
+        // backing bitmap so the next target always receives a full upload.
+        let mut meter = self.meter.borrow_mut();
+        if meter.pending() {
+            if let Ok(mut surface) = self.surface.try_borrow_mut() {
+                *surface = None;
+                self.damage.set(None);
+            }
+            let mut rate = self.draws.get();
+            rate.record(now);
+            self.draws.set(rate);
+            meter.drawn(now);
+        }
     }
 
     pub fn changed(&mut self, r: Region) {
@@ -86,6 +119,7 @@ impl Renderer {
         self.device_lost.set(false);
         self.damage.set(None);
         self.draws.set(DrawRate::default());
+        self.meter.get_mut().reset_display();
     }
     pub unsafe fn present(
         &self,
@@ -200,7 +234,7 @@ impl Renderer {
         if probe == 41 {
             probe_marker("resumed");
         }
-        if updated {
+        if updated && self.meter.borrow().pending() {
             let mut rate = self.draws.get();
             let now = std::time::Instant::now();
             self.meter.borrow_mut().drawn(now);
@@ -280,6 +314,32 @@ impl Surface {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn gdi_counts_new_frames_only_and_idle_timer_reports_zero() {
+        use std::time::{Duration, Instant};
+        let mut renderer = Renderer::default();
+        let start = Instant::now();
+        let sample = crate::quality::Sample {
+            enqueued: Some(start),
+            ..Default::default()
+        };
+        renderer.refresh_diagnostics(start, sample);
+        renderer.meter.get_mut().queued(sample);
+        renderer.changed(Region::full(64, 64));
+        renderer.gdi_drawn(start + Duration::from_millis(7));
+        assert!(
+            renderer.damage.get().is_none(),
+            "GPU retry would count twice"
+        );
+        renderer.gdi_drawn(start + Duration::from_millis(8));
+        assert!(renderer.refresh_diagnostics(start + Duration::from_secs(1), sample));
+        assert_eq!(renderer.meter.borrow().diagnostics.drawn, Some(1));
+        assert_eq!(renderer.meter.borrow().diagnostics.queue_ms, Some(7));
+        assert!(renderer.refresh_diagnostics(start + Duration::from_secs(2), sample));
+        assert_eq!(renderer.meter.borrow().diagnostics.drawn, Some(0));
+        assert!(!renderer.refresh_diagnostics(start + Duration::from_secs(3), sample));
+    }
+
     #[test]
     fn draw_rate_counts_elapsed_time_and_resets() {
         let mut r = Renderer::default();

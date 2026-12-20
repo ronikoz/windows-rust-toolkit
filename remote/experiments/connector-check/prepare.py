@@ -95,13 +95,13 @@ def prepare(stage):
     egfx = unpack(stage, "ironrdp-egfx", "0.6.0", "45a3d81c569943c37648a5dac49efc4a0781689884f5a72cc44d324251f0e74f")
     patch_egfx.patch(egfx, replace)
     expected = {
-        egfx: "d2805b38bf9098d032081715b49b30208d99179e0fa31dd0b109dd1bfc4cb372",
+        egfx: "ae86dea4ad4eb10c3db4fc950912a025bd81508a1d38c1ee46d80f95523d7bed",
         card: "601492911ea41a8f4f32cb866365efcac8a92fc66f984eb147a776de84660ac2",
         dns: "5b00a991164b8e36454773fe1bccf61ea8e5d706090ea10a82ff437ba4c8fad2",
     }
 
     # Validate all candidates and existing copies before installing any.
-    destinations = {folder: root / (folder.name + ("-a13" if folder == egfx else "")) for folder in expected}
+    destinations = {folder: root / (folder.name + ("-a16" if folder == egfx else "")) for folder in expected}
     for folder, digest in expected.items():
         verify(folder, digest)
         dest = destinations[folder]

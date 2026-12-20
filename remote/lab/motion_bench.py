@@ -77,6 +77,8 @@ def visible(lines):
         raise ValueError("expected timestamp_us,frame_id")
     count = changes = missed = max_gap = longest_hold = 0
     bins = Counter()
+    # Exclude both clipped intervals at the edges of the capture.
+    intervals = []
     for n, row in enumerate(rows, 2):
         if len(row) != 2 or not all(v.isdecimal() for v in row):
             raise ValueError(f"invalid capture row {n}")
@@ -93,6 +95,8 @@ def visible(lines):
             if frame != last_id:
                 # A change exactly at one second closes the first interval.
                 bins[(t - start - 1) // 1_000_000] += 1
+                if changes:
+                    intervals.append(t - last_change)
                 changes += 1
                 missed += frame - last_id - 1
                 last_change = t
@@ -102,7 +106,11 @@ def visible(lines):
         raise ValueError("need a full second of captures")
     duration = (previous - start) / 1_000_000
     seconds = [bins[i] for i in range((previous - start) // 1_000_000)]
-    return dict(seconds=duration, capture_hz=round((count - 1) / duration, 2),
+    intervals.sort()
+    p95 = intervals[(95 * len(intervals) - 1) // 100] if intervals else None
+    return dict(seconds=duration, p95_change_interval_us=p95,
+                full_seconds_at_least_60=sum(value >= 60 for value in seconds),
+                capture_hz=round((count - 1) / duration, 2),
                 observed_changes_per_s=round(changes / duration, 2),
                 min_full_second=min(seconds), full_second_counts=seconds,
                 unobserved_ids=missed, max_capture_gap_us=max_gap,

@@ -38,7 +38,7 @@ class Integrity(unittest.TestCase):
         marker.write_bytes(b"prior version")
         self.generate()
         self.assertEqual(marker.read_bytes(), b"prior version")
-        direct = self.root / "ironrdp-egfx-0.6.0-a13/src/client/direct.rs"
+        direct = self.root / "ironrdp-egfx-0.6.0-a16/src/client/direct.rs"
         direct.write_bytes(b"changed")
         with self.assertRaises(ValueError):
             self.generate()

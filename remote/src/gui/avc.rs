@@ -44,7 +44,18 @@ impl Drop for Slot {
 thread_local! {
     #[cfg(test)]
     pub(crate) static CPU_FRAMES:std::cell::Cell<u64>=const{std::cell::Cell::new(0)};
+    static RESTARTS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static FAILURES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static DECODED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+pub(super) fn reset_diagnostics() {
+    RESTARTS.set(0);
+    FAILURES.set(0);
+}
+
+pub(super) fn diagnostics() -> (u64, u64) {
+    (RESTARTS.get(), FAILURES.get())
 }
 
 /// Successful AVC pictures returned on this calling thread across all decoders.
@@ -306,6 +317,16 @@ impl Decoder {
     }
 
     fn submit(&mut self, data: &[u8], mode: Output) -> DecoderResult<Picture> {
+        // Count an unsuccessful submission once, never each internal replay.
+        self.submit_inner(data, mode).inspect_err(|_| {
+            if self.awaiting_idr {
+                crate::egfx::missing_reference();
+            }
+            FAILURES.set(FAILURES.get().saturating_add(1));
+        })
+    }
+
+    fn submit_inner(&mut self, data: &[u8], mode: Output) -> DecoderResult<Picture> {
         self.awaiting_idr = false;
         let (bytes, anchor) = validated(data)?;
         if matches!(mode, Output::Texture {width, height, ..} if !(1..=4096).contains(&width) || !(1..=4096).contains(&height))
@@ -316,6 +337,12 @@ impl Decoder {
         let result = if self.failed {
             Err(DecoderError::msg("AVC decoder awaiting IDR"))
         } else {
+            // Count only real first submissions, across RGB, planar and direct
+            // paths. Neither reference replay nor the retry crosses this point.
+            #[cfg(any(test, debug_assertions))]
+            if crate::egfx::lab_loss_due() {
+                self.lose_device_for_test();
+            }
             self.exchange(bytes.clone(), mode, Vec::new())
         };
         let frame = match result {
@@ -345,6 +372,7 @@ impl Decoder {
                 let frame = recovered?;
                 fresh.restart_at = cooldown;
                 *self = fresh;
+                RESTARTS.set(RESTARTS.get().saturating_add(1));
                 frame
             }
         };
@@ -385,6 +413,9 @@ impl H264Decoder for Decoder {
             self.reset_pending = true;
         } else if let Some(next) = self.replacement() {
             *self = next;
+            RESTARTS.set(RESTARTS.get().saturating_add(1));
+        } else {
+            FAILURES.set(FAILURES.get().saturating_add(1));
         }
     }
 }
@@ -930,6 +961,7 @@ fn replay_requires_matching_local_parameter_sets_and_bounded_history() {
 #[test]
 #[ignore = "requires D3D11 AVC hardware"]
 fn predictive_device_loss_replays_without_duplicate_output() {
+    reset_diagnostics();
     let idr = red_idr();
     let p1 = [0, 0, 0, 1, 65, 226, 66, 128, 131];
     let p2 = [0, 0, 0, 1, 65, 228, 130, 128, 131];
@@ -956,6 +988,7 @@ fn predictive_device_loss_replays_without_duplicate_output() {
         assert_eq!(decoded_frames() - before, 3);
         d.restart_at = None;
     }
+    assert_eq!(diagnostics(), (2, 0));
     d.history = History::default();
     d.lose_device_for_test();
     assert!(d.decode(&p1).is_err() && d.needs_keyframe());
@@ -964,8 +997,10 @@ fn predictive_device_loss_replays_without_duplicate_output() {
     assert!(d.decode(&idr).is_ok() && !d.needs_keyframe());
     d.lose_device_for_test();
     assert!(d.decode(&idr).is_err() && d.needs_keyframe());
+    assert_eq!(diagnostics(), (3, 4));
     d.restart_at = Some(Instant::now());
     assert!(d.decode(&idr).is_ok() && !d.needs_keyframe());
+    assert_eq!(diagnostics(), (4, 4));
 }
 
 #[test]

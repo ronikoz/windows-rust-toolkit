@@ -51,8 +51,18 @@ class MotionTests(unittest.TestCase):
                 rows.append(f"{round(i * 1_000_000 / 120)},{frame}")
             result = visible(rows)
             self.assertEqual(result["capture_hz"], 120)
+            self.assertEqual(result["full_seconds_at_least_60"], 2 if stall else 3)
             self.assertEqual(result["full_second_counts"], [60, 0 if stall else 60, 60])
             self.assertEqual(result["unobserved_ids"], 60 if stall else 0)
+
+    def test_interval_percentile_ignores_clipped_edges(self):
+        header = "timestamp_us,frame_id"
+        result = visible([header, "0,1", "100,2", "200,2", "250,3",
+                          "500000,4", "1000000,4"])
+        self.assertEqual(result["p95_change_interval_us"], 499750)
+        self.assertEqual(result["full_seconds_at_least_60"], 0)
+        self.assertIsNone(visible([header, "0,1", "800000,2", "1100000,2"])
+                          ["p95_change_interval_us"])
 
     def test_invalid_capture(self):
         for end in ("0,2", "500000,0", "1500000,3", "500000,", "500000,2"):
