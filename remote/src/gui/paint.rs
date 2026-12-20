@@ -362,7 +362,13 @@ impl Painter {
                         (false, true) => "RDP + UDP",
                         _ => p[3],
                     },
-                    if self.gpu { "Direct2D" } else { "GDI" },
+                    if v.texture.is_some() {
+                        "Direct GPU"
+                    } else if self.gpu {
+                        "Direct2D"
+                    } else {
+                        "GDI"
+                    },
                     v.sample.cap,
                     v.sample.delivered.map_or_else(
                         || "sampling".to_string(),
@@ -577,7 +583,7 @@ pub unsafe fn item(h: HWND, d: &DRAWITEMSTRUCT) {
                     s.gpu.draw_rate()
                 ))
             );
-            presented = s.gpu.present(d.hwndItem, (w, b), frame, key, |dc| {
+            let chrome = |dc| {
                 let painter = Painter {
                     gpu: true,
                     h,
@@ -593,7 +599,17 @@ pub unsafe fn item(h: HWND, d: &DRAWITEMSTRUCT) {
                     frame.0,
                     frame.1,
                 )
-            });
+            };
+            if let Some(texture) = &s.texture {
+                presented = s
+                    .gpu
+                    .present_direct(d.hwndItem, (w, b), texture, key, chrome);
+                if !presented {
+                    s.display_failed.set(true);
+                }
+            } else {
+                presented = s.gpu.present(d.hwndItem, (w, b), frame, key, chrome);
+            }
         });
         if presented {
             return;
@@ -719,6 +735,9 @@ impl Painter {
         let width = r.right - r.left;
         let height = r.bottom - r.top;
         if let Some((x, y, pixels)) = &s.frame {
+            if s.texture.is_some() || pixels.len() != usize::from(*x) * usize::from(*y) * 4 {
+                return;
+            }
             let r = sessions::fit(r, *x, *y);
             let width = r.right - r.left;
             let height = r.bottom - r.top;

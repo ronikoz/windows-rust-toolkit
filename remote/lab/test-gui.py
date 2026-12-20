@@ -32,7 +32,11 @@ def run(root, args, check):
     startup = subprocess.STARTUPINFO()
     startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
     startup.wShowWindow = 4 if args or (check is edit and "--uia" in sys.argv) else 0
-    p = subprocess.Popen([sys.argv[1], *args], env=dict(os.environ, LOCALAPPDATA=str(root)),
+    env = dict(os.environ, LOCALAPPDATA=str(root))
+    # Exercise shipped defaults without inheriting lab overrides or metrics output.
+    for key in ("WRT_RDP_GFX", "WRT_RDP_GPU_COLOR", "WRT_RDP_UDP", "WRT_RDP_METRICS"):
+        env.pop(key, None)
+    p = subprocess.Popen([sys.argv[1], *args], env=env,
                          startupinfo=startup)
     found = []
 
@@ -165,7 +169,7 @@ def demo(click, field, tree, drag):
     assert field(22) == "Choose a profile"
 
 
-def compact_editor(click, profile=False):
+def compact_editor(click, profile=False, *, login=False):
     # Match the app's per-monitor coordinates even under a DPI-unaware Python host.
     awareness = ui.SetThreadDpiAwarenessContext
     awareness.argtypes = [w.HANDLE]
@@ -194,13 +198,13 @@ def compact_editor(click, profile=False):
                                    (rect.top + rect.bottom - height) // 2, width, height, 0x14)
             assert ui.MonitorFromWindow(h, 0) == monitor
             assert ui.GetDpiForWindow(h) == x.value
-            check_bounds(click, profile)
-        print(f"Editor layout passed on {len(displays)} display(s)")
+            check_bounds(click, profile, login)
+        print(f"Layout passed on {len(displays)} display(s)")
     finally:
         awareness(previous)
 
 
-def check_bounds(click, profile):
+def check_bounds(click, profile, login):
     h = w.HWND(click.parent)
     ui.GetDpiForWindow.argtypes = [w.HWND]
     dpi = ui.GetDpiForWindow(h)
@@ -217,6 +221,13 @@ def check_bounds(click, profile):
     window = w.RECT()
     assert ui.GetWindowRect(h, c.byref(window))
     assert window.bottom - window.top <= round(620 * dpi / 96) + 1
+    if login:
+        for left, right in ((169, 170), (170, 171), (177, 178)):
+            assert bounds(left).right <= bounds(right).left, (left, right)
+        assert max(bounds(i).bottom for i in (169, 170, 171)) <= min(
+            bounds(i).top for i in (177, 178))
+        assert max(bounds(i).bottom for i in (177, 178)) <= bounds(165).top
+        return
     if profile:
         assert bounds(111).bottom <= bounds(5).top
         assert bounds(112).right <= bounds(176).left
@@ -304,7 +315,9 @@ def reload_groups(click, field, tree, drag):
 
 
 def create(click, field, tree, drag):
-    for button, protocol in [(170, "RDP"), (171, "SSH")]:
+    # Embedded builds reserve 170/171 for color and FPS during sign-in.
+    buttons = (179, 180) if click.control(165) else (170, 171)
+    for button, protocol in zip(buttons, ("RDP", "SSH")):
         click(button)
         assert field(115) == protocol and not field(113)
         click(106)
@@ -327,6 +340,79 @@ def create(click, field, tree, drag):
     click(133)
 
 
+def shown(click, control_id):
+    # IsWindowVisible would also test the hidden synthetic parent.
+    hwnd = click.control(control_id)
+    assert hwnd, f"Missing control {control_id}"
+    return bool(ui.GetWindowLongW(w.HWND(hwnd), -16) & 0x10000000)  # WS_VISIBLE
+
+
+RDP_OPTIONS = {
+    169: ("Auto size", "720p", "900p", "1080p", "1440p 150%", "4K 200%"),
+    170: ("Auto color", "16 bit", "24 bit", "32 bit"),
+    171: ("Auto FPS", "15 FPS", "24 FPS", "30 FPS", "60 FPS"),
+    177: ("Classic", "Auto GPU", "Direct GPU"),
+    178: ("Auto", "TCP", "UDP"),
+}
+
+
+def rdp_login(click, field, tree, drag):
+    if not click.control(165):
+        return  # External-client build has no embedded sign-in page.
+    assert field(135) == "Connect"
+    assert field(115) == "RDP"
+    click(135)
+    for i in RDP_OPTIONS:
+        assert shown(click, i), f"Hidden RDP control {i}"
+        assert ui.GetWindowLongW(w.HWND(click.control(i)), -16) & 0x10000, f"No tab stop {i}"
+    assert "Sign in" in field(22) and not shown(click, 164)
+    defaults = {i: labels[0] for i, labels in RDP_OPTIONS.items()}
+
+    def verify(expected):
+        for i, value in expected.items():
+            assert shown(click, i), f"Hidden RDP control {i}"
+            label = field(i)
+            if i in (177, 178):
+                prefix = "Acceleration" if i == 177 else "Transport"
+                assert label.startswith(prefix) and label.endswith(" " + value), (i, label, value)
+            else:
+                assert label == value, (i, label, value)
+        hint = field(168)
+        if expected[177] == "Direct GPU":
+            assert "Full frames only" in hint and "May disconnect" in hint, hint
+        else:
+            assert "May disconnect" not in hint, hint
+
+    verify(defaults)
+    compact_editor(click, login=True)
+    for i, labels in RDP_OPTIONS.items():
+        for value in (*labels[1:], labels[0]):
+            click(i)
+            verify({**defaults, i: value})
+
+    # Lower color depth disables GPU. Enabling it again selects 32 bit.
+    click(170)
+    click(177)
+    verify({**defaults, 170: "32 bit", 177: "Auto GPU"})
+    click(177)
+    click(170)  # 32 bit -> Auto color
+    click(170)  # Auto color -> 16 bit
+    verify({**defaults, 170: "16 bit"})
+    for i in (169, 171, 177, 177, 178, 178):
+        click(i)
+    verify({169: "720p", 170: "32 bit", 171: "15 FPS", 177: "Direct GPU", 178: "UDP"})
+    field(162, "fixture")
+    field(163, "synthetic")
+    assert send(click.control(163), 14) == len("synthetic")  # WM_GETTEXTLENGTH only
+    click(106)
+    assert not field(162) and send(click.control(163), 14) == 0
+    assert all(not shown(click, i) for i in RDP_OPTIONS)
+    click(135)
+    verify(defaults)
+    click(106)
+    print("RDP display, acceleration, transport, color compatibility and cancel/reset passed")
+
+
 def check_login_accessibility(click):
     import comtypes.client
     uia = comtypes.client.GetModule("UIAutomationCore.dll")
@@ -347,6 +433,8 @@ def edit(click, field, tree, drag):
     if field(135) == "Connect":
         click(135)
         assert "Sign in" in field(22)
+        assert shown(click, 164)
+        assert all(not shown(click, i) for i in RDP_OPTIONS)
         if "--uia" in sys.argv:
             check_login_accessibility(click)
         field(162, "fixture")
@@ -398,6 +486,7 @@ if __name__ == "__main__":
         (root / "groups").mkdir()
         run(root / "groups", [], groups)
         run(root / "groups", [], reload_groups)
+        run(root / "groups", [], rdp_login)
         grouped = json.loads((root / "groups" / path.relative_to(root)).read_bytes())
         assert grouped["folders"] == ["Sites/North", "Sites/South", "Archive"]
         assert [entry["folder"] for entry in grouped["connections"]] == ["Sites/South"] * 2

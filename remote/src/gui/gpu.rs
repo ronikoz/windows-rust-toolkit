@@ -1,5 +1,7 @@
 //! UI-thread-only Direct2D presenter. The CPU image stays authoritative for
 //! device loss, unsupported adapters and the original GDI paint path.
+#[path = "direct.rs"]
+mod direct;
 use crate::frame::Region;
 use std::cell::RefCell;
 use windows::{
@@ -18,6 +20,7 @@ use windows_sys::Win32::{Foundation::RECT, Graphics::Gdi::HDC};
 pub struct Renderer {
     pub meter: RefCell<crate::motion::Meter>,
     surface: RefCell<Option<Surface>>,
+    direct: RefCell<Option<direct::Presenter>>,
     damage: std::cell::Cell<Option<Region>>,
     failed: std::cell::Cell<bool>,
     draws: std::cell::Cell<DrawRate>,
@@ -60,6 +63,7 @@ impl Renderer {
     }
     pub fn release(&mut self) {
         *self.surface.get_mut() = None;
+        *self.direct.get_mut() = None;
         self.draws.set(DrawRate::default());
     }
     pub unsafe fn present(
@@ -70,6 +74,10 @@ impl Renderer {
         key: String,
         chrome: impl FnOnce(HDC) -> RECT,
     ) -> bool {
+        let Ok(mut direct) = self.direct.try_borrow_mut() else {
+            return false;
+        };
+        *direct = None;
         if self.failed.get() || viewport.0 <= 0 || viewport.1 <= 0 {
             return false;
         }

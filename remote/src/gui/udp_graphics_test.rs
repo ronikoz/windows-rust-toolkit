@@ -18,6 +18,18 @@ use rustls::pki_types::{pem::PemObject, CertificateDer, PrivateKeyDer};
 #[test]
 #[ignore = "requires WRT_TEST_OPENSSL, WRT_RDP_GFX=1 and hardware D3D11"]
 fn encrypted_graphics_to_native_pixels() {
+    encrypted(false);
+}
+
+#[test]
+#[ignore = "requires OpenSSL and D3D11"]
+fn encrypted_graphics_to_direct_texture() {
+    encrypted(true);
+}
+
+fn encrypted(direct: bool) {
+    let cpu_before = crate::avc::CPU_FRAMES.get();
+    let size = if direct { 128 } else { 160 };
     let exe = std::path::PathBuf::from(std::env::var_os("WRT_TEST_OPENSSL").unwrap());
     assert!(exe.is_absolute());
     let output = std::process::Command::new(exe)
@@ -92,7 +104,8 @@ fn encrypted_graphics_to_native_pixels() {
     let selected = CapabilitySet::V8_1 {
         flags: CapabilitiesV81Flags::AVC420_ENABLED,
     };
-    let mut channels = DrdynvcClient::new().with_dynamic_channel(crate::egfx::pipeline().unwrap());
+    let mut channels =
+        DrdynvcClient::new().with_dynamic_channel(crate::egfx::pipeline(direct, true).unwrap());
     let create = DrdynvcServerPdu::Create(CreateRequestPdu::new(
         1,
         ironrdp_egfx::CHANNEL_NAME.to_owned(),
@@ -130,8 +143,8 @@ fn encrypted_graphics_to_native_pixels() {
     assert!(stage.reliable_udp_dvc_tunnel_in_use());
     let mut image = DecodedImage::new(
         ironrdp_graphics::image_processing::PixelFormat::BgrA32,
-        160,
-        160,
+        size,
+        size,
     );
     let before = crate::avc::decoded_frames();
     let mut sent = 0u64;
@@ -144,8 +157,8 @@ fn encrypted_graphics_to_native_pixels() {
     let mut pdus = vec![
         GfxPdu::CapabilitiesConfirm(CapabilitiesConfirmPdu::from_typed(&selected)),
         GfxPdu::ResetGraphics(ResetGraphicsPdu {
-            width: 160,
-            height: 160,
+            width: size.into(),
+            height: size.into(),
             monitors: vec![],
         }),
         GfxPdu::CreateSurface(CreateSurfacePdu {
@@ -156,8 +169,8 @@ fn encrypted_graphics_to_native_pixels() {
         }),
         GfxPdu::MapSurfaceToOutput(MapSurfaceToOutputPdu {
             surface_id: 7,
-            output_origin_x: 16,
-            output_origin_y: 8,
+            output_origin_x: if direct { 0 } else { 16 },
+            output_origin_y: if direct { 0 } else { 8 },
         }),
     ];
     for (frame_id, data, channel) in [
@@ -215,6 +228,27 @@ fn encrypted_graphics_to_native_pixels() {
         }
         assert_eq!(sent, side.graphics_bytes());
         assert_eq!(crate::avc::decoded_frames() - before, u64::from(frame_id));
+        if direct {
+            assert_eq!(crate::avc::CPU_FRAMES.get(), cpu_before);
+            let (w, h, texture) = crate::egfx::take_ready()
+                .unwrap()
+                .expect("missing direct texture");
+            assert_eq!((w, h), (128, 128));
+            assert!(image
+                .data()
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|p| p[..3] == [0; 3]));
+            // Only this test reads the resulting texture to verify RGB.
+            let rgba = crate::resident::readback(&texture, 128, 128).unwrap();
+            assert!(rgba
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|p| p[2 - channel] > 245 && p[channel] < 10 && p[1] < 10));
+            continue;
+        }
         for y in 8..136 {
             for x in 16..144 {
                 let offset = (y * 160 + x) * 4;

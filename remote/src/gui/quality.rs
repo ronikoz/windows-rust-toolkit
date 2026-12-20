@@ -6,12 +6,65 @@ use std::{
 };
 use windows_sys::Win32::Networking::WinSock::{TCP_INFO_v0, WSAIoctl, SIO_TCP_INFO};
 
-#[derive(Default, Clone, Copy)]
+pub const ACCELERATION: i32 = 177;
+pub const TRANSPORT: i32 = 178;
+pub const CONTROLS: [i32; 5] = [169, 170, 171, ACCELERATION, TRANSPORT];
+
+#[derive(Clone, Copy, PartialEq)]
+enum Acceleration {
+    Classic,
+    Auto,
+    Direct,
+}
+
+#[derive(Clone, Copy)]
+enum Transport {
+    Auto,
+    Tcp,
+    Udp,
+}
+
+#[derive(Clone, Copy)]
 pub struct Options {
     size: usize,
     color: usize,
     speed: usize,
+    acceleration: Acceleration,
+    gpu_color: bool,
+    transport: Transport,
 }
+
+impl Transport {
+    fn from_env(mode: Option<&std::ffi::OsStr>) -> Self {
+        match mode {
+            None => Self::Auto,
+            Some(value) if value == "auto" => Self::Auto,
+            Some(value) if value == "1" => Self::Udp,
+            _ => Self::Tcp,
+        }
+    }
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        use std::env::var_os;
+        use std::ffi::OsStr;
+        let enabled = |name: &str| var_os(name).as_deref() == Some(OsStr::new("1"));
+        Self {
+            size: 0,
+            color: 0,
+            speed: 0,
+            acceleration: if enabled("WRT_RDP_GFX") {
+                Acceleration::Auto
+            } else {
+                Acceleration::Classic
+            },
+            gpu_color: enabled("WRT_RDP_GPU_COLOR"),
+            transport: Transport::from_env(var_os("WRT_RDP_UDP").as_deref()),
+        }
+    }
+}
+
 const SIZES: [(u16, u16, u32); 6] = [
     (1920, 1080, 100),
     (1280, 720, 100),
@@ -26,12 +79,55 @@ impl Options {
     pub fn cycle(&mut self, id: i32) {
         match id {
             169 => self.size = (self.size + 1) % SIZES.len(),
-            170 => self.color = (self.color + 1) % COLORS.len(),
+            170 => {
+                self.color = (self.color + 1) % COLORS.len();
+                if COLORS[self.color] != 32 {
+                    self.acceleration = Acceleration::Classic;
+                }
+            }
             171 => self.speed = (self.speed + 1) % FPS.len(),
+            ACCELERATION => {
+                self.acceleration = match self.acceleration {
+                    Acceleration::Classic => Acceleration::Auto,
+                    Acceleration::Auto => Acceleration::Direct,
+                    Acceleration::Direct => Acceleration::Classic,
+                };
+                self.gpu_color = self.acceleration != Acceleration::Classic;
+                if self.gpu_color && COLORS[self.color] != 32 {
+                    self.color = 3;
+                }
+            }
+            TRANSPORT => {
+                self.transport = match self.transport {
+                    Transport::Auto => Transport::Tcp,
+                    Transport::Tcp => Transport::Udp,
+                    Transport::Udp => Transport::Auto,
+                }
+            }
             _ => (),
         }
     }
-    pub fn labels(self) -> [&'static str; 3] {
+    pub fn direct(self) -> bool {
+        self.acceleration == Acceleration::Direct
+    }
+
+    pub fn udp(self, graphics: bool, dvc: bool) -> bool {
+        dvc && match self.transport {
+            Transport::Auto => graphics,
+            Transport::Tcp => false,
+            Transport::Udp => true,
+        }
+    }
+
+    pub fn hint(self) -> &'static str {
+        if self.direct() {
+            "Experimental Direct GPU · Full frames only · May disconnect"
+        } else {
+            "Display and transport   /   Click or press Space to cycle"
+        }
+    }
+
+    pub fn labels(self) -> [&'static str; 5] {
         [
             [
                 "Auto size",
@@ -43,6 +139,16 @@ impl Options {
             ][self.size],
             ["Auto color", "16 bit", "24 bit", "32 bit"][self.color],
             ["Auto FPS", "15 FPS", "24 FPS", "30 FPS", "60 FPS"][self.speed],
+            match self.acceleration {
+                Acceleration::Classic => "Acceleration · Classic",
+                Acceleration::Auto => "Acceleration · Auto GPU",
+                Acceleration::Direct => "Acceleration · Direct GPU",
+            },
+            match self.transport {
+                Transport::Auto => "Transport · Auto",
+                Transport::Tcp => "Transport · TCP",
+                Transport::Udp => "Transport · UDP",
+            },
         ]
     }
     pub fn configure(self, mut cfg: c::Config) -> c::Config {
@@ -61,11 +167,12 @@ impl Options {
                 180
             }
         });
-        let depth = if self.color == 0 && self.size == 1 {
-            16
-        } else {
-            COLORS[self.color]
-        };
+        let depth =
+            if self.color == 0 && self.size == 1 && self.acceleration == Acceleration::Classic {
+                16
+            } else {
+                COLORS[self.color]
+            };
         if depth != 32 {
             cfg.bitmap = Some(c::BitmapConfig {
                 color_depth: depth,
@@ -82,7 +189,9 @@ impl Options {
             .bitmap
             .as_ref()
             .map_or(32, |b| b.color_depth);
-        let channels = self.channels(depth, crate::egfx::pipeline);
+        let channels = self.channels(depth, || {
+            crate::egfx::pipeline(self.direct(), self.gpu_color)
+        });
         connector.config.support_dyn_vc_gfx_protocol = channels.as_ref().is_some_and(|dvc| {
             dvc.has_channel_name_of_type::<ironrdp_egfx::client::GraphicsPipelineClient>(
                 ironrdp_egfx::CHANNEL_NAME,
@@ -98,7 +207,9 @@ impl Options {
         depth: u32,
         create: impl FnOnce() -> Option<ironrdp_egfx::client::GraphicsPipelineClient>,
     ) -> Option<ironrdp_dvc::DrdynvcClient> {
-        let gfx = (depth == 32).then(create).flatten();
+        let gfx = (self.acceleration != Acceleration::Classic && depth == 32)
+            .then(create)
+            .flatten();
         if self.size != 0 && gfx.is_none() {
             return None;
         }
@@ -309,6 +420,60 @@ impl Adaptive {
 mod tests {
     use super::*;
     #[test]
+    fn transport_policy_requires_dvc_and_defaults_to_graphics() {
+        for (mode, resize_only, graphics) in [
+            (None, false, true),
+            (Some("auto"), false, true),
+            (Some("0"), false, false),
+            (Some("1"), true, true),
+            (Some(""), false, false),
+            (Some("invalid"), false, false),
+        ] {
+            let options = Options {
+                transport: Transport::from_env(mode.map(std::ffi::OsStr::new)),
+                ..Default::default()
+            };
+            for (offered, expected) in [(false, resize_only), (true, graphics)] {
+                assert!(!options.udp(offered, false));
+                assert_eq!(
+                    options.udp(offered, true),
+                    expected,
+                    "{mode:?} graphics={offered}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn dialog_cycles_and_enforces_compatible_modes() {
+        let mut options = Options {
+            acceleration: Acceleration::Classic,
+            transport: Transport::Auto,
+            ..Default::default()
+        };
+        assert!(options
+            .channels(32, || panic!("classic created decoder"))
+            .is_some());
+        assert!(!options.udp(false, true));
+        assert!(options.udp(true, true));
+        options.cycle(TRANSPORT);
+        assert!(!options.udp(true, true));
+        options.cycle(TRANSPORT);
+        assert!(options.udp(false, true));
+        assert!(!options.udp(true, false));
+        options.cycle(TRANSPORT);
+        assert!(!options.udp(false, true));
+        options.cycle(170);
+        options.cycle(ACCELERATION);
+        assert!(options.gpu_color && !options.direct());
+        assert_eq!(options.labels()[1], "32 bit");
+        options.cycle(ACCELERATION);
+        assert!(options.direct() && options.hint().contains("May disconnect"));
+        options.cycle(ACCELERATION);
+        assert!(options.acceleration == Acceleration::Classic);
+    }
+
+    #[test]
     fn classic_fallback_preserves_auto_resize() {
         let fixed = Options {
             size: 1,
@@ -333,6 +498,7 @@ mod tests {
         for size in [0, 3] {
             let options = Options {
                 size,
+                acceleration: Acceleration::Auto,
                 ..Default::default()
             };
             let channels = options

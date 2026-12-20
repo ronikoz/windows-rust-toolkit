@@ -20,6 +20,8 @@ pub struct Session {
     pub terminal: Option<vt100::Parser>,
     pub sample: quality::Sample,
     pub gpu: gpu::Renderer,
+    pub texture: Option<crate::avc::Texture>,
+    pub display_failed: std::cell::Cell<bool>,
     pub frame: Option<(u16, u16, Vec<u8>)>,
     keys: BTreeSet<u16>,
     mouse: (u16, u16, u8),
@@ -87,6 +89,8 @@ impl Pool {
                 ready: false,
                 terminal: ssh.then(|| vt100::Parser::new(24, 80, 0)),
                 frame: None,
+                texture: None,
+                display_failed: Default::default(),
                 gpu: Default::default(),
                 sample: Default::default(),
                 keys: BTreeSet::new(),
@@ -121,6 +125,9 @@ impl Session {
         }
     }
     fn poll(&mut self) -> Result<bool, &'static str> {
+        if self.display_failed.get() {
+            return Err("Direct GPU presentation failed. Reconnect with Auto GPU.");
+        }
         if self.broken {
             return Err("Input queue unavailable. Session stopped.");
         }
@@ -141,10 +148,21 @@ impl Session {
                     width,
                     height,
                     region,
+                    texture,
                     bgra,
                     sample,
                 }) => {
-                    region.apply(&mut self.frame, width, height, bgra)?;
+                    if let Some(t) = texture {
+                        self.texture = Some(t);
+                        self.frame = Some((width, height, Vec::new()));
+                    } else {
+                        if self.texture.is_some() {
+                            return Err(
+                                "Direct GPU requires full frames. Reconnect with Auto GPU.",
+                            );
+                        }
+                        region.apply(&mut self.frame, width, height, bgra)?;
+                    }
                     self.gpu.meter.get_mut().queued(sample);
                     self.gpu.changed(region);
                     self.sample = sample;
@@ -219,15 +237,19 @@ impl App {
         let i = self.selected.ok_or("Select a profile")?;
         let e = &self.data.connections[i];
         let ssh = kind(e) == "SSH";
-        if !ssh && (id == CONNECT || (169..=171).contains(&id)) {
+        if !ssh && (id == CONNECT || quality::CONTROLS.contains(&id)) {
             if id == CONNECT {
                 self.pool.quality = Default::default();
             }
             self.pool.quality.cycle(id);
-            for (k, title) in self.pool.quality.labels().iter().enumerate() {
-                put(h, 169 + k as i32, title);
+            for (ctl, title) in quality::CONTROLS
+                .into_iter()
+                .zip(self.pool.quality.labels())
+            {
+                put(h, ctl, title);
             }
             if id != CONNECT {
+                put(h, 168, self.pool.quality.hint());
                 return Ok(());
             }
         }
@@ -254,10 +276,10 @@ impl App {
                 if ssh {
                     "SSH host key fingerprint   ·   SHA256:…"
                 } else {
-                    "Display   /   click to cycle size, color and FPS"
+                    self.pool.quality.hint()
                 },
             );
-            for ctl in 169..=171 {
+            for ctl in quality::CONTROLS {
                 visible(h, ctl, !ssh);
             }
             layout(h);
@@ -343,7 +365,7 @@ impl App {
         } else {
             put(h, STATUS, "Sign-in cancelled");
         }
-        for ctl in LOGIN..=171 {
+        for ctl in (LOGIN..=168).chain(quality::CONTROLS) {
             visible(h, ctl, false);
         }
         for ctl in LOGIN..=PIN {
@@ -589,6 +611,8 @@ mod tests {
             ready: false,
             terminal: None,
             frame: None,
+            texture: None,
+            display_failed: Default::default(),
             gpu: Default::default(),
             sample: Default::default(),
             keys: BTreeSet::new(),
@@ -600,6 +624,7 @@ mod tests {
             width: 4,
             height: 4,
             bgra: vec![0; 12],
+            texture: None,
             region: frame::Region::full(4, 4),
             sample: Default::default(),
         })

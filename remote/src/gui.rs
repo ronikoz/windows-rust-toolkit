@@ -88,8 +88,9 @@ const GUIDE: i32 = 26;
 mod model;
 #[path = "gui/paint.rs"]
 mod paint;
-const NEW_RDP: i32 = 170;
-const NEW_SSH: i32 = 171;
+// Embedded login already owns 170 and 171 for color and frame rate.
+const NEW_RDP: i32 = if cfg!(feature = "embedded") { 179 } else { 170 };
+const NEW_SSH: i32 = if cfg!(feature = "embedded") { 180 } else { 171 };
 const FROM_FILE: i32 = 172;
 const RESET_SEARCH: i32 = 173;
 const SWAP: i32 = 174;
@@ -355,6 +356,9 @@ unsafe fn layout(h: HWND) {
             place(162 + k, x, top + 159 + k * 74, full, 34);
         }
         place(165, x, b - 103, 141, 36);
+        let column = (full - 6) / 2;
+        place(quality::ACCELERATION, x, top + 349, column, 34);
+        place(quality::TRANSPORT, x + column + 6, top + 349, column, 34);
         for k in 0..3 {
             place(
                 169 + k,
@@ -495,11 +499,11 @@ impl App {
             SendMessageW(pass, EM_SETLIMITTEXT, 512, 0);
             label(168, "SSH host key fingerprint   ·   SHA256:…")?;
             input(164, 128)?;
-            button(165, "Connect")?;
-            for id in 169..=171 {
+            for id in quality::CONTROLS {
                 button(id, "Display")?;
             }
-            for id in 162..=171 {
+            button(165, "Connect")?;
+            for id in (162..=168).chain(quality::CONTROLS) {
                 visible(h, id, false);
             }
         }
@@ -593,7 +597,7 @@ impl App {
                 wide("Segoe UI").as_ptr(),
             )
         });
-        for id in (1..=10).chain(20..=26).chain(101..=171) {
+        for id in (1..=10).chain(20..=26).chain(101..=180) {
             let ctl = GetDlgItem(h, id);
             if ctl.is_null() {
                 continue;
@@ -1204,7 +1208,9 @@ impl App {
                 self.unfocus();
             }
             if self.page == Page::Login {
-                if matches!(id, CANCEL | sessions::SUBMIT | 169..=171) && !self.demo {
+                if !self.demo
+                    && (matches!(id, CANCEL | sessions::SUBMIT) || quality::CONTROLS.contains(&id))
+                {
                     return self.auth(id);
                 }
                 return Ok(());

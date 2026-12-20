@@ -30,6 +30,8 @@ pub enum Output {
         height: u16,
         bgra: Vec<u8>,
         #[cfg(windows)]
+        texture: Option<crate::avc::Texture>,
+        #[cfg(windows)]
         region: crate::frame::Region,
         #[cfg(windows)]
         sample: crate::quality::Sample,

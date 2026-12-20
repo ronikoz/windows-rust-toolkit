@@ -40,6 +40,8 @@ impl Drop for Slot {
     }
 }
 thread_local! {
+    #[cfg(test)]
+    pub(crate) static CPU_FRAMES:std::cell::Cell<u64>=const{std::cell::Cell::new(0)};
     static DECODED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
@@ -48,19 +50,31 @@ pub fn decoded_frames() -> u64 {
     DECODED.get()
 }
 
+pub type Texture = ID3D11Texture2D;
+enum Picture {
+    Cpu(DecodedFrame),
+    Gpu(Texture),
+}
+type DecodeRequest = (bool, Vec<u8>, Option<(u32, u32)>);
 pub struct Decoder {
-    input: SyncSender<(bool, Vec<u8>)>,
-    output: Receiver<Result<DecodedFrame>>,
+    input: SyncSender<DecodeRequest>,
+    output: Receiver<Result<Picture>>,
     failed: bool,
     reset_pending: bool,
 }
 impl Decoder {
+    #[cfg(test)]
     pub fn create() -> Option<Box<dyn H264Decoder>> {
         Self::start().map(|d| Box::new(d) as _)
     }
     fn start() -> Option<Self> {
+        Self::configured(
+            std::env::var_os("WRT_RDP_GPU_COLOR").as_deref() == Some(std::ffi::OsStr::new("1")),
+        )
+    }
+    pub fn configured(gpu_color: bool) -> Option<Self> {
         let slot = Slot::acquire()?;
-        let (input, rx) = sync_channel::<(bool, Vec<u8>)>(1);
+        let (input, rx) = sync_channel::<DecodeRequest>(1);
         let (tx, output) = sync_channel(1);
         let (ready, init) = sync_channel(1);
         std::thread::Builder::new()
@@ -72,14 +86,30 @@ impl Decoder {
                 }
                 if MFStartup(MF_VERSION, MFSTARTUP_FULL).is_ok() {
                     if let Ok(mut engine) = Engine::new() {
+                        engine.gpu_color = gpu_color;
                         if ready.send(()).is_ok() {
-                            while let Ok((reset, bytes)) = rx.recv() {
+                            while let Ok((reset, bytes, direct)) = rx.recv() {
                                 if reset {
                                     drop(engine);
                                     let Ok(new) = Engine::new() else { break };
                                     engine = new;
+                                    engine.gpu_color = gpu_color;
                                 }
-                                let result = engine.frame(&bytes);
+                                let result = match direct {
+                                    None => engine.frame(&bytes).map(Picture::Cpu),
+                                    Some((width, height)) => engine.picture(&bytes).and_then(
+                                        |(_sample, surface, w, h)| {
+                                            // Decoder padding may extend right or bottom by one macroblock.
+                                            if !(width..width + 16).contains(&(w as u32))
+                                                || !(height..height + 16).contains(&(h as u32))
+                                            {
+                                                return Err(E_FAIL.into());
+                                            }
+                                            crate::resident::convert(&surface, width, height)
+                                                .map(Picture::Gpu)
+                                        },
+                                    ),
+                                };
                                 let stop = result.is_err();
                                 if tx.send(result).is_err() || stop {
                                     break;
@@ -101,15 +131,21 @@ impl Decoder {
         })
     }
 }
-impl H264Decoder for Decoder {
-    fn decode(&mut self, data: &[u8]) -> DecoderResult<DecodedFrame> {
+impl Decoder {
+    pub fn texture(&mut self, data: &[u8], w: u32, h: u32) -> DecoderResult<Texture> {
+        match self.submit(data, Some((w, h)))? {
+            Picture::Gpu(t) => Ok(t),
+            _ => Err(DecoderError::msg("GPU surface unavailable")),
+        }
+    }
+    fn submit(&mut self, data: &[u8], direct: Option<(u32, u32)>) -> DecoderResult<Picture> {
         let bytes = annex(data)?;
         if self.failed {
             return Err(DecoderError::msg("AVC decoder requires reset"));
         }
         self.failed = true;
         self.input
-            .try_send((std::mem::take(&mut self.reset_pending), bytes))
+            .try_send((std::mem::take(&mut self.reset_pending), bytes, direct))
             .map_err(|_| DecoderError::msg("AVC worker unavailable"))?;
         let frame = self
             .output
@@ -119,6 +155,18 @@ impl H264Decoder for Decoder {
         self.failed = false;
         DECODED.set(decoded_frames().saturating_add(1));
         Ok(frame)
+    }
+}
+impl H264Decoder for Decoder {
+    fn decode(&mut self, data: &[u8]) -> DecoderResult<DecodedFrame> {
+        match self.submit(data, None)? {
+            Picture::Cpu(f) => {
+                #[cfg(test)]
+                CPU_FRAMES.set(CPU_FRAMES.get() + 1);
+                Ok(f)
+            }
+            _ => Err(DecoderError::msg("CPU picture unavailable")),
+        }
     }
     fn reset(&mut self) {
         if !self.failed {
@@ -625,7 +673,7 @@ fn clip_timing() {
 }
 
 #[cfg(test)]
-fn clip() -> (Vec<u8>, Vec<usize>) {
+pub(crate) fn clip() -> (Vec<u8>, Vec<usize>) {
     let bytes = std::fs::read(std::env::var_os("WRT_TEST_AVC").expect("set WRT_TEST_AVC")).unwrap();
     let mut starts: Vec<_> = bytes
         .windows(5)

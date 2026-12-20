@@ -11,28 +11,6 @@ type Session<T> = Result<T, &'static str>;
 
 const OPEN_TIMEOUT: Duration = Duration::from_secs(4);
 
-/// Decide whether to advertise reliable UDP and Soft-Sync. A server request
-/// still needs negotiated Soft-Sync and an authenticated reliable tunnel.
-pub(crate) fn select(graphics: bool, has_dvc: bool) -> bool {
-    eligible(
-        std::env::var_os("WRT_RDP_UDP").as_deref(),
-        graphics,
-        has_dvc,
-    )
-}
-
-fn eligible(mode: Option<&std::ffi::OsStr>, graphics: bool, has_dvc: bool) -> bool {
-    has_dvc
-        && match mode {
-            None => graphics,
-            Some(value) => match value.to_str() {
-                Some("1") => true,
-                Some("auto") => graphics,
-                _ => false, // Forced TCP, malformed or unrecognized setting.
-            },
-        }
-}
-
 pub(crate) struct Hybrid {
     peer: SocketAddr,
     name: String,
@@ -385,29 +363,6 @@ fn graphics_accounting_uses_live_processor_and_fragment_sizes() {
 #[cfg(test)]
 #[path = "udp_graphics_test.rs"]
 mod udp_graphics_test;
-
-#[test]
-fn selection_requires_managed_channels_and_defaults_to_graphics() {
-    use std::ffi::OsStr;
-    for (mode, without_graphics, with_graphics) in [
-        (None, false, true),
-        (Some("auto"), false, true),
-        (Some("1"), true, true),
-        (Some("0"), false, false),
-        (Some(""), false, false),
-        (Some("invalid"), false, false),
-    ] {
-        let mode = mode.map(OsStr::new);
-        for (graphics, expected) in [(false, without_graphics), (true, with_graphics)] {
-            assert!(!eligible(mode, graphics, false));
-            assert_eq!(
-                eligible(mode, graphics, true),
-                expected,
-                "{mode:?} graphics={graphics}"
-            );
-        }
-    }
-}
 
 #[test]
 fn silent_udp_peer_leaves_tcp_in_place_and_cannot_trigger_retries() {

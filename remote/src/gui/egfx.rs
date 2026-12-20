@@ -6,31 +6,116 @@ use ironrdp_egfx::client::{GraphicsPipelineClient, GraphicsPipelineHandler};
 struct Desktop;
 impl GraphicsPipelineHandler for Desktop {}
 
-fn enabled(value: Option<&std::ffi::OsStr>) -> bool {
-    value == Some(std::ffi::OsStr::new("1"))
+use crate::avc::{Decoder, Texture};
+use ironrdp_egfx::decode::{DecodedFrame, DecoderResult, H264Decoder};
+use std::sync::{Arc, Mutex};
+type Frame = (u16, u16, Texture);
+#[derive(Default)]
+struct Output {
+    active: bool,
+    failed: bool,
+    ready: Option<Frame>,
+}
+// Each RDP worker processes both DVC routes synchronously on its own thread.
+// One latest completed frame, no stream of textures when the UI is busy.
+thread_local! {
+    static OUTPUT:std::cell::RefCell<Output>=Default::default();
+}
+pub fn active() -> bool {
+    OUTPUT.with_borrow(|o| o.active)
+}
+pub fn take_ready() -> Result<Option<Frame>, &'static str> {
+    OUTPUT.with_borrow_mut(|o| {
+        if o.failed {
+            Err("Direct GPU failed. Reconnect with Auto GPU.")
+        } else {
+            Ok(o.ready.take())
+        }
+    })
+}
+struct Shared(Arc<Mutex<Decoder>>);
+impl H264Decoder for Shared {
+    fn decode(&mut self, data: &[u8]) -> DecoderResult<DecodedFrame> {
+        self.0
+            .lock()
+            .map_err(|_| ironrdp_egfx::decode::DecoderError::msg("AVC worker unavailable"))?
+            .decode(data)
+    }
+    fn reset(&mut self) {
+        if let Ok(mut d) = self.0.lock() {
+            d.reset();
+        }
+    }
+}
+struct Direct {
+    worker: Arc<Mutex<Decoder>>,
+    pending: Option<Frame>,
+    compatible: bool,
+}
+impl GraphicsPipelineHandler for Direct {
+    fn direct_enabled(&self) -> bool {
+        self.compatible
+    }
+    fn on_direct_avc420(&mut self, _id: u16, data: &[u8], width: u32, height: u32) -> bool {
+        if !self.compatible {
+            return false;
+        }
+        let texture = self
+            .worker
+            .lock()
+            .ok()
+            .and_then(|mut d| d.texture(data, width, height).ok());
+        OUTPUT.with_borrow_mut(|o| {
+            o.active = true;
+            if let Some(t) = texture {
+                self.pending = Some((width as u16, height as u16, t));
+            } else {
+                o.failed = true;
+            }
+        });
+        true
+    }
+    fn on_frame_complete(&mut self, _id: u32) {
+        if let Some(frame) = self.pending.take() {
+            OUTPUT.with_borrow_mut(|o| o.ready = Some(frame));
+        }
+    }
+    fn on_close(&mut self) {
+        if active() {
+            OUTPUT.with_borrow_mut(|o| o.failed = true);
+        }
+    }
+    fn on_bitmap_updated(&mut self, _update: &ironrdp_egfx::client::BitmapUpdate) {
+        self.compatible = false;
+    }
 }
 
-pub(super) fn pipeline() -> Option<GraphicsPipelineClient> {
-    pipeline_with(
-        std::env::var_os("WRT_RDP_GFX").as_deref(),
-        crate::avc::Decoder::create,
-    )
+pub(super) fn pipeline(direct: bool, gpu_color: bool) -> Option<GraphicsPipelineClient> {
+    OUTPUT.with_borrow_mut(|o| *o = Output::default());
+    let create =
+        move || Decoder::configured(gpu_color).map(|d| Box::new(d) as Box<dyn H264Decoder>);
+    if direct {
+        let worker = Arc::new(Mutex::new(Decoder::configured(true)?));
+        let handler = Direct {
+            worker: worker.clone(),
+            pending: None,
+            compatible: true,
+        };
+        return Some(
+            GraphicsPipelineClient::new(Box::new(handler), Some(Box::new(Shared(worker))))
+                .with_h264_decoder_factory(Box::new(create)),
+        );
+    }
+    pipeline_with(create)
 }
 
 fn pipeline_with(
-    value: Option<&std::ffi::OsStr>,
-    create: fn() -> Option<Box<dyn ironrdp_egfx::decode::H264Decoder>>,
+    create: impl Fn() -> Option<Box<dyn H264Decoder>> + Send + 'static,
 ) -> Option<GraphicsPipelineClient> {
-    if !enabled(value) {
-        return None;
-    }
-    // IronRDP filters AVC sets at channel open. With no decoder the default
-    // handler retains V8 (software codecs), so keep the graphics DVC alive.
     let decoder = create();
     let has_avc = decoder.is_some();
     let client = GraphicsPipelineClient::new(Box::new(Desktop), decoder);
     Some(if has_avc {
-        // Never share reference frames across independently encoded surfaces.
         client.with_h264_decoder_factory(Box::new(create))
     } else {
         client
@@ -45,14 +130,6 @@ mod tests {
         decode::{DecodedFrame, DecoderResult, H264Decoder},
         pdu::{CapabilitiesV81Flags, CapabilitySet, GfxPdu},
     };
-    #[test]
-    fn requires_explicit_opt_in() {
-        assert!(pipeline_with(None, || panic!("unexpected decoder probe")).is_none());
-        for value in ["", "true", "0", "01", "1 "] {
-            assert!(!enabled(Some(value.as_ref())));
-        }
-        assert!(enabled(Some("1".as_ref())));
-    }
     struct Rgb(bool);
     impl H264Decoder for Rgb {
         fn wait_until_ready(&mut self) -> bool {
@@ -102,7 +179,8 @@ fn synthetic_avc420_output() {
 
     use ironrdp_pdu::{encode_vec, geometry::ExclusiveRectangle};
 
-    let mut client = pipeline().expect("enable WRT_RDP_GFX=1 with a working native AVC decoder");
+    let mut client =
+        pipeline(false, true).expect("enable WRT_RDP_GFX=1 with a working native AVC decoder");
     let messages = client.start(1).unwrap();
     let bytes = encode_vec(messages[0].as_ref()).unwrap();
     let GfxPdu::CapabilitiesAdvertise(caps) = ironrdp_pdu::decode(&bytes).unwrap() else {
@@ -236,7 +314,7 @@ fn failed_decoder_creation_renders_v8_planar_frames() {
     use ironrdp_graphics::rdp6::{BitmapStreamEncoder, RgbChannels};
     use ironrdp_pdu::geometry::ExclusiveRectangle;
 
-    let mut client = pipeline_with(Some("1".as_ref()), || None).unwrap();
+    let mut client = pipeline_with(|| None).unwrap();
     let messages = client.start(1).unwrap();
     let bytes = ironrdp_pdu::encode_vec(messages[0].as_ref()).unwrap();
     let GfxPdu::CapabilitiesAdvertise(caps) = ironrdp_pdu::decode(&bytes).unwrap() else {
@@ -323,4 +401,237 @@ pub(crate) fn idr(y: u8, cb: u8, cr: u8) -> Vec<u8> {
     }
     bytes.push(128);
     bytes
+}
+
+#[test]
+#[ignore = "requires WRT_TEST_AVC and hardware D3D11"]
+fn direct_desktop() {
+    use ironrdp_dvc::DvcProcessor;
+    use ironrdp_egfx::pdu::*;
+    use ironrdp_pdu::{encode_vec, geometry::ExclusiveRectangle};
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+    let mut client = pipeline(true, true).unwrap();
+    setup_full(&mut client);
+    let (bytes, starts) = crate::avc::clip();
+    let cpu = crate::avc::CPU_FRAMES.get();
+    let hwnd = unsafe {
+        CreateWindowExW(
+            0,
+            windows_sys::w!("STATIC"),
+            std::ptr::null(),
+            WS_POPUP,
+            0,
+            0,
+            1920,
+            1080,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null(),
+        )
+    };
+    assert!(!hwnd.is_null());
+    let renderer = crate::gpu::Renderer::default();
+    let rect = ExclusiveRectangle {
+        left: 0,
+        top: 0,
+        right: 1920,
+        bottom: 1080,
+    };
+    let mut times = Vec::new();
+    for (i, span) in starts.windows(2).enumerate() {
+        let now = std::time::Instant::now();
+        let frame_id = i as u32 + 1;
+        let data = &bytes[span[0]..span[1]];
+        send(
+            &mut client,
+            GfxPdu::StartFrame(StartFramePdu {
+                frame_id,
+                timestamp: Timestamp {
+                    milliseconds: 0,
+                    seconds: 0,
+                    minutes: 0,
+                    hours: 0,
+                },
+            }),
+        );
+        let bitmap_data = encode_vec(&Avc420BitmapStream {
+            rectangles: vec![rect.clone()],
+            quant_qual_vals: vec![QuantQuality {
+                quantization_parameter: 22,
+                progressive: false,
+                quality: 100,
+            }],
+            data,
+        })
+        .unwrap();
+        send(
+            &mut client,
+            GfxPdu::WireToSurface1(WireToSurface1Pdu {
+                surface_id: 7,
+                codec_id: Codec1Type::Avc420,
+                pixel_format: PixelFormat::XRgb,
+                destination_rectangle: rect.clone(),
+                bitmap_data,
+            }),
+        );
+        send(&mut client, GfxPdu::EndFrame(EndFramePdu { frame_id }));
+        assert_eq!(client.dropped_updates(), 0);
+
+        assert!(client.drain_output().is_empty());
+        let (w, h, t) = take_ready().unwrap().expect("missing direct picture");
+        assert_eq!((w, h), (1920, 1080));
+        assert!(unsafe {
+            renderer.present_direct(hwnd, (1920, 1080), &t, "test".into(), |_| {
+                windows_sys::Win32::Foundation::RECT {
+                    left: 0,
+                    top: 0,
+                    right: 1920,
+                    bottom: 1080,
+                }
+            })
+        });
+        times.push(now.elapsed());
+    }
+    assert_eq!(cpu, crate::avc::CPU_FRAMES.get());
+    times.sort_unstable();
+    eprintln!(
+        "300 EGFX direct submissions p50 {:?}, p95 {:?}, over 16.67ms {}",
+        times[149],
+        times[284],
+        times.iter().filter(|t| t.as_micros() > 16667).count()
+    );
+    drop(renderer);
+    unsafe {
+        DestroyWindow(hwnd);
+    }
+    let reset = GfxPdu::ResetGraphics(ResetGraphicsPdu {
+        width: 128,
+        height: 128,
+        monitors: vec![],
+    });
+    let wire = ironrdp_graphics::zgfx::wrap_uncompressed(&encode_vec(&reset).unwrap());
+    assert!(client.process(1, &wire).is_err());
+    assert!(!matches!(take_ready(), Ok(Some(_))));
+}
+
+#[cfg(test)]
+fn setup_full(client: &mut GraphicsPipelineClient) {
+    use ironrdp_dvc::DvcProcessor;
+    use ironrdp_egfx::pdu::*;
+    use ironrdp_pdu::encode_vec;
+    let messages = client.start(1).unwrap();
+    let bytes = encode_vec(messages[0].as_ref()).unwrap();
+    let GfxPdu::CapabilitiesAdvertise(caps) = ironrdp_pdu::decode(&bytes).unwrap() else {
+        panic!("missing capabilities")
+    };
+    let selected = caps
+        .0
+        .iter()
+        .filter_map(|cap| cap.parsed().unwrap())
+        .find(|cap| match cap {
+            CapabilitySet::V8_1 { flags } => flags.contains(CapabilitiesV81Flags::AVC420_ENABLED),
+            _ => false,
+        })
+        .expect("AVC420 not advertised");
+    send(
+        client,
+        GfxPdu::CapabilitiesConfirm(CapabilitiesConfirmPdu::from_typed(&selected)),
+    );
+    assert!(client.is_active());
+    send(
+        client,
+        GfxPdu::ResetGraphics(ResetGraphicsPdu {
+            width: 1920,
+            height: 1080,
+            monitors: vec![],
+        }),
+    );
+    assert_eq!(client.take_output_reset(), Some((1920, 1080)));
+    send(
+        client,
+        GfxPdu::CreateSurface(CreateSurfacePdu {
+            surface_id: 7,
+            width: 1920,
+            height: 1080,
+            pixel_format: PixelFormat::XRgb,
+        }),
+    );
+    send(
+        client,
+        GfxPdu::MapSurfaceToOutput(MapSurfaceToOutputPdu {
+            surface_id: 7,
+            output_origin_x: 0,
+            output_origin_y: 0,
+        }),
+    );
+}
+
+#[test]
+fn full_coverage_required_after_direct_commit() {
+    use ironrdp_dvc::DvcProcessor;
+    use ironrdp_egfx::pdu::*;
+    use ironrdp_pdu::{encode_vec, geometry::ExclusiveRectangle};
+    struct Probe;
+    impl GraphicsPipelineHandler for Probe {
+        fn direct_enabled(&self) -> bool {
+            true
+        }
+        fn on_direct_avc420(&mut self, _id: u16, _data: &[u8], _w: u32, _h: u32) -> bool {
+            true
+        }
+    }
+    impl H264Decoder for Probe {
+        fn decode(&mut self, _: &[u8]) -> DecoderResult<DecodedFrame> {
+            panic!("unexpected CPU decode")
+        }
+    }
+    let mut client = GraphicsPipelineClient::new(Box::new(Probe), Some(Box::new(Probe)));
+    setup_full(&mut client);
+    let rect = |left, right| ExclusiveRectangle {
+        left,
+        right,
+        top: 0,
+        bottom: 1080,
+    };
+    for (frame_id, end) in [(1, 960), (2, 959)] {
+        send(
+            &mut client,
+            GfxPdu::StartFrame(StartFramePdu {
+                frame_id,
+                timestamp: Timestamp {
+                    hours: 0,
+                    minutes: 0,
+                    seconds: 0,
+                    milliseconds: 0,
+                },
+            }),
+        );
+        let stream = Avc420BitmapStream {
+            rectangles: vec![rect(0, end), rect(960, 1920)],
+            quant_qual_vals: (0..2)
+                .map(|_| QuantQuality {
+                    quantization_parameter: 22,
+                    progressive: false,
+                    quality: 100,
+                })
+                .collect(),
+            data: &[1],
+        };
+        let pdu = GfxPdu::WireToSurface1(WireToSurface1Pdu {
+            surface_id: 7,
+            codec_id: Codec1Type::Avc420,
+            pixel_format: PixelFormat::XRgb,
+            destination_rectangle: rect(0, 1920),
+            bitmap_data: encode_vec(&stream).unwrap(),
+        });
+        let wire = ironrdp_graphics::zgfx::wrap_uncompressed(&encode_vec(&pdu).unwrap());
+        if frame_id == 2 {
+            assert!(client.process(1, &wire).is_err());
+            break;
+        }
+        client.process(1, &wire).unwrap();
+        send(&mut client, GfxPdu::EndFrame(EndFramePdu { frame_id }));
+        assert!(client.drain_output().is_empty());
+    }
 }

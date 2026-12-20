@@ -13,7 +13,7 @@ class Integrity(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
-        for package in ("winscard-0.5.0", "async-dnssd-0.5.1"):
+        for package in ("winscard-0.5.0", "async-dnssd-0.5.1", "ironrdp-egfx-0.6.0"):
             shutil.copyfile(prepare.root / (package + ".crate"), self.root / (package + ".crate"))
 
     def generate(self):

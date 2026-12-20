@@ -417,7 +417,7 @@ pub fn run(req: Request, rx: Inbox, tx: SyncSender<Output>) -> Result<(), &'stat
     #[cfg(windows)]
     quality.attach(&mut connector);
     #[cfg(windows)]
-    let use_udp = crate::hybrid::select(
+    let use_udp = quality.udp(
         connector.config.support_dyn_vc_gfx_protocol,
         connector
             .get_static_channel_processor::<ironrdp_dvc::DrdynvcClient>()
@@ -726,6 +726,10 @@ fn apply(
                 wrote = true;
             }
             StageOutput::GraphicsUpdate(r) => {
+                #[cfg(windows)]
+                if crate::egfx::active() {
+                    return Err("Mixed desktop updates. Reconnect with Auto GPU.");
+                }
                 use ironrdp_pdu::geometry::Rectangle;
                 *dirty = Some(match dirty.take() {
                     Some(prev) => prev.union(&r),
@@ -797,6 +801,8 @@ fn render(
     }
     let mut dirty = None;
     #[cfg(windows)]
+    let mut pending_texture = None;
+    #[cfg(windows)]
     let mut baseline = false;
     #[cfg(windows)]
     let mut gfx = false;
@@ -804,11 +810,20 @@ fn render(
     loop {
         #[cfg(windows)]
         if let Some(side) = &mut hybrid {
-            let updates = side.poll(&mut stage, &mut screen.image)?;
+            let updates = side.poll(&mut stage, &mut screen.image).map_err(|e| {
+                if crate::egfx::active() {
+                    "Direct GPU stream interrupted. Reconnect with Auto GPU."
+                } else {
+                    e
+                }
+            })?;
             apply(&mut framed, updates, &mut dirty)?;
         }
         #[cfg(windows)]
         if let Some((w, h)) = stage.take_graphics_output_reset() {
+            if pending_texture.is_some() {
+                return Err("Direct GPU reset. Reconnect with Auto GPU.");
+            }
             // The compositor already replaced the image. Reallocating here would
             // erase pixels delivered together with ResetGraphics.
             if w == 0
@@ -822,6 +837,19 @@ fn render(
             (width, height) = (w, h);
             gfx = true;
             baseline = false;
+            dirty = Some(ironrdp_pdu::geometry::InclusiveRectangle {
+                left: 0,
+                top: 0,
+                right: w - 1,
+                bottom: h - 1,
+            });
+        }
+        #[cfg(windows)]
+        if let Some((w, h, texture)) = crate::egfx::take_ready()? {
+            if (width, height) != (w, h) {
+                return Err("Direct GPU size changed. Reconnect with Auto GPU.");
+            }
+            pending_texture = Some(texture);
             dirty = Some(ironrdp_pdu::geometry::InclusiveRectangle {
                 left: 0,
                 top: 0,
@@ -879,7 +907,7 @@ fn render(
         if let Some((w, h)) = adaptive.poll(
             &framed.get_inner_mut().0.sock.tcp,
             (width, height),
-            stage.display_control_capabilities().is_some(),
+            !quality.direct() && stage.display_control_capabilities().is_some(),
         ) {
             let packet = if let Some(side) = &mut hybrid {
                 match stage.prepare_resize(w.into(), h.into(), Some(100), None) {
@@ -921,7 +949,13 @@ fn render(
                 #[cfg(windows)]
                 region,
                 #[cfg(windows)]
-                bgra: region.pack(screen.image.data(), width),
+                bgra: if pending_texture.is_some() {
+                    Vec::new()
+                } else {
+                    region.pack(screen.image.data(), width)
+                },
+                #[cfg(windows)]
+                texture: pending_texture.clone(),
                 #[cfg(windows)]
                 sample: crate::quality::Sample {
                     udp_gfx_bytes: hybrid
@@ -938,6 +972,7 @@ fn render(
                     dirty = None;
                     #[cfg(windows)]
                     {
+                        pending_texture = None;
                         crate::motion::notify();
                         adaptive.submitted();
                         baseline = true;
@@ -962,7 +997,13 @@ fn render(
         };
         let outputs = stage
             .process(&mut screen.image, action, &data, None)
-            .map_err(|_| "RDP frame decode")?;
+            .map_err(|_| {
+                #[cfg(windows)]
+                if crate::egfx::active() {
+                    return "Direct GPU frame changed. Reconnect with Auto GPU.";
+                }
+                "RDP frame decode"
+            })?;
         let mut outputs = outputs;
         #[cfg(windows)]
         for event in &mut outputs {
@@ -1006,6 +1047,10 @@ fn render(
             framed.get_inner_mut().0.sock.deadline = Some(Instant::now() + Duration::from_secs(30));
             (width, height, share, flags) = reactivate(&mut framed, &factory, &mut stage)?;
             framed.get_inner_mut().0.sock.deadline = None;
+            #[cfg(windows)]
+            if crate::egfx::active() {
+                return Err("Direct GPU reactivation. Reconnect with Auto GPU.");
+            }
             screen.resize(width, height)?;
             dirty = None;
             #[cfg(windows)]

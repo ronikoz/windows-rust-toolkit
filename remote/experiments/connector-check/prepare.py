@@ -6,6 +6,8 @@ import hashlib
 import tarfile
 import urllib.request
 
+import patch_egfx
+
 root = Path(__file__).resolve().parent / "generated"
 
 
@@ -90,12 +92,15 @@ def prepare(stage):
     if count != 9:
         raise ValueError(count)
 
+    egfx = unpack(stage, "ironrdp-egfx", "0.6.0", "45a3d81c569943c37648a5dac49efc4a0781689884f5a72cc44d324251f0e74f")
+    patch_egfx.patch(egfx, replace)
     expected = {
+        egfx: "73fd3241f022913ff1c36f7e8d0f02622f88c7d122660e26201524e02af03cd2",
         card: "601492911ea41a8f4f32cb866365efcac8a92fc66f984eb147a776de84660ac2",
         dns: "5b00a991164b8e36454773fe1bccf61ea8e5d706090ea10a82ff437ba4c8fad2",
     }
 
-    # Validate both candidates and any existing copies before publishing either.
+    # Validate all candidates and existing copies before installing any.
     for folder, digest in expected.items():
         verify(folder, digest)
         dest = root / folder.name

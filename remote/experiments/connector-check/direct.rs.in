@@ -1,0 +1,99 @@
+use super::{Avc420BitmapStream, Codec1Type, ExclusiveRectangle, GfxPdu, GraphicsPipelineClient};
+
+#[derive(Default)]
+pub(super) struct State {
+    pub(super) active: bool,
+    pub(super) desktop: Option<u16>,
+    pub(super) output: Option<(u16, u16)>,
+}
+
+impl State {
+    pub(super) fn unmap(&mut self, id: u16) {
+        if self.desktop == Some(id) {
+            self.desktop = None;
+        }
+    }
+}
+
+pub(super) fn supported(pdu: &GfxPdu, frame: Option<u32>) -> bool {
+    match pdu {
+        GfxPdu::StartFrame(_) => frame.is_none(),
+        GfxPdu::EndFrame(end) => frame == Some(end.frame_id),
+        GfxPdu::WireToSurface1(wire) => wire.codec_id == Codec1Type::Avc420,
+        _ => false,
+    }
+}
+
+impl GraphicsPipelineClient {
+    pub(super) fn try_direct_avc420(
+        &mut self,
+        id: u16,
+        dest: &ExclusiveRectangle,
+        stream: &Avc420BitmapStream<'_>,
+    ) -> bool {
+        let Some(surface) = self.surfaces.get(&id) else {
+            return false;
+        };
+        let (w, h) = (surface.width, surface.height);
+        if self.current_frame_id.is_none()
+            || !self.handler.direct_enabled()
+            || !self.is_active()
+            || !self.codec_caps.avc420
+            || self.releasing
+            || !self.held.is_empty()
+            || self.surfaces.len() != 1
+            || !self.compositor.has_surface(id)
+            || self.direct.desktop != Some(id)
+            || self.direct.output != Some((w, h))
+            || (dest.left, dest.top, dest.right, dest.bottom) != (0, 0, w, h)
+            || stream.data.is_empty()
+            || !covers_output(&stream.rectangles, w, h)
+            || !self
+                .handler
+                .on_direct_avc420(id, stream.data, u32::from(w), u32::from(h))
+        {
+            return false;
+        }
+        self.direct.active = true;
+        self.compositor.discard_direct_frame();
+        true
+    }
+}
+
+// A bounding box or summed area can conceal gaps. Sweep horizontal bands,
+// merging overlapping spans. Bound the quadratic work on untrusted metadata.
+fn covers_output(rects: &[ExclusiveRectangle], w: u16, h: u16) -> bool {
+    if rects.is_empty()
+        || rects.len() > 1024
+        || rects
+            .iter()
+            .any(|r| r.left >= r.right || r.top >= r.bottom || r.right > w || r.bottom > h)
+    {
+        return false;
+    }
+    if rects.len() == 1 {
+        let r = &rects[0];
+        return (r.left, r.top, r.right, r.bottom) == (0, 0, w, h);
+    }
+    let mut spans: Vec<_> = rects.iter().collect();
+    spans.sort_unstable_by_key(|r| r.left);
+    let mut y = 0;
+    while y < h {
+        let mut right = 0;
+        let mut next = h;
+        for r in &spans {
+            if r.top <= y && y < r.bottom {
+                if r.left > right {
+                    return false;
+                }
+                right = right.max(r.right);
+                next = next.min(r.bottom);
+            }
+        }
+        if right != w {
+            return false;
+        }
+        y = next;
+    }
+    true
+}
