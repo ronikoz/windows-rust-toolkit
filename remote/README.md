@@ -1,8 +1,10 @@
 # Remote Manager
 
-[Alpha 7 Windows preview and measurements](../docs/REMOTE-ALPHA7.md) covers Direct2D rendering, automatic quality and the limits of the live comparison. Open **Advanced** in an RDP session to see the renderer, queued updates, inbound traffic and round-trip time. The Windows client uses TCP and CPU bitmap decoding. UDP and AVC remain experimental.
+[Windows Alpha 8 guide and measurements](../docs/REMOTE-ALPHA8.md) · [Previous baseline](../docs/REMOTE-ALPHA7.md)
 
-**Windows Alpha 7 · Mac Alpha 5 · Made by Ron Kozach** · [Windows x64](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-windows-v0.1.0-alpha.7/Remote-Manager-v0.1.0-alpha.7-windows-x64-unsigned.zip) · [Apple Silicon](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-mac-v0.1.0-alpha.5/Remote-Manager-v0.1.0-alpha.5-macos-arm64.zip) · [Mac SHA-256](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-mac-v0.1.0-alpha.5/SHA256SUMS.txt) · [Windows SHA-256](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-windows-v0.1.0-alpha.7/SHA256SUMS.txt)
+Start with **Auto**. Open **Advanced** during an RDP session to compare queued updates with Direct2D draws. Network figures describe TCP only. Alpha 8 adds opt-in AVC420 hardware decoding and reliable UDP for compatible servers. Both are experimental. Normal launch keeps the established TCP and bitmap path.
+
+**Windows Alpha 8 · Mac Alpha 5 · Made by Ron Kozach** · [Windows x64](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-windows-v0.1.0-alpha.8/Remote-Manager-v0.1.0-alpha.8-windows-x64-unsigned.zip) · [Apple Silicon](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-mac-v0.1.0-alpha.5/Remote-Manager-v0.1.0-alpha.5-macos-arm64.zip) · [Mac SHA-256](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-mac-v0.1.0-alpha.5/SHA256SUMS.txt) · [Windows SHA-256](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-windows-v0.1.0-alpha.8/SHA256SUMS.txt)
 
 Use only in an authorized lab. Extract the unsigned Windows archive and run `remote-workspace.exe` as a standard user. On Mac follow the [AppKit guide](../docs/REMOTE-MANAGER-MACOS.md). Desktop login on a separate Windows Server and physical peripheral testing remain open.
 
@@ -86,7 +88,19 @@ Only an unknown issuer on a self-issued leaf can qualify for approval. Windows m
 
 Windows CI runs remote/lab/test-rdp-certificate.py with OpenSSL on PATH. The synthetic loopback peer verifies refusal, the first CredSSP request after approval and a blocked hostname mismatch. It does not complete a Windows logon.
 
-## Adaptive display on Windows (Alpha 7)
+## Try the Windows experiments
+
+Close Remote Manager. From the extracted folder in a new PowerShell window, run the following commands. The switches last for this shell and its children. Close the shell after the client exits.
+
+~~~powershell
+$env:WRT_RDP_GFX = '1'
+$env:WRT_RDP_UDP = '1'
+.\remote-workspace.exe
+~~~
+
+Select **Auto size**, **32-bit color** and your preferred frame cap. Try one switch at a time to isolate problems. **EGFX** appears after a graphics reset and **+ UDP** indicates a routed dynamic channel. Neither label proves every frame used hardware decoding. If the connection stalls, close the app and relaunch normally. Never bypass certificate checks.
+
+## Adaptive display on Windows (Alpha 8)
 
 Before connecting, click the three buttons under Password to cycle settings. Each login starts on Auto. These choices apply to this connection only.
 
@@ -100,6 +114,6 @@ For remote administration on a slow link try 720p, 16 bit and 15 FPS. For stable
 
 Advanced view shows the desktop dimensions, FPS cap and last sampled inbound TCP rate and round-trip time on frame updates. The cap describes local presentation. Changing it alone does not throttle the server. A smaller negotiated desktop can reduce transmitted data. The Windows client requests RDP 6.1 bulk compression over TCP with TLS and NLA. The server may still send uncompressed data. Highly repetitive graphics benefit more than already compressed content.
 
-The client samples the session socket about once per second without external probes. Three consecutive samples with at least three missed frame submissions per sample or at least 16 kb/s at 180 ms RTT or higher lower the target one step. Eight consecutive samples at or above 16 kb/s and at most 80 ms RTT raise it. These initial thresholds need field tuning. Traffic measures demand, so low traffic alone never triggers a downgrade. If statistics are unavailable the current target stays in place. Resize requests are spaced at least 15 seconds apart. An unacknowledged resize disables further requests for that session.
+The client samples the session socket about once per second without external probes. Three consecutive samples with at least three missed frame submissions per sample or active traffic with elevated RTT (180 ms or double the recent minimum with at least 50 ms added delay) lower the target one step. Eight consecutive samples at or above 16 kb/s and at most 80 ms RTT raise it. These initial thresholds need field tuning. Traffic measures demand, so low traffic alone never triggers a downgrade. If statistics are unavailable the current target stays in place. Resize requests are spaced at least 15 seconds apart. An unacknowledged resize disables further requests for that session.
 
 Validate on an isolated server with a moving workload. Compare fixed and automatic modes under added latency, then remove the delay. Check the Advanced readout, pointer alignment after resizing, sign-in stability and input isolation in split view. Color changes require reconnecting. The macOS preview remains SSH-only.
