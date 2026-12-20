@@ -846,6 +846,10 @@ mod tests {
                     ),
                     (width, height, scale)
                 );
+                assert!(matches!(
+                    cfg.compression_type,
+                    Some(ironrdp_pdu::rdp::client_info::CompressionType::Rdp61)
+                ));
                 assert_eq!(cfg.bitmap.map_or(32, |b| b.color_depth), depth);
                 assert!(cfg.enable_credssp && !cfg.enable_standard_rdp_security);
                 options.cycle(170);

@@ -47,6 +47,9 @@ impl Options {
     }
     pub fn configure(self, mut cfg: c::Config) -> c::Config {
         let (width, height, scale) = SIZES[self.size];
+        // Request RDP 6.1 bulk compression. The server still chooses which
+        // packets benefit and can send uncompressed data at any time.
+        cfg.compression_type = Some(ironrdp_pdu::rdp::client_info::CompressionType::Rdp61);
         cfg.desktop_size = c::DesktopSize { width, height };
         cfg.desktop_scale_factor = scale;
         cfg.device_scale_factor = Some(if scale == 100 {
@@ -163,9 +166,12 @@ impl Adaptive {
     }
     fn observe(&mut self, kbps: u64, rtt: u32, full: bool) {
         // Passive throughput is demand, not link capacity. Never downgrade an idle desktop.
-        let change = if full || (kbps >= 64 && rtt >= 180_000) {
+        // A compressed, moving desktop can use well below 100 kb/s. Use
+        // traffic only as an activity gate, never as a capacity estimate.
+        let active = kbps >= 16;
+        let change = if full || (active && rtt >= 180_000) {
             -1
-        } else if kbps >= [384, 768, 1500, 1500][self.tier] && rtt <= 80_000 {
+        } else if active && rtt <= 80_000 {
             1
         } else {
             0
@@ -283,9 +289,18 @@ mod tests {
         let mut a = Adaptive::new(Options::default());
         a.tier = 0;
         for _ in 0..16 {
-            a.observe(1000, 25000, false);
+            a.observe(48, 25000, false);
         }
         assert_eq!(a.tier, 2);
+    }
+    #[test]
+    fn keepalive_does_not_trigger_recovery() {
+        let mut a = Adaptive::new(Options::default());
+        a.tier = 0;
+        for _ in 0..30 {
+            a.observe(2, 18000, false);
+        }
+        assert_eq!(a.tier, 0);
     }
     #[test]
     fn manual_fps_is_fixed() {
