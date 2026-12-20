@@ -1,0 +1,223 @@
+//! Reliable UDP sideband for an authenticated blocking RDP session.
+use ironrdp_connector::{ClientConnector, MultitransportResult, Written};
+use ironrdp_core::WriteBuf;
+use ironrdp_dvc::{pdu::SoftSyncTunnelType, DrdynvcClient, DvcMessageBatch};
+use ironrdp_rdpeudp_tokio::{MultitransportBootstrap, UdpTlsConfig, UdpTransport};
+use ironrdp_session::{image::DecodedImage, ActiveStage, ActiveStageOutput};
+use std::{net::SocketAddr, sync::Arc, time::Duration};
+use tokio::runtime::Runtime;
+
+type Session<T> = Result<T, &'static str>;
+
+pub(crate) struct Hybrid {
+    peer: SocketAddr,
+    name: String,
+    leaf: Vec<u8>,
+    link: Option<Link>,
+    attempted: bool,
+}
+
+struct Link {
+    transport: UdpTransport,
+    runtime: Runtime,
+}
+
+impl Hybrid {
+    pub(crate) fn new(peer: SocketAddr, name: String, leaf: Vec<u8>) -> Self {
+        Self {
+            peer,
+            name,
+            leaf,
+            link: None,
+            attempted: false,
+        }
+    }
+
+    pub(crate) fn preactivate(
+        &mut self,
+        connector: &mut ClientConnector,
+        buf: &mut WriteBuf,
+    ) -> Session<Written> {
+        if connector.multitransport_soft_sync_negotiated() == Some(true)
+            && connector
+                .get_static_channel_processor::<DrdynvcClient>()
+                .is_some()
+            && connector
+                .multitransport_request()
+                .is_some_and(|req| self.try_open(req))
+        {
+            return connector
+                .complete_multitransport(MultitransportResult::Success, buf)
+                .map_err(|_| "RDP UDP negotiation response");
+        }
+        connector
+            .skip_multitransport(buf)
+            .map_err(|_| "RDP UDP decline")
+    }
+
+    pub(crate) fn try_open(
+        &mut self,
+        request: &ironrdp_pdu::rdp::multitransport::MultitransportRequestPdu,
+    ) -> bool {
+        use ironrdp_pdu::rdp::multitransport::RequestedProtocol;
+        // A peer cannot force repeated TLS handshakes or replace a live tunnel.
+        if self.attempted || request.requested_protocol != RequestedProtocol::UdpFecR {
+            return false;
+        }
+        self.attempted = true;
+        self.link = self.connect(MultitransportBootstrap::new(request.clone()));
+        self.link.is_some()
+    }
+
+    pub(crate) fn attach(&mut self, stage: &mut ActiveStage) -> Session<()> {
+        if self.link.is_some() {
+            stage
+                .enable_reliable_udp_dvc_tunnel()
+                .map_err(|_| "RDP UDP channel unavailable")?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn poll(
+        &mut self,
+        stage: &mut ActiveStage,
+        image: &mut DecodedImage,
+    ) -> Session<Vec<ActiveStageOutput>> {
+        self.drain(stage, image)
+    }
+
+    pub(crate) fn route(
+        &mut self,
+        stage: &mut ActiveStage,
+        batch: DvcMessageBatch,
+    ) -> Session<Option<Vec<u8>>> {
+        match stage.dvc_tunnel_for_channel(batch.channel_id()) {
+            None => stage
+                .encode_dvc_messages(batch.into_messages())
+                .map(Some)
+                .map_err(|_| "RDP TCP DVC encoding"),
+            Some(SoftSyncTunnelType::RELIABLE_UDP) => {
+                self.link
+                    .as_mut()
+                    .ok_or("RDP UDP unavailable")?
+                    .send(batch)?;
+                Ok(None)
+            }
+            _ => Err("RDP unsupported DVC tunnel"),
+        }
+    }
+}
+
+impl Hybrid {
+    fn connect(&self, mut bootstrap: MultitransportBootstrap) -> Option<Link> {
+        if self.name.is_empty()
+            || self.leaf.is_empty()
+            || tokio::runtime::Handle::try_current().is_ok()
+        {
+            return None;
+        }
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .thread_name("rdp-udp")
+            .enable_all()
+            .build()
+            .ok()?;
+        // Strict verification first. Only the authenticated TCP peer's exact
+        // certificate can override a platform trust failure for this session.
+        let leaf = self.leaf.clone();
+        let tls = UdpTlsConfig {
+            certificate_validation: ironrdp_tls::CertificateValidation::Strict,
+            certificate_validation_endpoint: self.peer.to_string(),
+            certificate_validation_callback: Some(Arc::new(move |der, _, _| {
+                der == leaf.as_slice()
+            })),
+        };
+        let connected = runtime.block_on(async {
+            tokio::time::timeout(
+                Duration::from_secs(4),
+                bootstrap.connect(self.peer, self.name.clone(), Default::default(), tls),
+            )
+            .await
+        });
+        if !matches!(connected, Ok(Ok(()))) {
+            // The TLS implementation can still be unwinding a blocking task.
+            runtime.shutdown_background();
+            return None;
+        }
+        Some(Link {
+            transport: bootstrap.take_transport()?,
+            runtime,
+        })
+    }
+
+    fn drain(
+        &mut self,
+        stage: &mut ActiveStage,
+        image: &mut DecodedImage,
+    ) -> Session<Vec<ActiveStageOutput>> {
+        let mut outputs = Vec::new();
+        let Some(link) = self.link.as_mut() else {
+            return Ok(outputs);
+        };
+        // The server can send data before the TCP Soft-Sync response. Leave
+        // those packets queued until the stage has installed the channel map.
+        if !stage.reliable_udp_dvc_tunnel_in_use() {
+            if !link.transport.is_alive() {
+                stage
+                    .disable_reliable_udp_dvc_tunnel()
+                    .map_err(|_| "RDP UDP disable failed")?;
+                self.link = None;
+            }
+            return Ok(outputs);
+        }
+        for _ in 0..16 {
+            let Some(data) = link.try_receive()? else {
+                break;
+            };
+            let (batch, events) = stage
+                .process_dvc_tunnel(image, SoftSyncTunnelType::RELIABLE_UDP, &data)
+                .map_err(|_| "RDP UDP channel processing")?;
+            if !batch.messages().is_empty() {
+                if stage.dvc_tunnel_for_channel(batch.channel_id())
+                    != Some(SoftSyncTunnelType::RELIABLE_UDP)
+                {
+                    return Err("RDP UDP reply channel mismatch");
+                }
+                link.send(batch)?;
+            }
+            outputs.extend(events);
+        }
+        Ok(outputs)
+    }
+}
+
+impl Link {
+    fn try_receive(&mut self) -> Session<Option<Vec<u8>>> {
+        self.runtime.block_on(async {
+            tokio::select! {
+                biased;
+                data = self.transport.recv() => data.map(Some).ok_or("RDP UDP disconnected; reconnect over TCP"),
+                _ = std::future::ready(()) => Ok(None),
+            }
+        })
+    }
+
+    fn send(&mut self, batch: DvcMessageBatch) -> Session<()> {
+        self.runtime.block_on(async {
+            tokio::time::timeout(Duration::from_millis(250), async {
+                for message in batch.into_messages() {
+                    let data = message
+                        .encode_unframed_pdu()
+                        .map_err(|_| "RDP UDP DVC encoding")?;
+                    self.transport
+                        .send(data)
+                        .await
+                        .map_err(|_| "RDP UDP send failed")?;
+                }
+                Ok(())
+            })
+            .await
+            .map_err(|_| "RDP UDP send timeout")?
+        })
+    }
+}

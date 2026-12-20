@@ -19,6 +19,7 @@ pub struct Renderer {
     surface: RefCell<Option<Surface>>,
     damage: std::cell::Cell<Option<Region>>,
     failed: std::cell::Cell<bool>,
+    draws: std::cell::Cell<DrawRate>,
 }
 struct Surface {
     hwnd: HWND,
@@ -30,13 +31,35 @@ const FORMAT: D2D1_PIXEL_FORMAT = D2D1_PIXEL_FORMAT {
     format: DXGI_FORMAT_B8G8R8A8_UNORM,
     alphaMode: D2D1_ALPHA_MODE_IGNORE,
 };
+#[derive(Default, Clone, Copy)]
+struct DrawRate {
+    start: Option<std::time::Instant>,
+    count: u32,
+    last: Option<u32>,
+}
+impl DrawRate {
+    fn record(&mut self, now: std::time::Instant) {
+        let dt = now.duration_since(*self.start.get_or_insert(now));
+        if dt.as_secs() >= 1 {
+            self.last = Some((f64::from(self.count) / dt.as_secs_f64()).round() as u32);
+            self.start = Some(now);
+            self.count = 0;
+        }
+        self.count = self.count.saturating_add(1);
+    }
+}
 impl Renderer {
+    pub fn draw_rate(&self) -> Option<u32> {
+        self.draws.get().last
+    }
+
     pub fn changed(&mut self, r: Region) {
         self.damage
             .set(Some(self.damage.get().map_or(r, |old| old.union(r))));
     }
     pub fn release(&mut self) {
         *self.surface.get_mut() = None;
+        self.draws.set(DrawRate::default());
     }
     pub unsafe fn present(
         &self,
@@ -52,6 +75,7 @@ impl Renderer {
         let Ok(mut slot) = self.surface.try_borrow_mut() else {
             return false;
         };
+        let updated = self.damage.get().is_some();
         let hwnd = HWND(hwnd);
         let size = D2D_SIZE_U {
             width: viewport.0 as u32,
@@ -114,6 +138,11 @@ impl Renderer {
             *slot = None;
             self.failed.set(true);
             return false;
+        }
+        if updated {
+            let mut rate = self.draws.get();
+            rate.record(std::time::Instant::now());
+            self.draws.set(rate);
         }
         true
     }
@@ -188,6 +217,21 @@ impl Surface {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn draw_rate_counts_elapsed_time_and_resets() {
+        let mut r = Renderer::default();
+        let mut draws = DrawRate::default();
+        let base = std::time::Instant::now();
+        for i in 0..=60 {
+            draws.record(base + std::time::Duration::from_nanos(i * 1_000_000_000 / 60));
+        }
+        r.draws.set(draws);
+        assert_eq!(r.draw_rate(), Some(60));
+        draws.record(base + std::time::Duration::from_secs(3));
+        assert_eq!(draws.last, Some(1));
+        r.release();
+        assert_eq!(r.draw_rate(), None);
+    }
     use windows_sys::Win32::{Graphics::Gdi::GetPixel, UI::WindowsAndMessaging::*};
     #[test]
     #[ignore = "requires an interactive Windows session with hardware Direct2D"]
@@ -315,6 +359,76 @@ mod tests {
                     samples.iter().filter(|t| t.as_nanos() > 16_666_667).count()
                 );
             }
+            renderer.release();
+            DestroyWindow(h);
+        }
+    }
+    #[test]
+    #[ignore = "requires WRT_TEST_AVC and Direct3D video support"]
+    fn native_avc_to_direct2d() {
+        unsafe {
+            let h = CreateWindowExW(
+                0,
+                windows_sys::w!("STATIC"),
+                std::ptr::null(),
+                WS_POPUP,
+                0,
+                0,
+                1920,
+                1080,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null(),
+            );
+            assert!(!h.is_null());
+            let mut renderer = Renderer::default();
+
+            let mut frame = (1920, 1080, vec![0; 1920 * 1080 * 4]);
+            let bounds = RECT {
+                left: 0,
+                top: 0,
+                right: 1920,
+                bottom: 1080,
+            };
+            let mut decoder = crate::avc::Decoder::create().expect("D3D11 AVC unavailable");
+            let path =
+                std::env::var_os("WRT_TEST_AVC").expect("provide the 300-frame Annex B test clip");
+            let bytes = std::fs::read(path).unwrap();
+            let mut starts: Vec<usize> = bytes
+                .windows(5)
+                .enumerate()
+                .filter_map(|(i, w)| (w == [0, 0, 0, 1, 9]).then_some(i))
+                .collect();
+            assert_eq!(starts.len(), 300);
+            starts.push(bytes.len());
+            let mut times = Vec::new();
+            let mut first = None;
+            let mut different = false;
+            let epoch = std::time::Instant::now();
+            for span in starts.windows(2) {
+                let tick = std::time::Instant::now();
+                let pic = decoder.decode(&bytes[span[0]..span[1]]).unwrap();
+                assert_eq!(pic.width(), 1920);
+                assert!((1080..=1088).contains(&pic.height()));
+                let len = frame.2.len();
+                frame.2.copy_from_slice(&pic.data()[..len]);
+                for pixel in frame.2.as_chunks_mut::<4>().0 {
+                    pixel.swap(0, 2);
+                }
+                renderer.changed(Region::full(1920, 1080));
+                assert!(renderer.present(h, (1920, 1080), &frame, "avc".into(), |_| bounds));
+                times.push(tick.elapsed());
+                if let Some(ref old) = first {
+                    different |= *old != frame.2;
+                } else {
+                    first = Some(frame.2.clone());
+                }
+            }
+            assert!(different);
+            let elapsed = epoch.elapsed();
+            times.sort();
+            eprintln!("300 decoded and submitted in {elapsed:?}, {:.1}/s, p50 {:?}, p95 {:?}, over 16.67ms {}",300.0/elapsed.as_secs_f64(),times[149],times[284],times.iter().filter(|t|t.as_nanos()>16_666_667).count());
             renderer.release();
             DestroyWindow(h);
         }

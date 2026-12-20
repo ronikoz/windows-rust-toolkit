@@ -77,15 +77,50 @@ impl Options {
         cfg
     }
     pub fn attach(self, connector: &mut c::ClientConnector) {
+        let depth = connector
+            .config
+            .bitmap
+            .as_ref()
+            .map_or(32, |b| b.color_depth);
+        let channels = self.channels(depth, crate::egfx::pipeline);
+        connector.config.support_dyn_vc_gfx_protocol = channels.as_ref().is_some_and(|dvc| {
+            dvc.has_channel_name_of_type::<ironrdp_egfx::client::GraphicsPipelineClient>(
+                ironrdp_egfx::CHANNEL_NAME,
+            )
+        });
+        if let Some(channels) = channels {
+            connector.attach_static_channel(channels);
+        }
+    }
+
+    fn channels(
+        self,
+        depth: u32,
+        create: impl FnOnce() -> Option<ironrdp_egfx::client::GraphicsPipelineClient>,
+    ) -> Option<ironrdp_dvc::DrdynvcClient> {
+        let gfx = (depth == 32).then(create).flatten();
+        if self.size != 0 && gfx.is_none() {
+            return None;
+        }
+        // A graphics update can span many transport fragments (including
+        // a full 3840x2160 BGRA screen). Keep control-only sessions small.
+        let limit = if gfx.is_some() {
+            ironrdp_dvc::DEFAULT_MAX_MESSAGE_SIZE
+        } else {
+            65536
+        };
+        let mut channels = ironrdp_dvc::DrdynvcClient::new()
+            .with_max_message_size(limit)
+            .with_max_transport_message_size(65536);
         if self.size == 0 {
-            let control = ironrdp_displaycontrol::client::DisplayControlClient::new(|_| Ok(vec![]));
-            connector.attach_static_channel(
-                ironrdp_dvc::DrdynvcClient::new()
-                    .with_max_message_size(65536)
-                    .with_max_transport_message_size(65536)
-                    .with_dynamic_channel(control),
+            channels.attach_dynamic_channel(
+                ironrdp_displaycontrol::client::DisplayControlClient::new(|_| Ok(vec![])),
             );
         }
+        if let Some(gfx) = gfx {
+            channels.attach_dynamic_channel(gfx);
+        }
+        Some(channels)
     }
 }
 
@@ -114,6 +149,8 @@ fn stats(socket: &TcpStream) -> Option<(u64, u32)> {
 
 #[derive(Clone, Copy, Default)]
 pub struct Sample {
+    pub gfx: bool,
+    pub udp: bool,
     pub cap: u32,
     pub delivered: Option<u32>,
     pub network: Option<(u64, u32)>,
@@ -163,6 +200,8 @@ impl Adaptive {
     }
     pub fn sample(&self) -> Sample {
         Sample {
+            gfx: false,
+            udp: false,
             cap: self.cap(),
             delivered: self.delivered,
             network: self.network,
@@ -263,6 +302,46 @@ impl Adaptive {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn classic_fallback_preserves_auto_resize() {
+        let fixed = Options {
+            size: 1,
+            ..Default::default()
+        };
+        for depth in [16, 24] {
+            assert!(fixed
+                .channels(depth, || panic!("unexpected decoder"))
+                .is_none());
+        }
+        assert!(fixed.channels(32, || None).is_none());
+        let auto = Options::default().channels(32, || None).unwrap();
+        assert!(auto.has_channel_name(ironrdp_displaycontrol::CHANNEL_NAME));
+        assert!(!auto.has_channel_name(ironrdp_egfx::CHANNEL_NAME));
+    }
+
+    #[test]
+    fn graphics_shares_drdynvc_with_auto_resize_only() {
+        use ironrdp_egfx::client::{GraphicsPipelineClient, GraphicsPipelineHandler};
+        struct Handler;
+        impl GraphicsPipelineHandler for Handler {}
+        for size in [0, 3] {
+            let options = Options {
+                size,
+                ..Default::default()
+            };
+            let channels = options
+                .channels(32, || {
+                    Some(GraphicsPipelineClient::new(Box::new(Handler), None))
+                })
+                .unwrap();
+            assert!(channels
+                .has_channel_name_of_type::<GraphicsPipelineClient>(ironrdp_egfx::CHANNEL_NAME));
+            assert_eq!(
+                channels.has_channel_name(ironrdp_displaycontrol::CHANNEL_NAME),
+                size == 0
+            );
+        }
+    }
     #[test]
     fn idle_and_spikes_do_not_degrade() {
         let mut a = Adaptive::new(Options::default());

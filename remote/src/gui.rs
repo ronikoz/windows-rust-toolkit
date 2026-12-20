@@ -9,11 +9,20 @@ mod favorites;
 mod import;
 const IMPORT: i32 = 136;
 #[cfg(feature = "embedded")]
+#[path = "gui/avc.rs"]
+mod avc;
+#[cfg(feature = "embedded")]
+#[path = "gui/egfx.rs"]
+mod egfx;
+#[cfg(feature = "embedded")]
 #[path = "gui/frame.rs"]
 mod frame;
 #[cfg(feature = "embedded")]
 #[path = "gui/gpu.rs"]
 mod gpu;
+#[cfg(feature = "embedded")]
+#[path = "gui/hybrid.rs"]
+mod hybrid;
 #[cfg(not(feature = "embedded"))]
 #[path = "gui/live.rs"]
 mod live;

@@ -348,16 +348,24 @@ impl Painter {
             if let Some((x, y, _)) = &v.frame {
                 let metrics = v.sample.network.map_or_else(
                     || "TCP unavailable".to_owned(),
-                    |(kbps, ms)| format!("{kbps} kb/s in · {ms} ms RTT"),
+                    |(kbps, ms)| format!("TCP {kbps} kb/s in · {ms} ms RTT"),
                 );
                 format!(
                     "{} · {} · {x}×{y} · {} FPS cap · {} · {metrics}",
-                    p[3],
+                    match (v.sample.gfx, v.sample.udp) {
+                        (true, true) => "EGFX + UDP",
+                        (true, false) => "EGFX",
+                        (false, true) => "RDP + UDP",
+                        _ => p[3],
+                    },
                     if self.gpu { "Direct2D" } else { "GDI" },
                     v.sample.cap,
                     v.sample.delivered.map_or_else(
                         || "sampling".to_string(),
-                        |n| format!("{n} frames/s queued")
+                        |n| match v.gpu.draw_rate().filter(|_| self.gpu) {
+                            Some(d) => format!("{n}/s queued · {d}/s drawn"),
+                            None => format!("{n}/s queued"),
+                        }
                     )
                 )
             } else {
@@ -554,7 +562,14 @@ pub unsafe fn item(h: HWND, d: &DRAWITEMSTRUCT) {
             let advanced = desc.split(" | ").nth(5) == Some("Advanced");
             let key = format!(
                 "{dpi}/{focused}/{desc}/{:?}",
-                advanced.then_some((s.sample.cap, s.sample.delivered, s.sample.network))
+                advanced.then_some((
+                    s.sample.udp,
+                    s.sample.gfx,
+                    s.sample.cap,
+                    s.sample.delivered,
+                    s.sample.network,
+                    s.gpu.draw_rate()
+                ))
             );
             presented = s.gpu.present(d.hwndItem, (w, b), frame, key, |dc| {
                 let painter = Painter {

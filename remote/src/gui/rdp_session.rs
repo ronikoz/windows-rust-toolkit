@@ -29,6 +29,91 @@ type Session<T> = Result<T, &'static str>;
 
 type Stream = rustls::StreamOwned<rustls::ClientConnection, Transport>;
 
+// The blocking helper declines every multitransport request. For the optional
+// hybrid path keep the same NLA exchange and stop before MCS activation.
+#[cfg(windows)]
+fn authenticate(
+    _: driver::Upgraded,
+    connector: &mut c::ClientConnector,
+    framed: &mut driver::Framed<Stream>,
+    host: &str,
+    key: Vec<u8>,
+) -> Session<()> {
+    use c::credssp::{CredsspAuth, CredsspSequence};
+    use sspi::generator::GeneratorState;
+    let (mut seq, mut request) =
+        CredsspSequence::init_for_connector(connector, host.into(), key, CredsspAuth::Ntlm)
+            .map_err(|_| "CredSSP initialization")?;
+    let mut buf = ironrdp_core::WriteBuf::new();
+    for _ in 0..16 {
+        let state = {
+            let mut step = seq.process_ts_request(request);
+            match step.start() {
+                GeneratorState::Completed(result) => {
+                    result.map_err(|_| "CredSSP authentication")?
+                }
+                GeneratorState::Suspended(_) => {
+                    return Err("Auxiliary authentication network disabled")
+                }
+            }
+        };
+        buf.clear();
+        let written = seq
+            .handle_process_result(state, &mut buf)
+            .map_err(|_| "CredSSP response")?;
+        if let Some(n) = written.size() {
+            framed.write_all(&buf[..n]).map_err(|_| "CredSSP write")?;
+        }
+        if let Some(hint) = seq.next_pdu_hint() {
+            let pdu = framed.read_by_hint(hint).map_err(|_| "CredSSP read")?;
+            if let Some(next) = seq
+                .decode_server_message(&pdu)
+                .map_err(|_| "CredSSP server reply")?
+            {
+                request = next;
+                continue;
+            }
+        }
+        return connector
+            .complete_credssp(seq)
+            .map_err(|_| "CredSSP completion");
+    }
+    Err("CredSSP exchange limit")
+}
+
+#[cfg(windows)]
+fn activate(
+    mut connector: c::ClientConnector,
+    framed: &mut driver::Framed<Stream>,
+    hybrid: &mut crate::hybrid::Hybrid,
+) -> Session<c::ConnectionResult> {
+    let mut buf = ironrdp_core::WriteBuf::new();
+    for _ in 0..512 {
+        if connector.should_perform_multitransport() {
+            buf.clear();
+            if let Some(len) = hybrid.preactivate(&mut connector, &mut buf)?.size() {
+                framed
+                    .write_all(&buf[..len])
+                    .map_err(|_| "RDP transport response")?;
+                framed
+                    .get_inner_mut()
+                    .0
+                    .flush()
+                    .map_err(|_| "RDP transport flush")?;
+            }
+        } else {
+            driver::single_sequence_step(framed, &mut connector, &mut buf)
+                .map_err(|_| "RDP activation")?;
+        }
+        if let Some(outcome) = connector.state.take_outcome() {
+            return outcome
+                .into_connected()
+                .map_err(|_| "RDP redirection unavailable");
+        }
+    }
+    Err("RDP activation exchange limit")
+}
+
 struct NoAuxiliaryNetwork;
 impl sspi::network_client::NetworkClient for NoAuxiliaryNetwork {
     fn send(&self, _: &sspi::NetworkRequest) -> sspi::Result<Vec<u8>> {
@@ -331,6 +416,17 @@ pub fn run(req: Request, rx: Inbox, tx: SyncSender<Output>) -> Result<(), &'stat
     );
     #[cfg(windows)]
     quality.attach(&mut connector);
+    #[cfg(windows)]
+    let use_udp = std::env::var_os("WRT_RDP_UDP").as_deref() == Some(std::ffi::OsStr::new("1"))
+        && connector
+            .get_static_channel_processor::<ironrdp_dvc::DrdynvcClient>()
+            .is_some();
+    #[cfg(windows)]
+    if use_udp {
+        use gcc::MultiTransportFlags as Flags;
+        connector.config.multitransport_flags =
+            Some(Flags::TRANSPORT_TYPE_UDP_FECR | Flags::SOFT_SYNC_TCP_TO_UDP);
+    }
     let mut framed = driver::Framed::new(Transport {
         tcp,
         rx: Mutex::new(rx),
@@ -357,6 +453,41 @@ pub fn run(req: Request, rx: Inbox, tx: SyncSender<Output>) -> Result<(), &'stat
     secret.push_str(password.as_str());
     drop(password);
     let mut framed = driver::Framed::new(stream);
+    #[cfg(windows)]
+    let mut hybrid = None;
+    #[cfg(windows)]
+    let result = if use_udp {
+        let stream = framed.get_inner_mut().0;
+        let peer = stream
+            .sock
+            .tcp
+            .peer_addr()
+            .map_err(|_| "RDP peer unavailable")?;
+        let leaf = stream
+            .conn
+            .peer_certificates()
+            .and_then(|chain| chain.first())
+            .ok_or("Missing RDP TLS peer")?;
+        let mut side = crate::hybrid::Hybrid::new(peer, host.clone(), leaf.as_ref().to_vec());
+        authenticate(upgraded, &mut connector, &mut framed, &host, key)?;
+        let result = activate(connector, &mut framed, &mut side)?;
+        hybrid = Some(side);
+        Ok(result)
+    } else {
+        driver::connect_finalize(
+            upgraded,
+            connector,
+            &mut framed,
+            &mut NoAuxiliaryNetwork,
+            host.as_str().into(),
+            key,
+            None,
+        )
+        .and_then(c::ConnectionOutcome::into_connected)
+    };
+    #[cfg(windows)]
+    let r = result.map_err(|_| "CredSSP or RDP activation failed")?;
+    #[cfg(not(windows))]
     let r = driver::connect_finalize(
         upgraded,
         connector,
@@ -382,6 +513,8 @@ pub fn run(req: Request, rx: Inbox, tx: SyncSender<Output>) -> Result<(), &'stat
     render(
         framed,
         r,
+        #[cfg(windows)]
+        hybrid,
         #[cfg(windows)]
         quality,
         tx,
@@ -621,6 +754,7 @@ fn next_deadline(previous: Instant, start: Instant, interval: Duration) -> Insta
 fn render(
     mut framed: driver::Framed<Stream>,
     r: c::ConnectionResult,
+    #[cfg(windows)] mut hybrid: Option<crate::hybrid::Hybrid>,
     #[cfg(windows)] quality: crate::quality::Options,
     tx: SyncSender<Output>,
 ) -> Session<()> {
@@ -628,8 +762,10 @@ fn render(
     let mut screen = Screen::new(width, height)?;
     let mut flags = r.input_flags;
     let mut share = r.share_id;
-    // NLA-only session, no legacy encryption or multitransport. Avoid retaining
+    // NLA-only session. Avoid retaining
     // the connector's credential-bearing config for subsequent activations.
+    #[cfg(windows)]
+    let soft_sync = r.multitransport_soft_sync();
     drop(r.activation_factory);
     #[cfg(windows)]
     let mut adaptive = crate::quality::Adaptive::new(quality);
@@ -648,6 +784,10 @@ fn render(
         pointer_software_rendering: r.pointer_software_rendering,
     }
     .build();
+    #[cfg(windows)]
+    if let Some(side) = &mut hybrid {
+        side.attach(&mut stage)?;
+    }
     match tx.try_send(Output::Connected) {
         Ok(()) => {}
         Err(TrySendError::Disconnected(_)) => return Ok(()),
@@ -656,8 +796,37 @@ fn render(
     let mut dirty = None;
     #[cfg(windows)]
     let mut baseline = false;
+    #[cfg(windows)]
+    let mut gfx = false;
     let mut next_frame = Instant::now();
     loop {
+        #[cfg(windows)]
+        if let Some(side) = &mut hybrid {
+            let updates = side.poll(&mut stage, &mut screen.image)?;
+            apply(&mut framed, updates, &mut dirty)?;
+        }
+        #[cfg(windows)]
+        if let Some((w, h)) = stage.take_graphics_output_reset() {
+            // The compositor already replaced the image. Reallocating here would
+            // erase pixels delivered together with ResetGraphics.
+            if w == 0
+                || h == 0
+                || w > 3840
+                || h > 2160
+                || (screen.image.width(), screen.image.height()) != (w, h)
+            {
+                return Err("Unsupported graphics desktop size");
+            }
+            (width, height) = (w, h);
+            gfx = true;
+            baseline = false;
+            dirty = Some(ironrdp_pdu::geometry::InclusiveRectangle {
+                left: 0,
+                top: 0,
+                right: w - 1,
+                bottom: h - 1,
+            });
+        }
         // Bound input work per PDU so continuous mouse motion cannot starve paint.
         let mut batch = Vec::new();
         let rx = framed
@@ -710,7 +879,17 @@ fn render(
             (width, height),
             stage.display_control_capabilities().is_some(),
         ) {
-            if let Some(Ok(bytes)) = stage.encode_resize(w.into(), h.into(), Some(100), None) {
+            let packet = if let Some(side) = &mut hybrid {
+                match stage.prepare_resize(w.into(), h.into(), Some(100), None) {
+                    Some(Ok(batch)) => side.route(&mut stage, batch)?,
+                    _ => None,
+                }
+            } else {
+                stage
+                    .encode_resize(w.into(), h.into(), Some(100), None)
+                    .and_then(Result::ok)
+            };
+            if let Some(bytes) = packet {
                 framed
                     .write_all(&bytes)
                     .map_err(|_| "RDP display resize write")?;
@@ -742,7 +921,11 @@ fn render(
                 #[cfg(windows)]
                 bgra: region.pack(screen.image.data(), width),
                 #[cfg(windows)]
-                sample: adaptive.sample(),
+                sample: crate::quality::Sample {
+                    udp: stage.reliable_udp_dvc_tunnel_in_use(),
+                    gfx,
+                    ..adaptive.sample()
+                },
             }) {
                 Ok(()) => {
                     dirty = None;
@@ -773,6 +956,33 @@ fn render(
             .process(&mut screen.image, action, &data, None)
             .map_err(|_| "RDP frame decode")?;
         let mut outputs = outputs;
+        #[cfg(windows)]
+        for event in &mut outputs {
+            if let StageOutput::MultitransportRequest(request) = event {
+                use ironrdp_pdu::rdp::multitransport::MultitransportResponsePdu as Response;
+                let accepted =
+                    soft_sync && hybrid.as_mut().is_some_and(|side| side.try_open(request));
+                let response = if accepted {
+                    Response::success(request.request_id)
+                } else {
+                    Response::abort(request.request_id)
+                };
+                let bytes = stage
+                    .encode_multitransport_response(&response)
+                    .map_err(|_| "RDP UDP response encoding")?;
+                framed
+                    .write_all(&bytes)
+                    .map_err(|_| "RDP UDP response write")?;
+                framed
+                    .get_inner_mut()
+                    .0
+                    .flush()
+                    .map_err(|_| "RDP UDP response flush")?;
+                if let Some(side) = hybrid.as_mut().filter(|_| accepted) {
+                    side.attach(&mut stage)?;
+                }
+            }
+        }
         let mut reset = false;
         outputs.retain(|out| {
             if matches!(out, StageOutput::DeactivateAll) {
@@ -793,6 +1003,7 @@ fn render(
             #[cfg(windows)]
             {
                 baseline = false;
+                gfx = false;
             }
         }
     }
