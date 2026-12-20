@@ -1,10 +1,10 @@
 # Remote Manager
 
-[Windows Alpha 11 results and test guide](../docs/REMOTE-ALPHA11.md) · [Alpha 10 baseline](../docs/REMOTE-ALPHA10.md)
+[Windows Alpha 12 results and test guide](../docs/REMOTE-ALPHA12.md) · [Alpha 11 baseline](../docs/REMOTE-ALPHA11.md)
 
-**Choose acceleration before connecting.** Open an RDP profile and click **Acceleration** to cycle from **Classic** to **Auto GPU**. Leave **Transport** on **Auto**. For an isolated full-frame AVC420 test, choose **Direct GPU** and a fixed resolution. Look for **Direct GPU** in Advanced view to confirm activation. If the session disconnects when the desktop changes, reconnect with Auto GPU. The 60 FPS cap and local hardware tests do not establish sustained live performance.
+**Try Direct GPU with Auto size.** Open an RDP profile and click **Acceleration** until it says **Direct GPU**. Choose **Auto size**, **32 bit** and **Transport · Auto**. Check **Advanced** for the active renderer. Alpha 12 keeps supported partial AVC420 updates on the GPU and allows adaptive resolution changes on one desktop. Choose **Auto GPU** if the server uses mixed graphics modes.
 
-**Windows Alpha 11 · Mac Alpha 5 · Made by Ron Kozach** · [Windows x64](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-windows-v0.1.0-alpha.11/Remote-Manager-v0.1.0-alpha.11-windows-x64-unsigned.zip) · [Apple Silicon](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-mac-v0.1.0-alpha.5/Remote-Manager-v0.1.0-alpha.5-macos-arm64.zip) · [Mac SHA-256](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-mac-v0.1.0-alpha.5/SHA256SUMS.txt) · [Windows SHA-256](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-windows-v0.1.0-alpha.11/SHA256SUMS.txt)
+**Windows Alpha 12 · Mac Alpha 5 · Made by Ron Kozach** · [Windows x64](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-windows-v0.1.0-alpha.12/Remote-Manager-v0.1.0-alpha.12-windows-x64-unsigned.zip) · [Apple Silicon](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-mac-v0.1.0-alpha.5/Remote-Manager-v0.1.0-alpha.5-macos-arm64.zip) · [Mac SHA-256](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-mac-v0.1.0-alpha.5/SHA256SUMS.txt) · [Windows SHA-256](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-windows-v0.1.0-alpha.12/SHA256SUMS.txt)
 
 Use only in an authorized lab. Extract the unsigned Windows archive and run `remote-workspace.exe` as a standard user. On Mac follow the [AppKit guide](../docs/REMOTE-MANAGER-MACOS.md). Desktop login on a separate Windows Server and physical peripheral testing remain open.
 
@@ -93,13 +93,13 @@ Windows CI runs remote/lab/test-rdp-certificate.py with OpenSSL on PATH. The syn
 1. Open an RDP profile. In the sign-in dialog, click **Acceleration** or focus the button and press **Space**. Each press advances one setting.
 2. Choose **Auto GPU** for general graphics testing. Leave **Transport** on **Auto**. For motion testing choose **1080p**, **32 bit** and **60 FPS**.
 3. Connect only to an authorized server. Verify any certificate warning independently. Switch to **Advanced** to check the active renderer and transport.
-4. For a full-frame test choose **Direct GPU** before connecting. If the session ends after a partial update, change back to **Auto GPU**. For connection problems try **TCP**, then **Classic**.
+4. To test adaptive resolution, choose **Direct GPU** and **Auto size** before connecting. The client requests resolution changes based on traffic and latency when the server supports Display Control. Dragging the window scales the local view. If the server uses unsupported graphics operations, reconnect with **Auto GPU**. For transport problems try **TCP**, then **Classic**.
 
 | Acceleration | Behavior |
 |---|---|
 | Classic | Default without environment overrides. Uses classic RDP bitmaps. |
 | Auto GPU | Requests 32-bit graphics. Uses hardware AVC420 and GPU color conversion when supported. Retains CPU composition for mixed updates. |
-| Direct GPU | Experimental. Uses the GPU texture directly for complete single-surface AVC420 desktops. Other sessions may stay on the compatibility path. After activation a partial update, desktop reset or device failure can end the session. Automatic desktop resizing is disabled in this mode. |
+| Direct GPU | Experimental single-desktop AVC420 mode. After the first full picture, partial updates preserve untouched pixels. Supported desktop resets and surface replacements keep the session open. Incompatible sessions can stay on the compatibility path. Mixed codecs, invalid updates and GPU failure can still interrupt an active direct session. |
 
 Transport **Auto** offers reliable UDP with the graphics channel. **TCP** disables the offer. **UDP** also allows negotiation with a resize-only channel. Initial login still uses TCP. The server decides whether to move channels. Selecting 16-bit or 24-bit color returns acceleration to Classic.
 
@@ -118,7 +118,7 @@ The labels summarize the session. Seeing both AVC and GFX/UDP does not prove tha
 For optional local diagnostics, set **WRT_RDP_METRICS** to **1** in the same PowerShell window before starting the app. Look in **%TEMP%** for **wrt-motion-PID-INDEX.csv**. [Column definitions and limitations](../docs/REMOTE-ALPHA9.md#local-motion-counters).
 
 
-## Adaptive display on Windows (Alpha 11)
+## Adaptive display on Windows (Alpha 12)
 
 Display and transport settings apply to this connection only.
 

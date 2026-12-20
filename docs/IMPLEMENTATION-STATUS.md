@@ -1,8 +1,8 @@
 # Implementation status
 
-[Windows Alpha 11 results and test guide](REMOTE-ALPHA11.md) · [Alpha 10 baseline](REMOTE-ALPHA10.md)
+[Windows Alpha 12 results and test guide](REMOTE-ALPHA12.md) · [Alpha 11 baseline](REMOTE-ALPHA11.md)
 
-**Choose acceleration before connecting.** Open an RDP profile and click **Acceleration** to cycle from **Classic** to **Auto GPU**. Leave **Transport** on **Auto**. For an isolated full-frame AVC420 test, choose **Direct GPU** and a fixed resolution. Look for **Direct GPU** in Advanced view to confirm activation. If the session disconnects when the desktop changes, reconnect with Auto GPU. The 60 FPS cap and local hardware tests do not establish sustained live performance.
+**Try Direct GPU with Auto size.** Open an RDP profile and click **Acceleration** until it says **Direct GPU**. Choose **Auto size**, **32 bit** and **Transport · Auto**. Check **Advanced** for the active renderer. Alpha 12 keeps supported partial AVC420 updates on the GPU and allows adaptive resolution changes on one desktop. Choose **Auto GPU** if the server uses mixed graphics modes.
 
 ## Remote Manager for Apple Silicon · Alpha 5
 
