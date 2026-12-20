@@ -449,8 +449,10 @@ impl App {
         button(IMPORT, "Import .rdp")?;
         #[cfg(feature = "embedded")]
         {
+            // Win32 UI Automation names each edit from its preceding static label.
+            label(166, "Username")?;
             input(162, 128)?;
-            input(164, 128)?;
+            label(167, "Password   ·   used once")?;
             let pass = child(
                 163,
                 "EDIT",
@@ -458,10 +460,9 @@ impl App {
                 WS_TABSTOP | WS_BORDER | (ES_PASSWORD | ES_AUTOHSCROLL) as u32,
             )?;
             SendMessageW(pass, EM_SETLIMITTEXT, 512, 0);
-            button(165, "Connect")?;
-            label(166, "Username")?;
-            label(167, "Password   ·   used once")?;
             label(168, "SSH host key fingerprint   ·   SHA256:…")?;
+            input(164, 128)?;
+            button(165, "Connect")?;
             for id in 162..=168 {
                 visible(h, id, false);
             }
@@ -900,11 +901,20 @@ impl App {
             for (pane, index) in [(CANVAS, self.selected), (SECOND, self.secondary)] {
                 let Some(i) = index else { continue };
                 let e = &self.data.connections[i];
+                #[cfg(feature = "embedded")]
+                let outcome = self
+                    .pool
+                    .ended
+                    .get(&i)
+                    .map(|reason| format!(" | {reason}"))
+                    .unwrap_or_default();
+                #[cfg(not(feature = "embedded"))]
+                let outcome = "";
                 put(
                     h,
                     pane,
                     &format!(
-                        "{} | {} | {} | {} | {} | {}",
+                        "{} | {} | {} | {} | {} | {}{outcome}",
                         kind(e),
                         e.name,
                         e.folder,
@@ -1004,6 +1014,8 @@ impl App {
         } else {
             Ok(())
         };
+        #[cfg(feature = "embedded")]
+        self.pool.ended.clear();
         self.data = next;
         self.page = Page::View;
         self.filter = 0;
@@ -1336,6 +1348,7 @@ kind(e),e.folder,e.name,e.endpoint());
                 if let Some(&i) = self.workspace.tabs.get(slot) {
                     self.unfocus();
                     self.pool.active.remove(&i);
+                    self.pool.ended.remove(&i);
                 }
                 if let Some(i) = self.workspace.close(slot, self.selected) {
                     self.activate(i);
@@ -1525,6 +1538,8 @@ kind(e),e.folder,e.name,e.endpoint());
                 self.secondary = None;
                 self.only = false;
                 self.workspace = Workspace::default();
+                #[cfg(feature = "embedded")]
+                self.pool.ended.clear();
                 self.data = self.original.clone().unwrap_or_else(empty);
                 self.refresh((!self.data.connections.is_empty()).then_some(0));
                 put(h, STATUS, "Reloaded from local storage.");
@@ -1613,7 +1628,33 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
         }
         #[cfg(feature = "embedded")]
         WM_TIMER if w == 1 => {
-            with_app(|a| a.tick());
+            // Do not hold the application borrow across the modal message loop.
+            thread_local! { static REVIEWING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+            let mut pending = None;
+            with_app(|a| {
+                a.tick();
+                if !REVIEWING.get() {
+                    pending = a.pool.active.values_mut().find_map(|s| s.review.take());
+                }
+            });
+            if let Some(review) = pending {
+                REVIEWING.set(true);
+                let flags = if review.decision.is_some() {
+                    MB_YESNO | MB_DEFBUTTON2
+                } else {
+                    MB_OK
+                };
+                let answer = MessageBoxW(
+                    h,
+                    wide(&review.text).as_ptr(),
+                    wide("Review RDP certificate").as_ptr(),
+                    flags | MB_ICONWARNING,
+                );
+                if let Some(reply) = review.decision {
+                    let _ = reply.try_send(answer == IDYES);
+                }
+                REVIEWING.set(false);
+            }
             0
         }
         #[cfg(feature = "embedded")]

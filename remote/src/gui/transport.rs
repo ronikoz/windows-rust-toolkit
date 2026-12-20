@@ -13,7 +13,15 @@ pub enum Input {
     Pointer { x: u16, y: u16, buttons: u8 },
     Stop,
 }
+#[cfg(windows)]
+#[derive(Debug)]
+pub struct Review {
+    pub text: String,
+    pub decision: Option<std::sync::mpsc::SyncSender<bool>>,
+}
 pub enum Output {
+    #[cfg(windows)]
+    Review(Review),
     Connected,
     Screen {
         width: u16,

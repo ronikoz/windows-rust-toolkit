@@ -1,4 +1,6 @@
-"""Windows GUI smoke test. Own processes only, each using synthetic LOCALAPPDATA."""
+"""Windows GUI smoke test using synthetic LOCALAPPDATA.
+Pass --uia after the embedded executable to verify login with comtypes.
+"""
 import ctypes as c
 from ctypes import wintypes as w
 import json
@@ -29,7 +31,7 @@ def send(hwnd, msg, a=0, b=0):
 def run(root, args, check):
     startup = subprocess.STARTUPINFO()
     startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
-    startup.wShowWindow = 4 if args else 0
+    startup.wShowWindow = 4 if args or (check is edit and "--uia" in sys.argv) else 0
     p = subprocess.Popen([sys.argv[1], *args], env=dict(os.environ, LOCALAPPDATA=str(root)),
                          startupinfo=startup)
     found = []
@@ -171,7 +173,29 @@ def compact_editor(click, profile=False):
     previous = awareness(-4)
     assert previous
     try:
-        check_bounds(click, profile)
+        h = w.HWND(click.parent)
+        displays = []
+        monitor_callback = c.WINFUNCTYPE(w.BOOL, w.HANDLE, w.HDC, c.POINTER(w.RECT), w.LPARAM)
+
+        @monitor_callback
+        def collect(monitor, dc, area, data):
+            displays.append((monitor, w.RECT.from_buffer_copy(area.contents)))
+            return True
+
+        assert ui.EnumDisplayMonitors(None, None, collect, 0) and displays
+        ui.MonitorFromWindow.restype = w.HANDLE
+        shcore = c.WinDLL("shcore")
+        # Move the synthetic editor across actual displays, then return to the first.
+        for monitor, rect in displays + (displays[:1] if len(displays) > 1 else []):
+            x, y = w.UINT(), w.UINT()
+            assert shcore.GetDpiForMonitor(w.HANDLE(monitor), 0, c.byref(x), c.byref(y)) == 0
+            width, height = round(900 * x.value / 96), round(620 * y.value / 96)
+            assert ui.SetWindowPos(h, None, (rect.left + rect.right - width) // 2,
+                                   (rect.top + rect.bottom - height) // 2, width, height, 0x14)
+            assert ui.MonitorFromWindow(h, 0) == monitor
+            assert ui.GetDpiForWindow(h) == x.value
+            check_bounds(click, profile)
+        print(f"Editor layout passed on {len(displays)} display(s)")
     finally:
         awareness(previous)
 
@@ -303,11 +327,28 @@ def create(click, field, tree, drag):
     click(133)
 
 
+def check_login_accessibility(click):
+    import comtypes.client
+    uia = comtypes.client.GetModule("UIAutomationCore.dll")
+    automation = comtypes.client.CreateObject(uia.CUIAutomation, interface=uia.IUIAutomation)
+    for control_id, expected in [(162, "Username"), (163, "Password"), (164, "SSH host key fingerprint")]:
+        element = automation.ElementFromHandle(click.control(control_id))
+        name = element.CurrentName or ""
+        protected = bool(element.CurrentIsPassword)
+        print(f"UIA {control_id} {name!r} IsPassword={protected}")
+        assert element.CurrentControlType == uia.UIA_EditControlTypeId
+        assert name.startswith(expected), (control_id, expected, name)
+        assert protected == (control_id == 163)
+        assert element.CurrentIsKeyboardFocusable and not element.CurrentIsOffscreen
+
+
 def edit(click, field, tree, drag):
     assert "Starred" in field(133)
     if field(135) == "Connect":
         click(135)
         assert "Sign in" in field(22)
+        if "--uia" in sys.argv:
+            check_login_accessibility(click)
         field(162, "fixture")
         field(163, "synthetic")
         click(165)
@@ -315,6 +356,7 @@ def edit(click, field, tree, drag):
         click(106)
         assert field(135) == "Connect"
     else:
+        assert "--uia" not in sys.argv, "Login UIA requires the embedded build"
         drag(135, None)
     assert "Client started" not in field(20)
     assert field(111) == "Test"

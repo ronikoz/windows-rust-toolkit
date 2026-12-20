@@ -311,7 +311,7 @@ impl Painter {
         #[cfg(feature = "embedded")] focused: bool,
     ) {
         let p = s.split(" | ").collect::<Vec<_>>();
-        if p.len() != 6 {
+        if !(6..=7).contains(&p.len()) {
             return;
         }
         #[cfg(feature = "embedded")]
@@ -450,10 +450,11 @@ impl Painter {
         } else {
             "Trusted certificate + NLA"
         };
+        let outcome = p.get(6).copied();
         let rows = [
             ("Destination", p[3]),
             ("Environment", p[4]),
-            ("Verify", trust),
+            outcome.map_or(("Verify", trust), |reason| ("Last session", reason)),
             ("Folder", p[2]),
         ];
         let count = if advanced { 4 } else { 3 };
@@ -466,7 +467,11 @@ impl Painter {
                 [inset, pos + 21, width, 22],
                 value,
                 small.0,
-                if i == 1 && prod { GOLD } else { WHITE },
+                if (i == 1 && prod) || (i == 2 && outcome.is_some()) {
+                    GOLD
+                } else {
+                    WHITE
+                },
                 0,
             );
         }

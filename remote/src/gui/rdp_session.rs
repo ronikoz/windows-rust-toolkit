@@ -114,8 +114,46 @@ fn binding(leaf: &[u8], pin: &[u8]) -> Session<Vec<u8>> {
     Ok(key.data.to_vec())
 }
 
-fn tls(mut tcp: Transport, host: &str, pin: &[u8]) -> Session<(Stream, Vec<u8>)> {
+fn tls_failure(error: &io::Error) -> &'static str {
+    use rustls::{CertificateError as Cert, Error as Tls};
+    match error
+        .get_ref()
+        .and_then(|source| source.downcast_ref::<Tls>())
+    {
+        Some(Tls::InvalidCertificate(cert)) => match cert {
+            Cert::UnknownIssuer => "TLS: untrusted certificate issuer",
+            Cert::NotValidForName | Cert::NotValidForNameContext { .. } => {
+                "TLS: certificate name mismatch"
+            }
+            Cert::Expired | Cert::ExpiredContext { .. } => "TLS: certificate expired",
+            Cert::NotValidYet | Cert::NotValidYetContext { .. } => "TLS: certificate not yet valid",
+            Cert::Revoked => "TLS: certificate revoked",
+            _ => "TLS: certificate rejected",
+        },
+        Some(Tls::AlertReceived(_)) => "TLS: server rejected handshake",
+        _ if error.kind() == ErrorKind::TimedOut => "TLS: handshake timed out",
+        _ => "TLS: handshake failed",
+    }
+}
+
+#[cfg(windows)]
+#[path = "certificate.rs"]
+mod certificate;
+
+fn tls(
+    mut tcp: Transport,
+    host: &str,
+    pin: &[u8],
+    _tx: &SyncSender<Output>,
+) -> Session<(Stream, Vec<u8>)> {
     let cfg = rustls::ClientConfig::with_platform_verifier().map_err(|_| "Platform verifier")?;
+    #[cfg(windows)]
+    let cfg = certificate::configure(
+        cfg,
+        _tx.clone(),
+        host,
+        tcp.tcp.peer_addr().map_err(|_| "RDP peer")?.port(),
+    )?;
     let mut conn = rustls::ClientConnection::new(
         cfg.into(),
         host.to_owned().try_into().map_err(|_| "DNS name")?,
@@ -123,7 +161,7 @@ fn tls(mut tcp: Transport, host: &str, pin: &[u8]) -> Session<(Stream, Vec<u8>)>
     .map_err(|_| "TLS init")?;
     while conn.is_handshaking() {
         conn.complete_io(&mut tcp)
-            .map_err(|_| "TLS handshake or platform trust/name verification")?;
+            .map_err(|err| tls_failure(&err))?;
     }
     let leaf = conn
         .peer_certificates()
@@ -272,7 +310,7 @@ pub fn run(req: Request, rx: Inbox, tx: SyncSender<Output>) -> Result<(), &'stat
     if !left.is_empty() {
         return Err("Unexpected pre-TLS data");
     }
-    let (mut stream, key) = tls(tcp, &host, &pin)?;
+    let (mut stream, key) = tls(tcp, &host, &pin, &tx)?;
     let upgraded = driver::mark_as_upgraded(upgrade, &mut connector);
     if !connector.should_perform_credssp() {
         return Err("CredSSP required");
@@ -402,6 +440,26 @@ fn slow_event(event: &Event) -> Session<InputEvent> {
     })
 }
 
+struct Screen {
+    image: DecodedImage,
+    held: u8,
+}
+
+impl Screen {
+    fn new(width: u16, height: u16) -> Session<Self> {
+        Ok(Self {
+            image: desktop(width, height)?,
+            held: 0,
+        })
+    }
+
+    fn resize(&mut self, width: u16, height: u16) -> Session<()> {
+        // Reactivation replaces pixels, but a pending button-up still belongs to this session.
+        self.image = desktop(width, height)?;
+        Ok(())
+    }
+}
+
 fn desktop(width: u16, height: u16) -> Session<DecodedImage> {
     if width == 0 || height == 0 || width > 1920 || height > 1080 {
         return Err("Unsupported RDP desktop size");
@@ -510,7 +568,7 @@ fn render(
     tx: SyncSender<Output>,
 ) -> Session<()> {
     let (mut width, mut height) = (r.desktop_size.width, r.desktop_size.height);
-    let mut image = desktop(width, height)?;
+    let mut screen = Screen::new(width, height)?;
     let mut flags = r.input_flags;
     let mut share = r.share_id;
     // NLA-only session, no legacy encryption or multitransport. Avoid retaining
@@ -533,7 +591,6 @@ fn render(
         Err(TrySendError::Disconnected(_)) => return Ok(()),
         Err(TrySendError::Full(_)) => return Err("RDP output queue full at activation"),
     }
-    let mut held = 0;
     let mut dirty = false;
     let mut next_frame = Instant::now();
     loop {
@@ -550,7 +607,7 @@ fn render(
             match rx.try_recv() {
                 Ok(Input::Stop) | Err(TryRecvError::Disconnected) => return Ok(()),
                 Err(TryRecvError::Empty) => break,
-                Ok(input) => batch.extend(events(input, &mut held, width, height)?),
+                Ok(input) => batch.extend(events(input, &mut screen.held, width, height)?),
             }
             if batch.len() >= 128 {
                 break;
@@ -579,7 +636,7 @@ fn render(
                 .map_err(|_| "RDP input flush")?;
         } else if !batch.is_empty() {
             let outputs = stage
-                .process_fastpath_input(&mut image, &batch)
+                .process_fastpath_input(&mut screen.image, &batch)
                 .map_err(|_| "RDP input encoding")?;
             apply(&mut framed, outputs, &mut dirty)?;
         }
@@ -588,7 +645,7 @@ fn render(
             match tx.try_send(Output::Screen {
                 width,
                 height,
-                bgra: image.data().to_vec(),
+                bgra: screen.image.data().to_vec(),
             }) {
                 Ok(()) => dirty = false,
                 Err(TrySendError::Full(_)) => {}
@@ -602,7 +659,7 @@ fn render(
             Err(_) => return Err("RDP read"),
         };
         let outputs = stage
-            .process(&mut image, action, &data, None)
+            .process(&mut screen.image, action, &data, None)
             .map_err(|_| "RDP frame decode")?;
         let mut outputs = outputs;
         let mut reset = false;
@@ -620,9 +677,8 @@ fn render(
             framed.get_inner_mut().0.sock.deadline = Some(Instant::now() + Duration::from_secs(30));
             (width, height, share, flags) = reactivate(&mut framed, &factory, &mut stage)?;
             framed.get_inner_mut().0.sock.deadline = None;
-            image = desktop(width, height)?;
+            screen.resize(width, height)?;
             dirty = false;
-            held = 0;
         }
     }
 }
@@ -709,6 +765,40 @@ mod tests {
         assert!(matches!(&at(0)[..],[_,Event::MouseEvent(r)] if r.flags==F::RIGHT_BUTTON));
     }
     #[test]
+    fn tls_diagnostics() {
+        use rustls::CertificateError as Cert;
+        for (cert, expected) in [
+            (Cert::UnknownIssuer, "TLS: untrusted certificate issuer"),
+            (Cert::NotValidForName, "TLS: certificate name mismatch"),
+            (Cert::Expired, "TLS: certificate expired"),
+        ] {
+            let err = io::Error::new(
+                ErrorKind::InvalidData,
+                rustls::Error::InvalidCertificate(cert),
+            );
+            assert_eq!(tls_failure(&err), expected);
+        }
+    }
+    #[test]
+    fn release_after_desktop_resize() {
+        let mut screen = Screen::new(100, 80).unwrap();
+        let pointer = |buttons| Input::Pointer {
+            x: 90,
+            y: 70,
+            buttons,
+        };
+        events(pointer(3), &mut screen.held, 100, 80).unwrap();
+        assert_eq!(screen.held, 3);
+        screen.resize(60, 40).unwrap();
+        let release = events(pointer(0), &mut screen.held, 60, 40).unwrap();
+        assert!(matches!(
+            &release[..],
+            [Event::MouseEvent(m), Event::MouseEvent(l), Event::MouseEvent(r)]
+                if (m.x_position, m.y_position) == (59, 39)
+                    && l.flags == F::LEFT_BUTTON && r.flags == F::RIGHT_BUTTON
+        ));
+    }
+    #[test]
     fn keyboard_edges() {
         let key = events(
             Input::Key {
@@ -768,9 +858,6 @@ fn nla_upgrade_starts_tls_and_rejects_invalid_peer() {
     };
     let status = run(req, rx.into(), tx);
     peer.join().unwrap();
-    assert_eq!(
-        status,
-        Err("TLS handshake or platform trust/name verification")
-    );
+    assert_eq!(status, Err("TLS: server rejected handshake"));
     assert!(out.try_recv().is_err());
 }

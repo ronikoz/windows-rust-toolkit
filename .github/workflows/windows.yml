@@ -98,6 +98,8 @@ jobs:
           $exe = "remote/embedded/target/release/remote-workspace.exe"
           python -B remote/lab/test-gui.py $exe
           python -B remote/lab/test-embedded.py $exe $fixture[0].executable
+          $env:PATH = "C:/Program Files/Git/usr/bin;" + $env:PATH
+          python -B remote/lab/test-rdp-certificate.py $exe
           New-Item -ItemType Directory preview
           Copy-Item $exe, LICENSE-APACHE, LICENSE-MIT -Destination preview
           Copy-Item remote/embedded/Cargo.lock preview

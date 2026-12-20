@@ -22,9 +22,11 @@ pub struct Session {
     keys: BTreeSet<u16>,
     mouse: (u16, u16, u8),
     broken: bool,
+    pub review: Option<Review>,
 }
 #[derive(Default)]
 pub struct Pool {
+    pub ended: HashMap<usize, &'static str>,
     pub active: HashMap<usize, Session>,
     retiring: Vec<thread::JoinHandle<()>>,
 }
@@ -62,6 +64,7 @@ impl Pool {
                 let _ = output.send(Output::End(result.err().unwrap_or("Disconnected")));
             })
             .map_err(|_| "Cannot start session worker")?;
+        self.ended.remove(&i);
         self.retiring.push(worker);
         self.active.insert(
             i,
@@ -75,6 +78,7 @@ impl Pool {
                 keys: BTreeSet::new(),
                 mouse: (0, 0, 0),
                 broken: false,
+                review: None,
             },
         );
         Ok(())
@@ -109,6 +113,10 @@ impl Session {
         let mut dirty = false;
         for _ in 0..4 {
             match self.rx.try_recv() {
+                Ok(Output::Review(request)) => {
+                    self.review = Some(request);
+                    break;
+                }
                 Ok(Output::Connected) => self.ready = true,
                 Ok(Output::Terminal(bytes)) => {
                     if let Some(t) = &mut self.terminal {
@@ -145,10 +153,12 @@ impl App {
     pub unsafe fn tick(&mut self) {
         let h = self.hwnd;
         let mut refresh = false;
+        let ended = &mut self.pool.ended;
         self.pool.active.retain(|i, session| {
             let ready = session.ready;
             let result = session.poll();
             if let Err(reason) = result {
+                ended.insert(*i, reason);
                 put(
                     h,
                     STATUS,
@@ -236,7 +246,11 @@ impl App {
         }
         if id == SUBMIT {
             let user = text(GetDlgItem(h, LOGIN));
-            let pin = text(GetDlgItem(h, PIN));
+            let pin = if ssh {
+                text(GetDlgItem(h, PIN))
+            } else {
+                String::new()
+            };
             let password = secret(GetDlgItem(h, PASS))?;
             if user.trim().is_empty()
                 || user.chars().any(char::is_control)
@@ -532,6 +546,7 @@ mod tests {
             keys: BTreeSet::new(),
             mouse: (0, 0, 0),
             broken: false,
+            review: None,
         };
         out.send(Output::Screen {
             width: 4,

@@ -2100,6 +2100,7 @@ dependencies = [
  "rustls",
  "rustls-platform-verifier",
  "serde_json",
+ "sha2",
  "sspi",
  "tokio",
  "vt100",

@@ -95,9 +95,11 @@ def exercise(click, field, tree, drag):
     tree(3)
     assert "Node C" in field(130) and "Node B" in field(131)
     start(2)
+    assert any(reason in field(130) for reason in ("NLA", "X.224")), "Missing failure in RDP pane"
     assert "Node B" in field(131)
     gui["send"](h,0x111,131,control(131))
     assert "Node B" in field(130) and "Node C" in field(131)
+    assert any(reason in field(131) and reason not in field(130) for reason in ("NLA", "X.224"))
     assert field(135) == "Disconnect"
     # A character queued against the shared canvas must not go to B without focus.
     assert ui.PostMessageW(pane,258,ord("Z"),1)
