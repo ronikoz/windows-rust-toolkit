@@ -1,6 +1,8 @@
 # Remote Manager
 
-**Windows Alpha 6 · Mac Alpha 5 · Made by Ron Kozach** · [Windows x64](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-windows-v0.1.0-alpha.6/Remote-Manager-v0.1.0-alpha.6-windows-x64-unsigned.zip) · [Apple Silicon](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-mac-v0.1.0-alpha.5/Remote-Manager-v0.1.0-alpha.5-macos-arm64.zip) · [Mac SHA-256](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-mac-v0.1.0-alpha.5/SHA256SUMS.txt) · [Windows SHA-256](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-windows-v0.1.0-alpha.6/SHA256SUMS.txt)
+[Alpha 7 Windows preview and measurements](../docs/REMOTE-ALPHA7.md) covers Direct2D rendering, automatic quality and the limits of the live comparison. Open **Advanced** in an RDP session to see the renderer, queued updates, inbound traffic and round-trip time. The Windows client uses TCP and CPU bitmap decoding. UDP and AVC remain experimental.
+
+**Windows Alpha 7 · Mac Alpha 5 · Made by Ron Kozach** · [Windows x64](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-windows-v0.1.0-alpha.7/Remote-Manager-v0.1.0-alpha.7-windows-x64-unsigned.zip) · [Apple Silicon](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-mac-v0.1.0-alpha.5/Remote-Manager-v0.1.0-alpha.5-macos-arm64.zip) · [Mac SHA-256](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-mac-v0.1.0-alpha.5/SHA256SUMS.txt) · [Windows SHA-256](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-windows-v0.1.0-alpha.7/SHA256SUMS.txt)
 
 Use only in an authorized lab. Extract the unsigned Windows archive and run `remote-workspace.exe` as a standard user. On Mac follow the [AppKit guide](../docs/REMOTE-MANAGER-MACOS.md). Desktop login on a separate Windows Server and physical peripheral testing remain open.
 
@@ -84,7 +86,7 @@ Only an unknown issuer on a self-issued leaf can qualify for approval. Windows m
 
 Windows CI runs remote/lab/test-rdp-certificate.py with OpenSSL on PATH. The synthetic loopback peer verifies refusal, the first CredSSP request after approval and a blocked hostname mismatch. It does not complete a Windows logon.
 
-## Adaptive display on Windows (Alpha 6)
+## Adaptive display on Windows (Alpha 7)
 
 Before connecting, click the three buttons under Password to cycle settings. Each login starts on Auto. These choices apply to this connection only.
 

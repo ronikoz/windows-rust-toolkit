@@ -6,7 +6,7 @@ Five read-only Windows viewers and a separate interactive Remote Manager, built 
 
 ## Download for Windows x64
 
-**[Download all five viewers · RC4](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-rc.4/Windows-Rust-Toolkit-v0.1.0-rc.4-windows-x64-unsigned.zip)** · **[Remote Manager · Alpha 6](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-windows-v0.1.0-alpha.6/Remote-Manager-v0.1.0-alpha.6-windows-x64-unsigned.zip)** · [Remote Manager checksums](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-windows-v0.1.0-alpha.6/SHA256SUMS.txt) · [Viewer checksums](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-rc.4/SHA256SUMS.txt) · [Viewer release notes](https://github.com/ronikoz/windows-rust-toolkit/releases/tag/toolkit-v0.1.0-rc.4)
+**[Download all five viewers · RC4](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-rc.4/Windows-Rust-Toolkit-v0.1.0-rc.4-windows-x64-unsigned.zip)** · **[Remote Manager · Alpha 7](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-windows-v0.1.0-alpha.7/Remote-Manager-v0.1.0-alpha.7-windows-x64-unsigned.zip)** · [Remote Manager checksums](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-windows-v0.1.0-alpha.7/SHA256SUMS.txt) · [Viewer checksums](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-rc.4/SHA256SUMS.txt) · [Viewer release notes](https://github.com/ronikoz/windows-rust-toolkit/releases/tag/toolkit-v0.1.0-rc.4)
 
 **Using a Mac?** [Download Remote Manager for Apple Silicon · Alpha 5](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-mac-v0.1.0-alpha.5/Remote-Manager-v0.1.0-alpha.5-macos-arm64.zip). SSH only, macOS 11+ target. **Unnotarized preview.** [First launch and Gatekeeper help](docs/REMOTE-MANAGER-MACOS.md).
 
@@ -19,13 +19,13 @@ These are permanent GitHub Release downloads. The viewer bundle includes Resourc
 | A stopped service | [Service Viewer RC5](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-rc.4/Service-Viewer-v0.1.0-rc.5-windows-x64-unsigned.zip) | `service-viewer.exe` |
 | A rule or blocked port | [Firewall Viewer RC6](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-rc.4/Firewall-Viewer-v0.1.0-rc.6-windows-x64-unsigned.zip) | `firewall-viewer.exe` |
 | An error or repeating failure | [Event Viewer RC9](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-rc.4/Event-Viewer-v0.1.0-rc.9-windows-x64-unsigned.zip) | `event-viewer.exe` |
-| A remote desktop or SSH session | [Remote Manager Alpha 6](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-windows-v0.1.0-alpha.6/Remote-Manager-v0.1.0-alpha.6-windows-x64-unsigned.zip) | `remote-workspace.exe` |
+| A remote desktop or SSH session | [Remote Manager Alpha 7](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-windows-v0.1.0-alpha.7/Remote-Manager-v0.1.0-alpha.7-windows-x64-unsigned.zip) | `remote-workspace.exe` |
 
 ### Verify and open a download
 
-1. Download your ZIP and [Remote Manager checksums](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-windows-v0.1.0-alpha.6/SHA256SUMS.txt) or [viewer checksums](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-rc.4/SHA256SUMS.txt). In PowerShell, run `Get-FileHash .\*.zip -Algorithm SHA256` in the download folder. Match the filename and full hash. Stop on a mismatch.
+1. Download your ZIP and [Remote Manager checksums](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-windows-v0.1.0-alpha.7/SHA256SUMS.txt) or [viewer checksums](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-rc.4/SHA256SUMS.txt). In PowerShell, run `Get-FileHash .\*.zip -Algorithm SHA256` in the download folder. Match the filename and full hash. Stop on a mismatch.
 2. Use **Extract All** into a new trusted folder. Keep the viewer bundle together. Start the executable above as a standard user. The Windows builds are unsigned. Keep Windows security protections enabled.
-3. When upgrading Remote Manager, close it and back up the existing profile folder first. Alpha 6 reads earlier catalogues. Older clients cannot read the new explicit folders field.
+3. When upgrading Remote Manager, close it and back up the existing profile folder first. Alpha 7 reads earlier catalogues. Older clients cannot read the new explicit folders field.
 
 ## Follow a finding across viewers
 
@@ -65,7 +65,9 @@ Filter a channel, find repeated errors and review event details before exporting
 
 ## Remote Manager
 
-**[Windows x64](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-windows-v0.1.0-alpha.6/Remote-Manager-v0.1.0-alpha.6-windows-x64-unsigned.zip)** · **[Apple Silicon](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-mac-v0.1.0-alpha.5/Remote-Manager-v0.1.0-alpha.5-macos-arm64.zip)** · [Build and test](remote/README.md) · [Third-party notices](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-windows-v0.1.0-alpha.6/Remote-Manager-Third-Party-Notices.zip)
+[Alpha 7 Windows preview and measurements](docs/REMOTE-ALPHA7.md) covers Direct2D rendering, automatic quality and the limits of the live comparison. Open **Advanced** in an RDP session to see the renderer, queued updates, inbound traffic and round-trip time. The Windows client uses TCP and CPU bitmap decoding. UDP and AVC remain experimental. See the [five-viewer rendering measurements](docs/VIEWER-RENDERING.md) for the separate native tools.
+
+**[Windows x64](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-windows-v0.1.0-alpha.7/Remote-Manager-v0.1.0-alpha.7-windows-x64-unsigned.zip)** · **[Apple Silicon](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-mac-v0.1.0-alpha.5/Remote-Manager-v0.1.0-alpha.5-macos-arm64.zip)** · [Build and test](remote/README.md) · [Third-party notices](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-windows-v0.1.0-alpha.7/Remote-Manager-Third-Party-Notices.zip)
 
 ### Group connections on Windows
 
@@ -103,7 +105,7 @@ The 60 FPS setting is a client cap. The actual frame rate depends on the server,
 
 ### What has been tested?
 
-| Check | Evidence for Windows Alpha 6 |
+| Check | Evidence for Windows Alpha 7 |
 |---|---|
 | SSH | Two authenticated loopback sessions with independent echo servers. Pane switching, input isolation, disconnect and wrong-key rejection passed. The servers did not run a shell. |
 | RDP | Loopback tests covered one-time approval through the first CredSSP request, refusal and wrong-host blocking. Negotiation, rejection of a downgrade and invalid TLS peer, input encoding, desktop size limits and pointer mapping passed automated checks. |

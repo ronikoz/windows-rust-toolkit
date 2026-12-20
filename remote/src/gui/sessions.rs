@@ -19,6 +19,7 @@ pub struct Session {
     pub ready: bool,
     pub terminal: Option<vt100::Parser>,
     pub sample: quality::Sample,
+    pub gpu: gpu::Renderer,
     pub frame: Option<(u16, u16, Vec<u8>)>,
     keys: BTreeSet<u16>,
     mouse: (u16, u16, u8),
@@ -77,6 +78,7 @@ impl Pool {
                 ready: false,
                 terminal: ssh.then(|| vt100::Parser::new(24, 80, 0)),
                 frame: None,
+                gpu: Default::default(),
                 sample: Default::default(),
                 keys: BTreeSet::new(),
                 mouse: (0, 0, 0),
@@ -129,17 +131,13 @@ impl Session {
                 Ok(Output::Screen {
                     width,
                     height,
+                    region,
                     bgra,
                     sample,
                 }) => {
-                    if width == 0
-                        || height == 0
-                        || width as usize * height as usize * 4 != bgra.len()
-                    {
-                        return Err("Invalid desktop frame");
-                    }
+                    region.apply(&mut self.frame, width, height, bgra)?;
+                    self.gpu.changed(region);
                     self.sample = sample;
-                    self.frame = Some((width, height, bgra));
                 }
                 Ok(Output::End(reason)) => return Err(reason),
                 Err(TryRecvError::Disconnected) => return Err("Session worker stopped"),
@@ -160,6 +158,9 @@ impl App {
         let mut refresh = false;
         let ended = &mut self.pool.ended;
         self.pool.active.retain(|i, session| {
+            if self.selected != Some(*i) && self.secondary != Some(*i) {
+                session.gpu.release();
+            }
             let ready = session.ready;
             let result = session.poll();
             if let Err(reason) = result {
@@ -573,6 +574,7 @@ mod tests {
             ready: false,
             terminal: None,
             frame: None,
+            gpu: Default::default(),
             sample: Default::default(),
             keys: BTreeSet::new(),
             mouse: (0, 0, 0),
@@ -583,6 +585,7 @@ mod tests {
             width: 4,
             height: 4,
             bgra: vec![0; 12],
+            region: frame::Region::full(4, 4),
             sample: Default::default(),
         })
         .unwrap();

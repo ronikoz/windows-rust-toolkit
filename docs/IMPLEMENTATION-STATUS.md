@@ -1,5 +1,7 @@
 # Implementation status
 
+[Alpha 7 Windows preview and measurements](REMOTE-ALPHA7.md) covers Direct2D rendering, automatic quality and the limits of the live comparison. Open **Advanced** in an RDP session to see the renderer, queued updates, inbound traffic and round-trip time. The Windows client uses TCP and CPU bitmap decoding. UDP and AVC remain experimental.
+
 ## Remote Manager for Apple Silicon · Alpha 5
 
 The previous preview inherited a macOS 15 minimum from the build host and tested a copied GUI with a wrapper. [Alpha 5 CI](https://github.com/ronikoz/windows-rust-toolkit/actions/runs/50593936189) tests the extracted signed bundle and the actual Rust client on macOS 15 and 26. Both executables target macOS 11. Older systems have no runtime evidence. Ad hoc signing does not provide Developer ID verification. Distribution without an unidentified-developer warning remains blocked on Apple signing and notarization. [First-launch instructions](REMOTE-MANAGER-MACOS.md).
@@ -219,7 +221,7 @@ Released from 4bc7d36. [Windows CI](https://github.com/ronikoz/windows-rust-tool
 
 The loopback peer observed a first CredSSP request only after one-time approval. Decline and wrong hostname both rejected TLS. Full authentication to the reported server remains unverified. See [Windows certificate review](../remote/README.md#rdp-certificate-review-on-windows).
 
-## Remote Manager Windows Alpha 6
+## Remote Manager Windows Alpha 7
 
 Release code 87ba1b7. Windows embedded release tests passed 39 with one ignored. Formatting, Windows TCP counters, cadence, resize policy, UI Automation, two simultaneous loopback SSH sessions and the RDP TLS fixture passed locally. The release adds RDP 6.1 bulk compression, frame pacing, socket readiness polling, display choices and live resizing with server support.
 

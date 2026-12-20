@@ -115,9 +115,14 @@ fn stats(socket: &TcpStream) -> Option<(u64, u32)> {
 #[derive(Clone, Copy, Default)]
 pub struct Sample {
     pub cap: u32,
+    pub delivered: Option<u32>,
     pub network: Option<(u64, u32)>,
 }
 pub struct Adaptive {
+    delivered: Option<u32>,
+    submitted: u32,
+    recent: [u32; 30],
+    cursor: usize,
     network: Option<(u64, u32)>,
     options: Options,
     tier: usize,
@@ -134,6 +139,10 @@ impl Adaptive {
         let now = Instant::now();
         Self {
             network: None,
+            delivered: None,
+            submitted: 0,
+            recent: [u32::MAX; 30],
+            cursor: 0,
             options,
             tier: 2,
             vote: 0,
@@ -155,11 +164,15 @@ impl Adaptive {
     pub fn sample(&self) -> Sample {
         Sample {
             cap: self.cap(),
+            delivered: self.delivered,
             network: self.network,
         }
     }
     pub fn interval(&self) -> Duration {
         Duration::from_nanos(1_000_000_000u64.div_ceil(self.cap() as u64))
+    }
+    pub fn submitted(&mut self) {
+        self.submitted = self.submitted.saturating_add(1);
     }
     pub fn congested(&mut self) {
         self.full = self.full.saturating_add(1);
@@ -169,7 +182,13 @@ impl Adaptive {
         // A compressed, moving desktop can use well below 100 kb/s. Use
         // traffic only as an activity gate, never as a capacity estimate.
         let active = kbps >= 16;
-        let change = if full || (active && rtt >= 180_000) {
+        // Detect persistent queuing on a normally fast route. Age out the
+        // low-water mark so a route change cannot suppress recovery forever.
+        self.recent[self.cursor] = if active { rtt } else { u32::MAX };
+        self.cursor = (self.cursor + 1) % self.recent.len();
+        let base = self.recent.iter().copied().min().unwrap_or(rtt);
+        let inflated = rtt >= base.saturating_mul(2) && rtt.saturating_sub(base) >= 50_000;
+        let change = if full || (active && (rtt >= 180_000 || inflated)) {
             -1
         } else if active && rtt <= 80_000 {
             1
@@ -200,6 +219,9 @@ impl Adaptive {
             return None;
         }
         self.last = Instant::now();
+        self.delivered = Some(
+            (std::mem::take(&mut self.submitted) as f64 / elapsed.as_secs_f64()).round() as u32,
+        );
         let full = std::mem::take(&mut self.full);
         if let Some((bytes, rtt)) = stats(socket) {
             let previous = self.bytes.replace(bytes)?;
@@ -301,6 +323,21 @@ mod tests {
             a.observe(2, 18000, false);
         }
         assert_eq!(a.tier, 0);
+    }
+    #[test]
+    fn relative_delay_requires_sustained_load_and_ages_out() {
+        let mut a = Adaptive::new(Options::default());
+        a.observe(300, 10000, false);
+        for _ in 0..2 {
+            a.observe(300, 70000, false);
+        }
+        assert_eq!(a.tier, 2);
+        a.observe(300, 70000, false);
+        assert_eq!(a.tier, 1);
+        for _ in 0..48 {
+            a.observe(300, 70000, false);
+        }
+        assert!(a.tier >= 2);
     }
     #[test]
     fn manual_fps_is_fixed() {

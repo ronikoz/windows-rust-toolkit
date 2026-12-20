@@ -93,6 +93,7 @@ impl Drop for Face {
     }
 }
 struct Painter {
+    gpu: bool,
     h: HWND,
     dc: HDC,
     w: i32,
@@ -349,7 +350,16 @@ impl Painter {
                     || "TCP unavailable".to_owned(),
                     |(kbps, ms)| format!("{kbps} kb/s in · {ms} ms RTT"),
                 );
-                format!("{} · {x}×{y} · {} FPS cap · {metrics}", p[3], v.sample.cap)
+                format!(
+                    "{} · {} · {x}×{y} · {} FPS cap · {} · {metrics}",
+                    p[3],
+                    if self.gpu { "Direct2D" } else { "GDI" },
+                    v.sample.cap,
+                    v.sample.delivered.map_or_else(
+                        || "sampling".to_string(),
+                        |n| format!("{n} frames/s queued")
+                    )
+                )
             } else {
                 subtitle
             }
@@ -413,7 +423,9 @@ impl Painter {
         DeleteObject(region);
         #[cfg(feature = "embedded")]
         if let Some(v) = session {
-            self.live(v, focused, top, bottom);
+            if !self.gpu {
+                self.live(v, focused, top, bottom);
+            }
             RestoreDC(self.dc, saved);
             if advanced {
                 self.write(
@@ -521,6 +533,51 @@ pub unsafe fn item(h: HWND, d: &DRAWITEMSTRUCT) {
     if w <= 0 || b <= 0 {
         return;
     }
+    #[cfg(feature = "embedded")]
+    if matches!(id, CANVAS | SECOND) && GetObjectType(d.hDC) == OBJ_DC as u32 {
+        let desc = text(d.hwndItem);
+        let mut presented = false;
+        with_app(|a| {
+            let index = if id == CANVAS {
+                a.selected
+            } else {
+                a.secondary
+            };
+            let Some(s) = index.and_then(|i| a.pool.active.get(&i)) else {
+                return;
+            };
+            let Some(frame) = &s.frame else {
+                return;
+            };
+            let focused = id == CANVAS && a.focused == index && GetFocus() == d.hwndItem;
+            let dpi = GetDpiForWindow(h).max(1) as i32;
+            let advanced = desc.split(" | ").nth(5) == Some("Advanced");
+            let key = format!(
+                "{dpi}/{focused}/{desc}/{:?}",
+                advanced.then_some((s.sample.cap, s.sample.delivered, s.sample.network))
+            );
+            presented = s.gpu.present(d.hwndItem, (w, b), frame, key, |dc| {
+                let painter = Painter {
+                    gpu: true,
+                    h,
+                    dc,
+                    w: (w * 96 + dpi / 2) / dpi,
+                    b: (b * 96 + dpi / 2) / dpi,
+                };
+                rect(dc, area(0, 0, w, b), BG);
+                painter.canvas(&desc, Some(s), focused);
+                let bottom = painter.b - if advanced { 53 } else { 7 };
+                sessions::fit(
+                    painter.r(2, 84, painter.w - 4, bottom - 86),
+                    frame.0,
+                    frame.1,
+                )
+            });
+        });
+        if presented {
+            return;
+        }
+    }
     let dc = CreateCompatibleDC(d.hDC);
     if dc.is_null() {
         return;
@@ -533,6 +590,7 @@ pub unsafe fn item(h: HWND, d: &DRAWITEMSTRUCT) {
     let old = SelectObject(dc, bmp);
     let dpi = GetDpiForWindow(h).max(1) as i32;
     let painter = Painter {
+        gpu: false,
         h,
         dc,
         w: (w * 96 + dpi / 2) / dpi,
@@ -619,7 +677,13 @@ pub unsafe fn base(h: HWND) {
         scale(h, 38),
     );
     round(dc, frame, scale(h, 5), FIELD);
-    let p = Painter { h, dc, w: 0, b: 0 };
+    let p = Painter {
+        gpu: false,
+        h,
+        dc,
+        w: 0,
+        b: 0,
+    };
     let key = Face::new(h, "Segoe UI", 12, 500);
     p.write([SIDE - 74, 69, 53, 38], "Ctrl+K", key.0, MUTED, DT_CENTER);
     p.icon([23, 69, 23, 38], "\u{e721}", 15, MUTED);

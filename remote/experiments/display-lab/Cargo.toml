@@ -1,0 +1,23 @@
+[workspace]
+[package]
+name="remote-display-lab"
+version="0.1.0"
+edition="2024"
+publish=false
+license="MIT OR Apache-2.0"
+
+[dependencies]
+ironrdp-rdpeudp-tokio={version="=0.4.0",features=["rustls-ring"]}
+ironrdp-tls="=0.3.2"
+tokio={version="1",features=["macros","rt","time","net","io-util"]}
+rustls={version="0.23",default-features=false,features=["ring","std","tls12"]}
+rcgen="0.14"
+windows={version="=0.61.3",features=["Win32_Graphics_Direct3D11","Win32_Graphics_Direct3D","Win32_Graphics_Dxgi_Common"]}
+
+ironrdp-pdu="=0.12.0"
+ironrdp-core="=0.3.1"
+tokio-rustls={version="0.26",default-features=false,features=["ring","tls12"]}
+
+[patch.crates-io]
+winscard = { path = "../connector-check/generated/winscard-0.5.0" }
+async-dnssd = { path = "../connector-check/generated/async-dnssd-0.5.1" }

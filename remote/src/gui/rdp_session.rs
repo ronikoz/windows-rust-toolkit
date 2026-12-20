@@ -581,7 +581,7 @@ fn reactivate(
 fn apply(
     framed: &mut driver::Framed<Stream>,
     outputs: Vec<StageOutput>,
-    dirty: &mut bool,
+    dirty: &mut Option<ironrdp_pdu::geometry::InclusiveRectangle>,
 ) -> Session<()> {
     let mut wrote = false;
     for output in outputs {
@@ -590,7 +590,13 @@ fn apply(
                 framed.write_all(&bytes).map_err(|_| "RDP write")?;
                 wrote = true;
             }
-            StageOutput::GraphicsUpdate(_) => *dirty = true,
+            StageOutput::GraphicsUpdate(r) => {
+                use ironrdp_pdu::geometry::Rectangle;
+                *dirty = Some(match dirty.take() {
+                    Some(prev) => prev.union(&r),
+                    None => r,
+                });
+            }
             StageOutput::Terminate(_)
             | StageOutput::ServerRedirection(_)
             | StageOutput::DeactivateAll => return Err("RDP session ended or changed"),
@@ -647,7 +653,9 @@ fn render(
         Err(TrySendError::Disconnected(_)) => return Ok(()),
         Err(TrySendError::Full(_)) => return Err("RDP output queue full at activation"),
     }
-    let mut dirty = false;
+    let mut dirty = None;
+    #[cfg(windows)]
+    let mut baseline = false;
     let mut next_frame = Instant::now();
     loop {
         // Bound input work per PDU so continuous mouse motion cannot starve paint.
@@ -713,17 +721,37 @@ fn render(
                     .map_err(|_| "RDP display resize flush")?;
             }
         }
-        if dirty && Instant::now() >= next_frame {
+        if let Some(changed) = dirty.as_ref().filter(|_| Instant::now() >= next_frame) {
+            #[cfg(windows)]
+            let region = if baseline {
+                crate::frame::Region::bounded(changed, width, height)
+            } else {
+                crate::frame::Region::full(width, height)
+            };
+            #[cfg(not(windows))]
+            let _ = changed;
             let frame_start = Instant::now();
             // Retry the newest complete image even if no other update arrives.
             match tx.try_send(Output::Screen {
                 width,
                 height,
+                #[cfg(not(windows))]
                 bgra: screen.image.data().to_vec(),
+                #[cfg(windows)]
+                region,
+                #[cfg(windows)]
+                bgra: region.pack(screen.image.data(), width),
                 #[cfg(windows)]
                 sample: adaptive.sample(),
             }) {
-                Ok(()) => dirty = false,
+                Ok(()) => {
+                    dirty = None;
+                    #[cfg(windows)]
+                    {
+                        adaptive.submitted();
+                        baseline = true;
+                    }
+                }
                 Err(TrySendError::Full(_)) => {
                     #[cfg(windows)]
                     adaptive.congested();
@@ -761,7 +789,11 @@ fn render(
             (width, height, share, flags) = reactivate(&mut framed, &factory, &mut stage)?;
             framed.get_inner_mut().0.sock.deadline = None;
             screen.resize(width, height)?;
-            dirty = false;
+            dirty = None;
+            #[cfg(windows)]
+            {
+                baseline = false;
+            }
         }
     }
 }
