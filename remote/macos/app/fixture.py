@@ -10,8 +10,10 @@ output = Path(sys.argv[2]).resolve()
 entry = bundle / "Contents/MacOS/RemoteManager"
 if os.environ.get("GITHUB_ACTIONS") == "true":
     # Exercise normal Launch Services startup in a clean runner account.
-    subprocess.run(["swift", str(Path(__file__).with_name("launch.swift")), str(bundle)],
-                   check=True, timeout=45)
+    launcher = output / "launch-check"
+    subprocess.run(["swiftc", str(Path(__file__).with_name("launch.swift")), "-o", str(launcher)],
+                   check=True, timeout=120)
+    subprocess.run([str(launcher), str(bundle)], check=True, timeout=35)
 
 with ExitStack() as stack:
     args = [str(entry), "--self-test"]

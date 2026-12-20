@@ -33,3 +33,36 @@ jobs:
           path: |
             remote/macos/target-ui.*/*.zip
             remote/macos/target-ui.*/test/*.png
+
+  compatibility:
+    needs: mac
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+        with:
+          name: Remote-Manager-macOS
+          path: downloaded
+      - name: Open the same ZIP and repeat both SSH sessions on macOS 26
+        shell: bash
+        run: |
+          set -euo pipefail
+          sw_vers
+          test "$(uname -m)" = arm64
+          zip=(downloaded/target-ui.*/*.zip)
+          test "${#zip[@]}" = 1
+          shasum -a 256 "${zip[0]}"
+          ditto -x -k "${zip[0]}" "$RUNNER_TEMP/Applications"
+          bundle="$RUNNER_TEMP/Applications/Remote Manager.app"
+          codesign --verify --strict --deep "$bundle"
+          python3 -B remote/experiments/connector-check/prepare.py
+          cd remote/macos
+          # Only compile the loopback servers. Both client executables must come from the ZIP.
+          fixture=$(cargo test --locked --features engines --lib --no-run --message-format=json |
+            python3 -c 'import sys,json; print([o["executable"] for o in map(json.loads,sys.stdin) if o.get("executable")][0])')
+          mkdir "$RUNNER_TEMP/evidence"
+          SSH_FIXTURE="$fixture" python3 app/fixture.py "$bundle" "$RUNNER_TEMP/evidence"
+          codesign --verify --strict --deep "$bundle"
