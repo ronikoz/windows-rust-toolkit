@@ -218,3 +218,11 @@ All commands in the verification suite exited 0. Four Rust tests passed includin
 Released from 4bc7d36. [Windows CI](https://github.com/ronikoz/windows-rust-toolkit/actions/runs/50605058508) and [Mac regression checks](https://github.com/ronikoz/windows-rust-toolkit/actions/runs/50605058542) passed. Local embedded release tests passed 30 with one ignored. Verified the CI artifact digest and revision, then ran GUI/UIA, embedded split SSH and RDP certificate tests against the extracted Windows release. Public downloads matched the local assets byte for byte.
 
 The loopback peer observed a first CredSSP request only after one-time approval. Decline and wrong hostname both rejected TLS. Full authentication to the reported server remains unverified. See [Windows certificate review](../remote/README.md#rdp-certificate-review-on-windows).
+
+## Remote Manager Windows Alpha 6
+
+Release code 87ba1b7. Windows embedded release tests passed 39 with one ignored. Formatting, Windows TCP counters, cadence, resize policy, UI Automation, two simultaneous loopback SSH sessions and the RDP TLS fixture passed locally. The release adds RDP 6.1 bulk compression, frame pacing, socket readiness polling, display choices and live resizing with server support.
+
+Two isolated Windows Server 2022 guests verified NLA, live resize down and up, changing pixels, the Auto controller and a fixed 720p mode. See [lab methodology and results](REMOTE-ALPHA6.md) for the excluded stall, original read failure and limitations. Peak test consumer throughput does not establish on-screen 60 FPS. Independent Windows hardware, WAN shaping, negotiated bit depth, high-DPI readability and matched MSTSC comparison remain open.
+
+[Windows CI](https://github.com/ronikoz/windows-rust-toolkit/actions/runs/50614322057) and [macOS regression checks](https://github.com/ronikoz/windows-rust-toolkit/actions/runs/50614322000) passed. The extracted Windows ZIP passed the GUI/UIA, SSH and certificate fixtures. All three public assets matched the local files. The lab account was disabled, temporary RDP firewall rule, certificate, motion fixture and frame-rate override removed, and both guests shut down with network links disconnected.

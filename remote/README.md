@@ -1,6 +1,6 @@
 # Remote Manager
 
-**Windows Alpha 5 · Mac Alpha 5 · Made by Ron Kozach** · [Windows x64](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-windows-v0.1.0-alpha.5/Remote-Manager-v0.1.0-alpha.5-windows-x64-unsigned.zip) · [Apple Silicon](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-mac-v0.1.0-alpha.5/Remote-Manager-v0.1.0-alpha.5-macos-arm64.zip) · [Mac SHA-256](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-mac-v0.1.0-alpha.5/SHA256SUMS.txt) · [Windows SHA-256](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-windows-v0.1.0-alpha.5/SHA256SUMS.txt)
+**Windows Alpha 6 · Mac Alpha 5 · Made by Ron Kozach** · [Windows x64](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-windows-v0.1.0-alpha.6/Remote-Manager-v0.1.0-alpha.6-windows-x64-unsigned.zip) · [Apple Silicon](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-mac-v0.1.0-alpha.5/Remote-Manager-v0.1.0-alpha.5-macos-arm64.zip) · [Mac SHA-256](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-mac-v0.1.0-alpha.5/SHA256SUMS.txt) · [Windows SHA-256](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-windows-v0.1.0-alpha.6/SHA256SUMS.txt)
 
 Use only in an authorized lab. Extract the unsigned Windows archive and run `remote-workspace.exe` as a standard user. On Mac follow the [AppKit guide](../docs/REMOTE-MANAGER-MACOS.md). Desktop login on a separate Windows Server and physical peripheral testing remain open.
 
@@ -83,3 +83,21 @@ The last test launches the test-only echo fixture twice on ephemeral loopback po
 Only an unknown issuer on a self-issued leaf can qualify for approval. Windows must validate the connection again using that leaf as a temporary trust anchor. NLA remains required.
 
 Windows CI runs remote/lab/test-rdp-certificate.py with OpenSSL on PATH. The synthetic loopback peer verifies refusal, the first CredSSP request after approval and a blocked hostname mismatch. It does not complete a Windows logon.
+
+## Adaptive display on Windows (Alpha 6)
+
+Before connecting, click the three buttons under Password to cycle settings. Each login starts on Auto. These choices apply to this connection only.
+
+| Control | Automatic | Manual |
+|---|---|---|
+| Desktop | Starts at 1080p. Requests 720p, 900p or 1080p as conditions change on servers supporting RDP Display Control. | 720p, 900p, 1080p, 1440p at 150%, 4K at 200% |
+| Color | Requests 32-bit, or 16-bit with manually selected 720p. | 16, 24 or 32 bits at connection time. The server negotiates the actual depth. |
+| FPS | Starts at 30 and adapts between 15, 24, 30 and 60. | Choose a local presentation cap of 15, 24, 30 or 60. |
+
+For remote administration on a slow link try 720p, 16 bit and 15 FPS. For stable window placement choose a fixed resolution and leave FPS automatic. For a high-density monitor try 1440p first. The server may limit scaling. Higher resolutions increase local frame memory and copying.
+
+Advanced view shows the desktop dimensions, FPS cap and last sampled inbound TCP rate and round-trip time on frame updates. The cap describes local presentation. Changing it alone does not throttle the server. A smaller negotiated desktop can reduce transmitted data. The Windows client requests RDP 6.1 bulk compression over TCP with TLS and NLA. The server may still send uncompressed data. Highly repetitive graphics benefit more than already compressed content.
+
+The client samples the session socket about once per second without external probes. Three consecutive samples with at least three missed frame submissions per sample or at least 16 kb/s at 180 ms RTT or higher lower the target one step. Eight consecutive samples at or above 16 kb/s and at most 80 ms RTT raise it. These initial thresholds need field tuning. Traffic measures demand, so low traffic alone never triggers a downgrade. If statistics are unavailable the current target stays in place. Resize requests are spaced at least 15 seconds apart. An unacknowledged resize disables further requests for that session.
+
+Validate on an isolated server with a moving workload. Compare fixed and automatic modes under added latency, then remove the delay. Check the Advanced readout, pointer alignment after resizing, sign-in stability and input isolation in split view. Color changes require reconnecting. The macOS preview remains SSH-only.
