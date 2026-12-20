@@ -17,10 +17,10 @@ jobs:
         with:
           persist-credentials: false
       - name: Type-check AppKit
-        run: swiftc -typecheck remote/macos/app/Main.swift
+        run: swiftc -target arm64-apple-macosx11.0 -typecheck remote/macos/app/Main.swift
       - name: Native Rust engine and concurrent SSH tests
         run: bash remote/macos/verify.sh
-      - name: Build app and test split input on loopback
+      - name: Extract ZIP, verify both binaries and run the packaged app
         run: |
           cd remote/macos
           cargo test --target "$(rustc -vV | sed -n 's/^host: //p')" --locked --features engines --example remote-ssh

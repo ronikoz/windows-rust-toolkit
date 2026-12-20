@@ -472,7 +472,7 @@ final class Pane: NSView {
         for field in fields { field.isEnabled = process == nil; field.isHidden = live }
         for control in libraryControls { control.isHidden = live; control.isEnabled = process == nil }
         destination.isHidden = !live
-        destination.stringValue = host.stringValue == "Loopback" && CommandLine.arguments.contains("--self-test") ? "fixture @ localhost   /   Echo server" : "\(user.stringValue)@\(host.stringValue) : \(port.stringValue)"
+        destination.stringValue = host.stringValue == "127.0.0.1" && CommandLine.arguments.contains("--self-test") ? "fixture @ localhost   /   Echo server" : "\(user.stringValue)@\(host.stringValue) : \(port.stringValue)"
         destination.toolTip = destination.stringValue
         needsLayout = true
         if !issue.isEmpty, let window {
@@ -500,11 +500,10 @@ final class Pane: NSView {
         start(config)
     }
 
-    func start(_ config: [String: Any]? = nil) {
+    private func start(_ config: [String: Any]) {
         guard process == nil, let executable = Bundle.main.executableURL else { return }
         let child = Process(), incoming = Pipe(), outgoing = Pipe()
         child.executableURL = executable.deletingLastPathComponent().appendingPathComponent("remote-ssh")
-        child.arguments = config == nil ? ["--loopback"] : []
         child.standardInput = incoming
         child.standardOutput = outgoing
         child.standardError = FileHandle.nullDevice
@@ -514,7 +513,7 @@ final class Pane: NSView {
         cleanExit = false
         terminal.string = ""
         update("Connecting…")
-        if let config = config { send(config) }
+        send(config)
         let reader = outgoing.fileHandleForReading
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             var buffer = Data()
@@ -667,9 +666,15 @@ final class Controller: NSObject, NSApplicationDelegate {
         right.observe = { [weak self] text in
             if text.contains("LEFT42") { self?.leaked = true }
         }
-        for pane in [left, right] {
-            pane.host.stringValue = "Loopback"
-            pane.start()
+        let args = CommandLine.arguments
+        guard args.count == 6, args[1] == "--self-test" else { fail("fixture arguments") }
+        for (index, pane) in [left, right].enumerated() {
+            pane.host.stringValue = "127.0.0.1"
+            pane.port.stringValue = args[2 + index * 2]
+            pane.user.stringValue = "fixture"
+            pane.password.stringValue = "synthetic"
+            pane.fingerprint.stringValue = args[3 + index * 2]
+            pane.toggle()
         }
         deadline = Date().addingTimeInterval(20)
         Timer.scheduledTimer(timeInterval: 0.05, target: self, selector: #selector(check(_:)), userInfo: nil, repeats: true)

@@ -1,41 +1,39 @@
-#!/usr/bin/env python3
-"""Only installed in the temporary UI test directory. Never shipped."""
-import json
+"""Test the unmodified app from the ZIP. No test server ships in the app."""
+from contextlib import ExitStack
 import os
 from pathlib import Path
 import subprocess
 import sys
 
-if sys.argv[1:] != ["--loopback"]:
-    sys.exit("The test executable only accepts --loopback")
-here = Path(__file__).resolve().parent
-with subprocess.Popen([os.environ["SSH_FIXTURE"], "--ignored", "--exact",
-                       "ssh_session::tests::gui_echo", "--nocapture"],
-                      stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True) as server:
-    try:
+bundle = Path(sys.argv[1]).resolve()
+output = Path(sys.argv[2]).resolve()
+entry = bundle / "Contents/MacOS/RemoteManager"
+if os.environ.get("GITHUB_ACTIONS") == "true":
+    # Exercise normal Launch Services startup in a clean runner account.
+    subprocess.run(["swift", str(Path(__file__).with_name("launch.swift")), str(bundle)],
+                   check=True, timeout=45)
+
+with ExitStack() as stack:
+    args = [str(entry), "--self-test"]
+    servers = []
+    for _ in range(2):
+        server = stack.enter_context(subprocess.Popen(
+            [os.environ["SSH_FIXTURE"], "--ignored", "--exact",
+             "ssh_session::tests::gui_echo", "--nocapture"],
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True))
+        stack.callback(server.kill)
+        servers.append(server)
         for line in server.stdout:
             if "WRT_FIXTURE " in line:
                 port, fingerprint = line.split("WRT_FIXTURE ", 1)[1].split()
+                args.extend([port, fingerprint])
                 break
         else:
             sys.exit("Missing SSH fixture")
-        with subprocess.Popen([here / "client"], stdin=subprocess.PIPE) as client:
-            try:
-                login = dict(host="127.0.0.1", port=int(port), user="fixture",
-                             password="synthetic", fingerprint=fingerprint)
-                client.stdin.write(json.dumps(login).encode() + b"\n")
-                client.stdin.flush()
-                for line in sys.stdin.buffer:
-                    client.stdin.write(line)
-                    client.stdin.flush()
-                client.stdin.close()
-                if client.wait(timeout=5):
-                    sys.exit("Worker failed")
-            finally:
-                if client.poll() is None:
-                    client.kill()
-        if server.wait(timeout=5):
-            sys.exit("Echo server failed")
-    finally:
-        if server.poll() is None:
-            server.kill()
+    subprocess.run(args, cwd=output, timeout=60, check=True)
+    for server in servers:
+        if server.wait(timeout=10):
+            sys.exit("SSH fixture failed")
+    for name in ["login", "compact-login", "split", "compact-split"]:
+        if not (output / (name + ".png")).stat().st_size:
+            sys.exit("Missing UI evidence")
