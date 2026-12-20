@@ -149,6 +149,9 @@ fn stats(socket: &TcpStream) -> Option<(u64, u32)> {
 
 #[derive(Clone, Copy, Default)]
 pub struct Sample {
+    pub enqueued: Option<Instant>,
+    pub udp_gfx_bytes: u64,
+    pub avc_frames: u64,
     pub gfx: bool,
     pub udp: bool,
     pub cap: u32,
@@ -200,6 +203,9 @@ impl Adaptive {
     }
     pub fn sample(&self) -> Sample {
         Sample {
+            enqueued: None,
+            udp_gfx_bytes: 0,
+            avc_frames: 0,
             gfx: false,
             udp: false,
             cap: self.cap(),

@@ -45,7 +45,13 @@ impl Pool {
             let _ = job.join();
         }
     }
-    pub fn start(&mut self, i: usize, req: Request, ssh: bool) -> Result<(), &'static str> {
+    pub fn start(
+        &mut self,
+        i: usize,
+        req: Request,
+        ssh: bool,
+        target: usize,
+    ) -> Result<(), &'static str> {
         self.retiring.retain(|j| !j.is_finished());
         if self.retiring.len() >= 4 || self.active.contains_key(&i) {
             return Err("Four workers busy. Wait for a session to close.");
@@ -58,6 +64,9 @@ impl Pool {
             .name("session".into())
             .stack_size(8 * 1024 * 1024)
             .spawn(move || {
+                if !ssh {
+                    motion::set_target(target);
+                }
                 let run = if ssh {
                     ssh_session::run
                 } else {
@@ -136,6 +145,7 @@ impl Session {
                     sample,
                 }) => {
                     region.apply(&mut self.frame, width, height, bgra)?;
+                    self.gpu.meter.get_mut().queued(sample);
                     self.gpu.changed(region);
                     self.sample = sample;
                 }
@@ -319,7 +329,12 @@ impl App {
                 password,
                 pin,
             };
-            self.pool.start(i, req, ssh)?;
+            self.pool.start(i, req, ssh, h as usize)?;
+            if !ssh {
+                if let Some(s) = self.pool.active.get_mut(&i) {
+                    s.gpu.meter.get_mut().enable(i);
+                }
+            }
             if SetTimer(h, 1, 16, None) == 0 {
                 self.pool.active.remove(&i);
                 return Err("Could not start UI timer");

@@ -39,6 +39,15 @@ impl Drop for Slot {
         WORKERS.fetch_sub(1, Ordering::Relaxed);
     }
 }
+thread_local! {
+    static DECODED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// Successful AVC pictures returned on this calling thread across all decoders.
+pub fn decoded_frames() -> u64 {
+    DECODED.get()
+}
+
 pub struct Decoder {
     input: SyncSender<(bool, Vec<u8>)>,
     output: Receiver<Result<DecodedFrame>>,
@@ -108,6 +117,7 @@ impl H264Decoder for Decoder {
             .map_err(|_| DecoderError::msg("AVC worker stalled"))?
             .map_err(|e| DecoderError::new("MF AVC420", e))?;
         self.failed = false;
+        DECODED.set(decoded_frames().saturating_add(1));
         Ok(frame)
     }
     fn reset(&mut self) {
@@ -497,7 +507,23 @@ fn synthetic() {
     }
     data.push(128);
     let mut d = Decoder::create().unwrap();
-    let slots: Vec<_> = (1..MAX_WORKERS).map(|_| Slot::acquire().unwrap()).collect();
+    let before = decoded_frames();
+    assert!(d.decode(&[]).is_err());
+    assert_eq!(decoded_frames(), before);
+    // A dropped decoder releases its slot only after MFShutdown on its worker.
+    let deadline = std::time::Instant::now() + WAIT;
+    let mut slots = Vec::new();
+    while slots.len() < MAX_WORKERS - 1 {
+        if let Some(slot) = Slot::acquire() {
+            slots.push(slot);
+        } else {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "AVC worker cleanup timed out"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
     assert!(Decoder::create().is_none());
     drop(slots);
     for blue in [false, true] {
@@ -533,6 +559,8 @@ fn synthetic() {
     d.reset();
     let pic = d.decode(&data).unwrap();
     assert!(pic.data()[2] > 250);
+    assert_eq!(decoded_frames() - before, 9);
+    assert_eq!(std::thread::spawn(decoded_frames).join().unwrap(), 0);
 }
 #[test]
 fn malformed_and_limits() {
@@ -555,4 +583,32 @@ fn malformed_and_limits() {
     );
     let fixed = annex(&[0, 0, 1, 103, 66, 192, 30, 244, 16, 35, 32]).unwrap();
     assert_eq!(annex(&fixed).unwrap(), fixed);
+}
+
+#[test]
+#[ignore = "requires WRT_TEST_AVC with 300 AUD-delimited pictures and D3D11 video"]
+fn clip_timing() {
+    let bytes = std::fs::read(std::env::var_os("WRT_TEST_AVC").expect("set WRT_TEST_AVC")).unwrap();
+    let mut starts: Vec<_> = bytes
+        .windows(5)
+        .enumerate()
+        .filter_map(|(i, w)| (w == [0, 0, 0, 1, 9]).then_some(i))
+        .collect();
+    assert_eq!(starts.len(), 300);
+    starts.push(bytes.len());
+    let mut decoder = Decoder::create().unwrap();
+    let before = decoded_frames();
+    let mut times = Vec::with_capacity(300);
+    for span in starts.windows(2) {
+        let start = std::time::Instant::now();
+        let frame = decoder.decode(&bytes[span[0]..span[1]]).unwrap();
+        times.push(start.elapsed());
+        assert!(frame.width() >= 1920 && frame.height() >= 1080);
+    }
+    assert_eq!(decoded_frames() - before, 300);
+    times.sort_unstable();
+    eprintln!(
+        "300 AVC pictures, p50 {:?}, p95 {:?}",
+        times[149], times[284]
+    );
 }

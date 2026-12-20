@@ -27,6 +27,9 @@ mod hybrid;
 #[path = "gui/live.rs"]
 mod live;
 #[cfg(feature = "embedded")]
+#[path = "gui/motion.rs"]
+mod motion;
+#[cfg(feature = "embedded")]
 #[path = "gui/quality.rs"]
 mod quality;
 #[cfg(feature = "embedded")]
@@ -1654,6 +1657,11 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
                 SWP_NOZORDER | SWP_NOACTIVATE,
             );
             layout(h);
+            0
+        }
+        #[cfg(feature = "embedded")]
+        motion::READY => {
+            with_app(|a| a.tick());
             0
         }
         #[cfg(feature = "embedded")]

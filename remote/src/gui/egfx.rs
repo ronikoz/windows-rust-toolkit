@@ -1,6 +1,6 @@
 //! ActiveStage finds this exact processor type and composites into DecodedImage.
 //! Its default handler offers AVC444 only for YUV-capable decoders, AVC420
-//! for RGB decoders and V8 when readiness fails at channel open.
+//! for RGB decoders and V8 when decoder creation or readiness fails.
 use ironrdp_egfx::client::{GraphicsPipelineClient, GraphicsPipelineHandler};
 
 struct Desktop;
@@ -11,15 +11,30 @@ fn enabled(value: Option<&std::ffi::OsStr>) -> bool {
 }
 
 pub(super) fn pipeline() -> Option<GraphicsPipelineClient> {
-    use crate::avc::Decoder;
-    if !enabled(std::env::var_os("WRT_RDP_GFX").as_deref()) {
+    pipeline_with(
+        std::env::var_os("WRT_RDP_GFX").as_deref(),
+        crate::avc::Decoder::create,
+    )
+}
+
+fn pipeline_with(
+    value: Option<&std::ffi::OsStr>,
+    create: fn() -> Option<Box<dyn ironrdp_egfx::decode::H264Decoder>>,
+) -> Option<GraphicsPipelineClient> {
+    if !enabled(value) {
         return None;
     }
-    // Never share reference frames across independently encoded surfaces.
-    Some(
-        GraphicsPipelineClient::new(Box::new(Desktop), Some(Decoder::create()?))
-            .with_h264_decoder_factory(Box::new(Decoder::create)),
-    )
+    // IronRDP filters AVC sets at channel open. With no decoder the default
+    // handler retains V8 (software codecs), so keep the graphics DVC alive.
+    let decoder = create();
+    let has_avc = decoder.is_some();
+    let client = GraphicsPipelineClient::new(Box::new(Desktop), decoder);
+    Some(if has_avc {
+        // Never share reference frames across independently encoded surfaces.
+        client.with_h264_decoder_factory(Box::new(create))
+    } else {
+        client
+    })
 }
 
 #[cfg(test)]
@@ -32,7 +47,7 @@ mod tests {
     };
     #[test]
     fn requires_explicit_opt_in() {
-        assert!(!enabled(None));
+        assert!(pipeline_with(None, || panic!("unexpected decoder probe")).is_none());
         for value in ["", "true", "0", "01", "1 "] {
             assert!(!enabled(Some(value.as_ref())));
         }
@@ -84,32 +99,8 @@ mod tests {
 fn synthetic_avc420_output() {
     use ironrdp_dvc::DvcProcessor;
     use ironrdp_egfx::pdu::*;
-    use ironrdp_graphics::zgfx::wrap_uncompressed;
+
     use ironrdp_pdu::{encode_vec, geometry::ExclusiveRectangle};
-
-    // Match avc::synthetic's baseline 128x128 Annex B IDR. Each I_PCM
-    // macroblock contains one luma plane and two subsampled chroma planes.
-    fn idr(y: u8, cb: u8, cr: u8) -> Vec<u8> {
-        let mut bytes = vec![
-            0, 0, 0, 1, 103, 66, 192, 30, 244, 16, 35, 32, 0, 0, 0, 1, 104, 206, 60, 128, 0, 0, 0,
-            1, 101, 184, 64, 160, 208,
-        ];
-        for block in 0..64 {
-            if block != 0 {
-                bytes.extend([13, 0]);
-            }
-            bytes.extend([y; 256]);
-            bytes.extend([cb; 64]);
-            bytes.extend([cr; 64]);
-        }
-        bytes.push(128);
-        bytes
-    }
-
-    fn send(client: &mut GraphicsPipelineClient, pdu: GfxPdu) {
-        let wire = wrap_uncompressed(&encode_vec(&pdu).unwrap());
-        client.process(1, &wire).unwrap();
-    }
 
     let mut client = pipeline().expect("enable WRT_RDP_GFX=1 with a working native AVC decoder");
     let messages = client.start(1).unwrap();
@@ -126,38 +117,7 @@ fn synthetic_avc420_output() {
             _ => false,
         })
         .expect("AVC420 not advertised");
-    send(
-        &mut client,
-        GfxPdu::CapabilitiesConfirm(CapabilitiesConfirmPdu::from_typed(&selected)),
-    );
-    assert!(client.is_active());
-    send(
-        &mut client,
-        GfxPdu::ResetGraphics(ResetGraphicsPdu {
-            width: 160,
-            height: 160,
-            monitors: vec![],
-        }),
-    );
-    assert_eq!(client.take_output_reset(), Some((160, 160)));
-    send(
-        &mut client,
-        GfxPdu::CreateSurface(CreateSurfacePdu {
-            surface_id: 7,
-            width: 128,
-            height: 128,
-            pixel_format: PixelFormat::XRgb,
-        }),
-    );
-    send(
-        &mut client,
-        GfxPdu::MapSurfaceToOutput(MapSurfaceToOutputPdu {
-            surface_id: 7,
-            output_origin_x: 16,
-            output_origin_y: 8,
-        }),
-    );
-
+    map_test_surface(&mut client, &selected);
     let rect = ExclusiveRectangle {
         left: 0,
         top: 0,
@@ -220,4 +180,147 @@ fn synthetic_avc420_output() {
             );
         }
     }
+}
+
+#[cfg(test)]
+fn send(client: &mut GraphicsPipelineClient, pdu: ironrdp_egfx::pdu::GfxPdu) {
+    use ironrdp_dvc::DvcProcessor;
+    let wire = ironrdp_graphics::zgfx::wrap_uncompressed(&ironrdp_pdu::encode_vec(&pdu).unwrap());
+    client.process(1, &wire).unwrap();
+}
+
+#[cfg(test)]
+fn map_test_surface(
+    client: &mut GraphicsPipelineClient,
+    selected: &ironrdp_egfx::pdu::CapabilitySet,
+) {
+    use ironrdp_egfx::pdu::*;
+    send(
+        client,
+        GfxPdu::CapabilitiesConfirm(CapabilitiesConfirmPdu::from_typed(selected)),
+    );
+    assert!(client.is_active());
+    send(
+        client,
+        GfxPdu::ResetGraphics(ResetGraphicsPdu {
+            width: 160,
+            height: 160,
+            monitors: vec![],
+        }),
+    );
+    assert_eq!(client.take_output_reset(), Some((160, 160)));
+    send(
+        client,
+        GfxPdu::CreateSurface(CreateSurfacePdu {
+            surface_id: 7,
+            width: 128,
+            height: 128,
+            pixel_format: PixelFormat::XRgb,
+        }),
+    );
+    send(
+        client,
+        GfxPdu::MapSurfaceToOutput(MapSurfaceToOutputPdu {
+            surface_id: 7,
+            output_origin_x: 16,
+            output_origin_y: 8,
+        }),
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn failed_decoder_creation_renders_v8_planar_frames() {
+    use ironrdp_dvc::DvcProcessor;
+    use ironrdp_egfx::pdu::*;
+    use ironrdp_graphics::rdp6::{BitmapStreamEncoder, RgbChannels};
+    use ironrdp_pdu::geometry::ExclusiveRectangle;
+
+    let mut client = pipeline_with(Some("1".as_ref()), || None).unwrap();
+    let messages = client.start(1).unwrap();
+    let bytes = ironrdp_pdu::encode_vec(messages[0].as_ref()).unwrap();
+    let GfxPdu::CapabilitiesAdvertise(caps) = ironrdp_pdu::decode(&bytes).unwrap() else {
+        panic!("missing capabilities")
+    };
+    assert!(caps.1.is_empty());
+    assert_eq!(caps.0.len(), 1);
+    let selected = caps.0[0].parsed().unwrap().unwrap();
+    assert!(matches!(selected, CapabilitySet::V8 { .. }));
+    map_test_surface(&mut client, &selected);
+    assert!(!client.codec_capabilities().avc420 && !client.codec_capabilities().avc444);
+
+    for (frame_id, rgb) in [(1, [220, 40, 10]), (2, [15, 60, 230])] {
+        let mut bitmap_data = vec![0; 128 * 128 * 4];
+        let len = BitmapStreamEncoder::new(128, 128)
+            .encode_bitmap::<RgbChannels>(&rgb.repeat(128 * 128), &mut bitmap_data, true)
+            .unwrap();
+        bitmap_data.truncate(len);
+        send(
+            &mut client,
+            GfxPdu::StartFrame(StartFramePdu {
+                frame_id,
+                timestamp: Timestamp {
+                    milliseconds: 0,
+                    seconds: 0,
+                    minutes: 0,
+                    hours: 0,
+                },
+            }),
+        );
+        send(
+            &mut client,
+            GfxPdu::WireToSurface1(WireToSurface1Pdu {
+                surface_id: 7,
+                codec_id: Codec1Type::Planar,
+                pixel_format: PixelFormat::XRgb,
+                destination_rectangle: ExclusiveRectangle {
+                    left: 0,
+                    top: 0,
+                    right: 128,
+                    bottom: 128,
+                },
+                bitmap_data,
+            }),
+        );
+        send(&mut client, GfxPdu::EndFrame(EndFramePdu { frame_id }));
+        assert_eq!(client.dropped_updates(), 0);
+        let updates = client.drain_output();
+        assert_eq!(updates.len(), 1);
+        assert_eq!(
+            updates[0].region,
+            ExclusiveRectangle {
+                left: 16,
+                top: 8,
+                right: 144,
+                bottom: 136
+            }
+        );
+        assert_eq!(updates[0].data.len(), 128 * 128 * 4);
+        assert!(updates[0]
+            .data
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|p| *p == [rgb[0], rgb[1], rgb[2], 255]));
+    }
+}
+
+#[cfg(test)]
+// Match avc::synthetic's baseline 128x128 Annex B IDR. Each I_PCM
+// macroblock contains one luma plane and two subsampled chroma planes.
+pub(crate) fn idr(y: u8, cb: u8, cr: u8) -> Vec<u8> {
+    let mut bytes = vec![
+        0, 0, 0, 1, 103, 66, 192, 30, 244, 16, 35, 32, 0, 0, 0, 1, 104, 206, 60, 128, 0, 0, 0, 1,
+        101, 184, 64, 160, 208,
+    ];
+    for block in 0..64 {
+        if block != 0 {
+            bytes.extend([13, 0]);
+        }
+        bytes.extend([y; 256]);
+        bytes.extend([cb; 64]);
+        bytes.extend([cr; 64]);
+    }
+    bytes.push(128);
+    bytes
 }

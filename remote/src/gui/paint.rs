@@ -353,6 +353,10 @@ impl Painter {
                 format!(
                     "{} · {} · {x}×{y} · {} FPS cap · {} · {metrics}",
                     match (v.sample.gfx, v.sample.udp) {
+                        _ if v.sample.udp_gfx_bytes > 0 && v.sample.avc_frames > 0 =>
+                            "AVC · GFX/UDP",
+                        _ if v.sample.udp_gfx_bytes > 0 => "GFX/UDP",
+                        _ if v.sample.avc_frames > 0 => "AVC",
                         (true, true) => "EGFX + UDP",
                         (true, false) => "EGFX",
                         (false, true) => "RDP + UDP",
@@ -563,6 +567,8 @@ pub unsafe fn item(h: HWND, d: &DRAWITEMSTRUCT) {
             let key = format!(
                 "{dpi}/{focused}/{desc}/{:?}",
                 advanced.then_some((
+                    s.sample.udp_gfx_bytes > 0,
+                    s.sample.avc_frames > 0,
                     s.sample.udp,
                     s.sample.gfx,
                     s.sample.cap,

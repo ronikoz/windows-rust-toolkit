@@ -15,6 +15,7 @@ pub(crate) struct Hybrid {
     leaf: Vec<u8>,
     link: Option<Link>,
     attempted: bool,
+    graphics_bytes: u64,
 }
 
 struct Link {
@@ -30,7 +31,13 @@ impl Hybrid {
             leaf,
             link: None,
             attempted: false,
+            graphics_bytes: 0,
         }
+    }
+
+    /// Inbound graphics DVC payload bytes accepted over reliable UDP this session.
+    pub(crate) fn graphics_bytes(&self) -> u64 {
+        self.graphics_bytes
     }
 
     pub(crate) fn preactivate(
@@ -177,6 +184,11 @@ impl Hybrid {
             let Some((batch, events)) = process_payload(stage, image, &data)? else {
                 continue;
             };
+            self.graphics_bytes = self.graphics_bytes.saturating_add(graphics_payload_bytes(
+                stage,
+                batch.channel_id(),
+                &data,
+            ));
             if !batch.messages().is_empty() {
                 // The validated ingress tunnel owns this response, including a
                 // rejected CREATE or completed CLOSE without a channel mapping.
@@ -217,6 +229,31 @@ impl Link {
             .map_err(|_| "RDP UDP send timeout")?
         })
     }
+}
+
+// Called only after process_dvc_tunnel validates the route and accepts the PDU.
+// A declined channel can also yield an empty successful batch. Resolve the
+// current processor each time because channel IDs can be reused after CLOSE.
+fn graphics_payload_bytes(stage: &ActiveStage, id: u32, data: &[u8]) -> u64 {
+    use ironrdp_egfx::client::GraphicsPipelineClient;
+    let Some(&header) = data.first() else {
+        return 0;
+    };
+    // MS-RDPEDYC DATA_FIRST also carries a total length. Count only the
+    // fragment actually delivered, including for compressed wire payloads.
+    let width = |bits: u8| 1usize << (bits & 3);
+    let length_field = match header >> 4 {
+        2 | 6 => width(header >> 2),
+        3 | 7 => 0,
+        _ => return 0,
+    };
+    if stage
+        .get_dvc_by_channel_id::<GraphicsPipelineClient>(id)
+        .is_none()
+    {
+        return 0;
+    }
+    data.len().saturating_sub(1 + width(header) + length_field) as u64
 }
 
 type TunnelUpdate = (DvcMessageBatch, Vec<ActiveStageOutput>);
@@ -268,3 +305,51 @@ fn standalone_control_is_not_a_dynamic_channel_packet() {
         Err("UDP channel data rejected")
     ));
 }
+
+#[test]
+fn graphics_accounting_uses_live_processor_and_fragment_sizes() {
+    use ironrdp_egfx::client::{GraphicsPipelineClient, GraphicsPipelineHandler};
+    struct Handler;
+    impl GraphicsPipelineHandler for Handler {}
+    let mut channels = DrdynvcClient::new();
+    channels
+        .attach_established_dynamic_channel(
+            513,
+            GraphicsPipelineClient::new(Box::new(Handler), None),
+        )
+        .unwrap();
+    channels
+        .attach_established_dynamic_channel(
+            7,
+            ironrdp_displaycontrol::client::DisplayControlClient::new(|_| Ok(vec![])),
+        )
+        .unwrap();
+    let mut builder = ironrdp_session::ActiveStageBuilder {
+        static_channels: Default::default(),
+        user_channel_id: 1001,
+        io_channel_id: 1003,
+        message_channel_id: None,
+        share_id: 1,
+        compression_type: None,
+        enable_server_pointer: false,
+        pointer_software_rendering: false,
+    };
+    builder.static_channels.insert(channels);
+    let mut stage = builder.build();
+    let count = |id, data: &[u8]| graphics_payload_bytes(&stage, id, data);
+    assert_eq!(count(513, &[0x29, 1, 2, 0, 0, 1, 0, 9, 8]), 2);
+    assert_eq!(count(513, &[0x31, 1, 2, 9, 8, 7]), 3);
+    assert_eq!(count(513, &[0x72, 1, 2, 0, 0, 9]), 1);
+    assert_eq!(count(513, &[0x41, 1, 2]), 0);
+    assert_eq!(count(7, &[0x30, 7, 9]), 0);
+    assert_eq!(count(8, &[0x30, 8, 9]), 0);
+    stage
+        .get_svc_processor_mut::<DrdynvcClient>()
+        .unwrap()
+        .close_channel(513);
+    assert_eq!(graphics_payload_bytes(&stage, 513, &[0x31, 1, 2, 9]), 0);
+}
+
+#[cfg(test)]
+#[path = "udp_graphics_test.rs"]
+mod udp_graphics_test;

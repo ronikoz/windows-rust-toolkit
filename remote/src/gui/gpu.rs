@@ -16,6 +16,7 @@ use windows_sys::Win32::{Foundation::RECT, Graphics::Gdi::HDC};
 
 #[derive(Default)]
 pub struct Renderer {
+    pub meter: RefCell<crate::motion::Meter>,
     surface: RefCell<Option<Surface>>,
     damage: std::cell::Cell<Option<Region>>,
     failed: std::cell::Cell<bool>,
@@ -141,7 +142,9 @@ impl Renderer {
         }
         if updated {
             let mut rate = self.draws.get();
-            rate.record(std::time::Instant::now());
+            let now = std::time::Instant::now();
+            self.meter.borrow_mut().drawn(now);
+            rate.record(now);
             self.draws.set(rate);
         }
         true

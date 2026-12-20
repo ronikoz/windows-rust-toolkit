@@ -2178,6 +2178,7 @@ dependencies = [
  "ironrdp-pdu",
  "ironrdp-rdpeudp-tokio",
  "ironrdp-session",
+ "ironrdp-svc",
  "ironrdp-tls",
  "remote-manager",
  "russh",

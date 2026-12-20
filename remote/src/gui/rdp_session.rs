@@ -922,6 +922,11 @@ fn render(
                 bgra: region.pack(screen.image.data(), width),
                 #[cfg(windows)]
                 sample: crate::quality::Sample {
+                    udp_gfx_bytes: hybrid
+                        .as_ref()
+                        .map_or(0, crate::hybrid::Hybrid::graphics_bytes),
+                    avc_frames: crate::avc::decoded_frames(),
+                    enqueued: Some(Instant::now()),
                     udp: stage.reliable_udp_dvc_tunnel_in_use(),
                     gfx,
                     ..adaptive.sample()
@@ -931,6 +936,7 @@ fn render(
                     dirty = None;
                     #[cfg(windows)]
                     {
+                        crate::motion::notify();
                         adaptive.submitted();
                         baseline = true;
                     }
