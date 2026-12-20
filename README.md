@@ -6,7 +6,7 @@ Five read-only Windows viewers and a separate interactive Remote Manager, built 
 
 ## Download for Windows x64
 
-**[Download all five viewers · RC4](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-rc.4/Windows-Rust-Toolkit-v0.1.0-rc.4-windows-x64-unsigned.zip)** · **[Remote Manager · Alpha 4](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-rc.4/Remote-Manager-v0.1.0-alpha.4-windows-x64-unsigned.zip)** · [SHA-256 checksums](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-rc.4/SHA256SUMS.txt) · [Release notes](https://github.com/ronikoz/windows-rust-toolkit/releases/tag/toolkit-v0.1.0-rc.4)
+**[Download all five viewers · RC4](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-rc.4/Windows-Rust-Toolkit-v0.1.0-rc.4-windows-x64-unsigned.zip)** · **[Remote Manager · Alpha 5](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-windows-v0.1.0-alpha.5/Remote-Manager-v0.1.0-alpha.5-windows-x64-unsigned.zip)** · [Remote Manager checksums](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-windows-v0.1.0-alpha.5/SHA256SUMS.txt) · [Viewer checksums](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-rc.4/SHA256SUMS.txt) · [Viewer release notes](https://github.com/ronikoz/windows-rust-toolkit/releases/tag/toolkit-v0.1.0-rc.4)
 
 **Using a Mac?** [Download Remote Manager for Apple Silicon · Alpha 5](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-mac-v0.1.0-alpha.5/Remote-Manager-v0.1.0-alpha.5-macos-arm64.zip). SSH only, macOS 11+ target. **Unnotarized preview.** [First launch and Gatekeeper help](docs/REMOTE-MANAGER-MACOS.md).
 
@@ -19,13 +19,13 @@ These are permanent GitHub Release downloads. The viewer bundle includes Resourc
 | A stopped service | [Service Viewer RC5](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-rc.4/Service-Viewer-v0.1.0-rc.5-windows-x64-unsigned.zip) | `service-viewer.exe` |
 | A rule or blocked port | [Firewall Viewer RC6](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-rc.4/Firewall-Viewer-v0.1.0-rc.6-windows-x64-unsigned.zip) | `firewall-viewer.exe` |
 | An error or repeating failure | [Event Viewer RC9](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-rc.4/Event-Viewer-v0.1.0-rc.9-windows-x64-unsigned.zip) | `event-viewer.exe` |
-| A remote desktop or SSH session | [Remote Manager Alpha 4](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-rc.4/Remote-Manager-v0.1.0-alpha.4-windows-x64-unsigned.zip) | `remote-workspace.exe` |
+| A remote desktop or SSH session | [Remote Manager Alpha 5](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-windows-v0.1.0-alpha.5/Remote-Manager-v0.1.0-alpha.5-windows-x64-unsigned.zip) | `remote-workspace.exe` |
 
 ### Verify and open a download
 
-1. Download your ZIP and the [checksums](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-rc.4/SHA256SUMS.txt). In PowerShell, run `Get-FileHash .\*.zip -Algorithm SHA256` in the download folder. Match the filename and full hash. Stop on a mismatch.
+1. Download your ZIP and [Remote Manager checksums](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-windows-v0.1.0-alpha.5/SHA256SUMS.txt) or [viewer checksums](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-rc.4/SHA256SUMS.txt). In PowerShell, run `Get-FileHash .\*.zip -Algorithm SHA256` in the download folder. Match the filename and full hash. Stop on a mismatch.
 2. Use **Extract All** into a new trusted folder. Keep the viewer bundle together. Start the executable above as a standard user. The Windows builds are unsigned. Keep Windows security protections enabled.
-3. When upgrading Remote Manager, close it and back up the existing profile folder first. Alpha 4 reads earlier catalogues. Older clients cannot read the new explicit folders field.
+3. When upgrading Remote Manager, close it and back up the existing profile folder first. Alpha 5 reads earlier catalogues. Older clients cannot read the new explicit folders field.
 
 ## Follow a finding across viewers
 
@@ -65,7 +65,7 @@ Filter a channel, find repeated errors and review event details before exporting
 
 ## Remote Manager
 
-**[Windows x64](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-rc.4/Remote-Manager-v0.1.0-alpha.4-windows-x64-unsigned.zip)** · **[Apple Silicon](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-mac-v0.1.0-alpha.5/Remote-Manager-v0.1.0-alpha.5-macos-arm64.zip)** · [Build and test](remote/README.md) · [Third-party notices](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-rc.4/Remote-Manager-Third-Party-Notices.zip)
+**[Windows x64](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-windows-v0.1.0-alpha.5/Remote-Manager-v0.1.0-alpha.5-windows-x64-unsigned.zip)** · **[Apple Silicon](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-mac-v0.1.0-alpha.5/Remote-Manager-v0.1.0-alpha.5-macos-arm64.zip)** · [Build and test](remote/README.md) · [Third-party notices](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-windows-v0.1.0-alpha.5/Remote-Manager-Third-Party-Notices.zip)
 
 ### Group connections on Windows
 
@@ -86,16 +86,16 @@ Press **Ctrl+F** and type **ssh london**. Each word can match a different field.
 ### From a profile to a session
 
 - Choose **Import .rdp file** or press **Ctrl+I** for direct desktop addresses. Review the imported host and port. Credentials, device settings and unsupported configurations are excluded. [Import limits](remote/README.md).
-- Select **Connect**. For SSH, obtain the server’s SHA256 host key fingerprint independently. For RDP, use a trusted matching certificate and NLA.
+- Select **Connect**. For SSH, obtain the server’s SHA256 host key fingerprint independently. For RDP, enter the full DNS name and use NLA. If **Review RDP certificate** appears, compare the full SHA-256 fingerprint with your administrator over a separate trusted channel. Choose **No** if unsure. [Certificate review and troubleshooting](remote/README.md#rdp-certificate-review-on-windows).
 - Choose **Split view**. Only the left session accepts remote input. Check **Live · Input** before typing. **Ctrl+Alt+Home** releases remote input. Use **F6** or **Swap** to change sides.
 - Disconnect each tab. Disconnecting a Windows desktop can leave the remote account signed in.
 
 ### What has been tested?
 
-| Check | Evidence for Windows Alpha 4 |
+| Check | Evidence for Windows Alpha 5 |
 |---|---|
 | SSH | Two authenticated loopback sessions with independent echo servers. Pane switching, input isolation, disconnect and wrong-key rejection passed. The servers did not run a shell. |
-| RDP | Negotiation, rejection of a downgrade and invalid TLS peer, input encoding, desktop size limits and pointer mapping passed automated checks. |
+| RDP | Loopback tests covered one-time approval through the first CredSSP request, refusal and wrong-host blocking. Negotiation, rejection of a downgrade and invalid TLS peer, input encoding, desktop size limits and pointer mapping passed automated checks. |
 | Mixed sessions | Both SSH sessions survived a rejected RDP connection. Successful Windows desktop login alongside a live SSH shell still needs an independent PC. |
 | Remaining checks | Real shell applications, Windows sign-in and reactivation, reconnects, keyboard layouts, peripherals, display scaling and accessibility. |
 
@@ -105,7 +105,7 @@ The alpha limits workers to four, including sessions still closing. SSH uses an 
 
 **[Download Remote Manager for Apple Silicon](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-mac-v0.1.0-alpha.5/Remote-Manager-v0.1.0-alpha.5-macos-arm64.zip)** · [Setup and native test results](docs/REMOTE-MANAGER-MACOS.md)
 
-**Mac Alpha 5** targets Apple Silicon on macOS 11 or later. [GitHub Actions](https://github.com/ronikoz/windows-rust-toolkit/actions/runs/50593936189) opened the extracted app and tested its bundled SSH helper on macOS 15 and 26. Older versions are deployment targets only. Windows remains on Alpha 4.
+**Mac Alpha 5** targets Apple Silicon on macOS 11 or later. [GitHub Actions](https://github.com/ronikoz/windows-rust-toolkit/actions/runs/50593936189) opened the extracted app and tested its bundled SSH helper on macOS 15 and 26. Older versions are deployment targets only.
 
 **“Remote Manager” Not Opened?** This preview has an ad hoc signature and no Apple notarization. This warning can appear even on a new Mac. [Verify the ZIP](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-mac-v0.1.0-alpha.5/SHA256SUMS.txt), then follow the [first-launch guide](docs/REMOTE-MANAGER-MACOS.md) or [build locally](docs/REMOTE-MANAGER-MACOS.md#build-locally). Keep Gatekeeper enabled.
 

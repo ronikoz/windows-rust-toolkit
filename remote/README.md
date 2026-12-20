@@ -1,6 +1,6 @@
 # Remote Manager
 
-**Windows Alpha 4 · Mac Alpha 5 · Made by Ron Kozach** · [Windows x64](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-rc.4/Remote-Manager-v0.1.0-alpha.4-windows-x64-unsigned.zip) · [Apple Silicon](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-mac-v0.1.0-alpha.5/Remote-Manager-v0.1.0-alpha.5-macos-arm64.zip) · [Mac SHA-256](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-mac-v0.1.0-alpha.5/SHA256SUMS.txt) · [Windows SHA-256](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-rc.4/SHA256SUMS.txt)
+**Windows Alpha 5 · Mac Alpha 5 · Made by Ron Kozach** · [Windows x64](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-windows-v0.1.0-alpha.5/Remote-Manager-v0.1.0-alpha.5-windows-x64-unsigned.zip) · [Apple Silicon](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-mac-v0.1.0-alpha.5/Remote-Manager-v0.1.0-alpha.5-macos-arm64.zip) · [Mac SHA-256](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-mac-v0.1.0-alpha.5/SHA256SUMS.txt) · [Windows SHA-256](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-windows-v0.1.0-alpha.5/SHA256SUMS.txt)
 
 Use only in an authorized lab. Extract the unsigned Windows archive and run `remote-workspace.exe` as a standard user. On Mac follow the [AppKit guide](../docs/REMOTE-MANAGER-MACOS.md). Desktop login on a separate Windows Server and physical peripheral testing remain open.
 
@@ -32,7 +32,7 @@ Only a direct desktop endpoint is imported. The name comes from the filename. Th
 
 1. Select a profile or choose **New profile** and enter its name, folder and address. Pick RDP or SSH. A blank port uses 3389 or 22.
 2. Choose **Connect**. Check the address and environment. Enter credentials only in the sign-in form. The app never saves the password to your profile.
-3. For RDP, use a server name that matches its trusted certificate and an account accepted by the server. IronRDP requires NLA. The client does not provide a certificate bypass or gateway support.
+3. For RDP, use a server name that matches its trusted certificate and an account accepted by the server. IronRDP requires NLA. For a self-signed certificate see [certificate review](#rdp-certificate-review-on-windows). Gateways are unsupported.
 4. For SSH, obtain the server’s SHA256 host key fingerprint independently from its administrator. Paste the complete `SHA256:…` value. This version uses password authentication and a fixed 80×24 terminal. It does not use your SSH agent or forwarding.
 5. Confirm the destination. Wait for **Live**, then click in the left pane to send input. **Ctrl+Alt+Home** releases input to the local workspace. Use **Disconnect** or close the tab to end the connection. Disconnecting does not log off a Windows desktop.
 
@@ -72,3 +72,14 @@ python -B remote/lab/test-embedded.py $exe $test.executable
 ```
 
 The last test launches the test-only echo fixture twice on ephemeral loopback ports and a local RDP negotiation fixture. The servers cannot execute commands. The harness confirms only its own synthetic destinations. Keep the test executable out of release packages.
+
+## RDP certificate review on Windows
+
+1. Enter the server's full DNS name. The first confirmation starts the connection. Windows checks the certificate automatically.
+2. If **Review RDP certificate** appears, check the requested server, subject, DNS names, issuer and validity. Compare both lines of the SHA-256 fingerprint with the server administrator's copy over a separate trusted channel.
+3. Choose **Yes** only for an exact, independently confirmed match. **No** is the default. Approval expires after 30 seconds. Reconnect if you need more time. Approval applies only to this handshake and never installs or remembers a certificate.
+4. If blocked, read **Last session**. Correct name mismatches, renew expired certificates or ask IT to fix the chain. Microsoft Remote Desktop may allow exceptions that this client blocks.
+
+Only an unknown issuer on a self-issued leaf can qualify for approval. Windows must validate the connection again using that leaf as a temporary trust anchor. NLA remains required.
+
+Windows CI runs remote/lab/test-rdp-certificate.py with OpenSSL on PATH. The synthetic loopback peer verifies refusal, the first CredSSP request after approval and a blocked hostname mismatch. It does not complete a Windows logon.
