@@ -2,7 +2,13 @@ use super::*;
 
 // Read the selected profile only when the app is available. A stale control
 // caption must never cover a login, a live terminal or a previous failure.
-pub(super) unsafe fn idle(h: HWND, d: &DRAWITEMSTRUCT, width: i32, height: i32) -> bool {
+pub(super) unsafe fn idle(
+    h: HWND,
+    d: &DRAWITEMSTRUCT,
+    width: i32,
+    height: i32,
+    native: Option<&Painter>,
+) -> bool {
     let secondary = d.CtlID as i32 == SECOND;
     let desc = text(d.hwndItem);
     let mut demo = None;
@@ -49,9 +55,15 @@ pub(super) unsafe fn idle(h: HWND, d: &DRAWITEMSTRUCT, width: i32, height: i32) 
     let ssh = protocol == "SSH";
     let prod = environment == "Production";
     let advanced = mode == "Advanced";
-    let tint = if ssh { MINT } else { LILAC };
+    let tint = protocol_color(ssh);
     let dpi = GetDpiForWindow(h).max(1) as i32;
-    let px = |n: i32| (n * dpi + 48) / 96;
+    let px = |n: i32| {
+        if native.is_some() {
+            n
+        } else {
+            (n * dpi + 48) / 96
+        }
+    };
     let r = |x, y, w, b| [px(x), px(y), px(x + w) - px(x), px(y + b) - px(y)];
     let w = width * 96 / dpi;
     let b = height * 96 / dpi;
@@ -81,8 +93,8 @@ pub(super) unsafe fn idle(h: HWND, d: &DRAWITEMSTRUCT, width: i32, height: i32) 
         "Select Connect to sign in"
     };
     let focus = d.itemState & (ODS_FOCUS | ODS_NOFOCUSRECT) == ODS_FOCUS;
-    crate::gpu_ui::render(d.hwndItem, d.hDC, |c| {
-        c.fill([0, 0, width, height], BG);
+    let draw = |mut c: Surface<'_>| {
+        c.fill(r(0, 0, w, b), BG);
         let badge = if compact { 64 } else { 126 };
         c.text(
             r(0, 0, w - badge - 10, 36),
@@ -92,7 +104,7 @@ pub(super) unsafe fn idle(h: HWND, d: &DRAWITEMSTRUCT, width: i32, height: i32) 
             WHITE,
             false,
         );
-        c.rounded(r(w - badge, 5, badge, 26), px(13), PANEL);
+        c.rounded(r(w - badge, 5, badge, 26), px(6), FIELD);
         c.text(
             r(w - badge, 5, badge, 26),
             if compact { "Idle" } else { "Disconnected" },
@@ -104,9 +116,9 @@ pub(super) unsafe fn idle(h: HWND, d: &DRAWITEMSTRUCT, width: i32, height: i32) 
         c.text(
             r(0, 37, w, 24),
             &format!("{protocol}   /   {folder}"),
-            px(14),
+            px(13),
             false,
-            MUTED,
+            tint,
             false,
         );
 
@@ -115,7 +127,7 @@ pub(super) unsafe fn idle(h: HWND, d: &DRAWITEMSTRUCT, width: i32, height: i32) 
             px(12),
             if focus { ACCENT } else { FIELD },
         );
-        c.rounded(r(1, 75, w - 2, bottom - 76), px(11), PANEL);
+        c.rounded(r(1, 75, w - 2, bottom - 76), px(11), GRAPHITE);
         c.text(
             r(x, y, span, 32),
             if ssh {
@@ -129,7 +141,8 @@ pub(super) unsafe fn idle(h: HWND, d: &DRAWITEMSTRUCT, width: i32, height: i32) 
             false,
         );
         let top = y + 44;
-        c.rounded(r(x, top, span, tile), px(9), FIELD);
+        c.rounded(r(x, top, span, tile), px(8), PANEL);
+        c.fill(r(x, top + 10, 3, tile - 20), tint);
         let inset = if span >= 320 { 66 } else { 12 };
         if inset > 12 {
             let icon = r(x + 12, top + (tile - 42) / 2, 42, 42);
@@ -200,7 +213,7 @@ pub(super) unsafe fn idle(h: HWND, d: &DRAWITEMSTRUCT, width: i32, height: i32) 
             hint,
             px(if compact { 13 } else { 14 }),
             true,
-            if prod { GOLD } else { MINT },
+            if prod { GOLD } else { SEAFOAM },
             false,
         );
         if advanced {
@@ -217,5 +230,64 @@ pub(super) unsafe fn idle(h: HWND, d: &DRAWITEMSTRUCT, width: i32, height: i32) 
                 false,
             );
         }
-    })
+    };
+    if let Some(p) = native {
+        draw(Surface::Native(p));
+        true
+    } else {
+        crate::gpu_ui::render(d.hwndItem, d.hDC, |c| draw(Surface::Gpu(c)))
+    }
+}
+
+// Painter scales logical units internally. Canvas consumes device pixels.
+enum Surface<'a> {
+    Native(&'a Painter),
+    Gpu(&'a mut crate::gpu_ui::Canvas),
+}
+
+impl Surface<'_> {
+    unsafe fn fill(&mut self, bounds: [i32; 4], color: u32) {
+        match self {
+            Self::Native(p) => {
+                let [x, y, w, h] = bounds;
+                rect(p.dc, p.r(x, y, w, h), color);
+            }
+            Self::Gpu(c) => c.fill(bounds, color),
+        }
+    }
+    unsafe fn rounded(&mut self, bounds: [i32; 4], radius: i32, color: u32) {
+        match self {
+            Self::Native(p) => p.pill(bounds, radius, color),
+            Self::Gpu(c) => c.rounded(bounds, radius, color),
+        }
+    }
+    unsafe fn icon(&mut self, bounds: [i32; 4], glyph: &str, size: i32, color: u32) {
+        match self {
+            Self::Native(p) => p.icon(bounds, glyph, size, color),
+            Self::Gpu(c) => c.icon(bounds, glyph, size, color),
+        }
+    }
+    unsafe fn text(
+        &mut self,
+        bounds: [i32; 4],
+        value: &str,
+        size: i32,
+        bold: bool,
+        color: u32,
+        center: bool,
+    ) {
+        match self {
+            Self::Native(p) => {
+                let font = Face::new(p.h, "Segoe UI", size, if bold { 600 } else { 400 });
+                p.write(
+                    bounds,
+                    value,
+                    font.0,
+                    color,
+                    if center { DT_CENTER } else { 0 },
+                );
+            }
+            Self::Gpu(c) => c.text(bounds, value, size, bold, color, center),
+        }
+    }
 }

@@ -5,6 +5,8 @@ use windows_sys::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
 pub unsafe fn install(list: HWND) {
     SetWindowSubclass(list, Some(header), 1, 0);
 }
+const TABLE_HEADER: u32 = theme::color(0x1b2a37);
+
 unsafe extern "system" fn header(
     list: HWND,
     msg: u32,
@@ -19,7 +21,7 @@ unsafe extern "system" fn header(
             && hdr.hwndFrom == SendMessageW(list, LVM_GETHEADER, 0, 0) as HWND
         {
             let d = &*(l as *const NMCUSTOMDRAW);
-            let shade = theme::color(0x252c35);
+            let shade = TABLE_HEADER;
             if d.dwDrawStage == CDDS_PREPAINT {
                 if draw_gpu_header(hdr.hwndFrom, d.hdc) {
                     return CDRF_SKIPDEFAULT as isize;
@@ -64,7 +66,7 @@ unsafe extern "system" fn header(
                         },
                         name,
                         2,
-                        theme::INK,
+                        theme::color(0xc8deeb),
                         DT_LEFT,
                     );
                     RestoreDC(d.hdc, old);
@@ -106,16 +108,20 @@ unsafe fn draw_gpu_header(header: HWND, dc: HDC) -> bool {
         if r.right <= r.left || r.right <= 0 || r.left >= client.right {
             continue;
         }
-        let fg = theme::INK;
+        let fg = theme::color(0xc8deeb);
         items.push((r, title, fg));
     }
     crate::gpu_ui::render(header, dc, |canvas| {
-        canvas.fill([0, 0, client.right, client.bottom], theme::color(0x252c35));
+        canvas.fill([0, 0, client.right, client.bottom], TABLE_HEADER);
+        canvas.fill(
+            [0, client.bottom - 1, client.right, 1],
+            theme::color(0x344c5d),
+        );
         for (r, title, fg) in items {
             let w = r.right - r.left;
             let h = r.bottom - r.top;
             if w > 10 && h > 0 {
-                canvas.text([r.left + 6, r.top, w - 10, h], title, 14, false, fg, false);
+                canvas.text([r.left + 6, r.top, w - 10, h], title, 14, true, fg, false);
             }
             if h > 10 {
                 canvas.fill([r.right - 1, r.top + 5, 1, h - 10], theme::EDGE);

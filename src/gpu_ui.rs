@@ -39,7 +39,19 @@ struct State {
 }
 thread_local! {static UI:RefCell<State>=RefCell::new(State::default());}
 type Style = (i32, bool, bool, bool);
+struct Label {
+    style: Style,
+    size: [i32; 2],
+    text: String,
+    layout: IDWriteTextLayout,
+}
+impl Label {
+    fn matches(&self, style: Style, size: [i32; 2], text: &str) -> bool {
+        self.style == style && self.size == size && self.text == text
+    }
+}
 pub struct Canvas {
+    labels: Vec<Label>,
     target: ID2D1HwndRenderTarget,
     brush: ID2D1SolidColorBrush,
     write: IDWriteFactory,
@@ -92,6 +104,7 @@ impl Canvas {
             brush,
             write: write.clone(),
             fonts: HashMap::new(),
+            labels: Vec::new(),
             failed: false,
         })
     }
@@ -173,14 +186,38 @@ impl Canvas {
                 self.fonts.insert(k, font);
             }
             self.brush.SetColor(&rgb(c));
-            let text: Vec<u16> = s.encode_utf16().collect();
-            self.target.DrawText(
-                &text,
-                &self.fonts[&k],
-                &bounds(r),
+            let size = [r[2], r[3]];
+            let layout = if let Some(label) = self.labels.iter().find(|l| l.matches(k, size, s)) {
+                &label.layout
+            } else {
+                let text: Vec<u16> = s.encode_utf16().collect();
+                let Ok(layout) =
+                    self.write
+                        .CreateTextLayout(&text, &self.fonts[&k], r[2] as f32, r[3] as f32)
+                else {
+                    self.failed = true;
+                    return;
+                };
+                // Bound retained profile names and geometry during edits and resize.
+                if self.labels.len() >= 24 {
+                    self.labels.clear();
+                }
+                self.labels.push(Label {
+                    style: k,
+                    size,
+                    text: s.into(),
+                    layout,
+                });
+                &self.labels.last().unwrap().layout
+            };
+            self.target.DrawTextLayout(
+                windows_numerics::Vector2 {
+                    X: r[0] as f32,
+                    Y: r[1] as f32,
+                },
+                layout,
                 &self.brush,
                 D2D1_DRAW_TEXT_OPTIONS_CLIP,
-                DWRITE_MEASURING_MODE_NATURAL,
             );
         }
     }

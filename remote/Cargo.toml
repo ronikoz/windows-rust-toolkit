@@ -6,6 +6,7 @@ license = "MIT OR Apache-2.0"
 publish = false
 
 [dependencies]
+windows-numerics = "=0.2.0"
 schannel = { version = "=0.1.31", optional = true }
 zeroize = { version = "=1.9.2", optional = true }
 windows-sys = { version = "=0.59.0", optional = true, features = [

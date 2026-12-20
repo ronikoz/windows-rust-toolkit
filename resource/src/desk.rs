@@ -259,7 +259,7 @@ unsafe extern "system" fn bar(h: HWND, m: u32, w: usize, l: isize) -> isize {
             SetDCBrushColor(
                 dc,
                 if SHADE.get() {
-                    0x181411
+                    0x17110d
                 } else {
                     GetSysColor(COLOR_BTNFACE)
                 },
@@ -273,7 +273,7 @@ unsafe extern "system" fn bar(h: HWND, m: u32, w: usize, l: isize) -> isize {
             SetDCBrushColor(
                 dc,
                 if SHADE.get() {
-                    0xc2d285
+                    0xd9eb79
                 } else {
                     GetSysColor(COLOR_BTNTEXT)
                 },
@@ -379,7 +379,7 @@ unsafe fn setup(h: HWND) {
     ReleaseDC(h, dc);
     let scaled = |px: i32, limit| ((px * dpi + 48) / 96).min(limit);
     FONTS.set([
-        font(scaled(14, 15), 600, "Segoe UI"),
+        font(scaled(13, 14), 600, "Segoe UI"),
         font(scaled(20, 22), 400, "Segoe MDL2 Assets"),
     ]);
     for (i, name) in NAMES.iter().enumerate() {
@@ -556,7 +556,7 @@ unsafe extern "system" fn panel_proc(h: HWND, m: u32, w: usize, l: isize) -> isi
             SetDCBrushColor(
                 dc,
                 if SHADE.get() {
-                    0x29211c
+                    0x292019
                 } else {
                     GetSysColor(COLOR_BTNFACE)
                 },
@@ -567,16 +567,16 @@ unsafe extern "system" fn panel_proc(h: HWND, m: u32, w: usize, l: isize) -> isi
         WM_CTLCOLORSTATIC | WM_CTLCOLOREDIT | WM_CTLCOLORLISTBOX if SHADE.get() => {
             let dc = w as HDC;
             let bg = if m == WM_CTLCOLORSTATIC {
-                0x29211c
+                0x292019
             } else {
-                0x181411
+                0x17110d
             };
             SetTextColor(
                 dc,
                 if m == WM_CTLCOLORSTATIC {
-                    0xc2d285
+                    0xd9eb79
                 } else {
-                    0xf4f0ed
+                    0xfff6ea
                 },
             );
             SetBkColor(dc, bg);
@@ -593,10 +593,10 @@ unsafe fn paint(d: &DRAWITEMSTRUCT) {
     let active = (i < FILES.len() && APP.get() == i) || d.itemState & ODS_SELECTED != 0;
     let hot = HOT_RAIL.get() == d.hwndItem;
     let (bg, fg) = match (SHADE.get(), active) {
-        (true, true) if hot => (0x504d2b, 0xd0e69f),
-        (true, false) if hot => (0x352c25, 0xf4f0ed),
-        (true, true) => (0x3d3b23, 0xc2d285),
-        (true, false) => (0x211b17, 0xc7b9af),
+        (true, true) if hot => (0x534a1b, 0xfff7ad),
+        (true, false) if hot => (0x392c1c, 0xfff6ea),
+        (true, true) => (0x403719, 0xd9eb79),
+        (true, false) => (0x201812, 0xd4beab),
         (false, true) => (
             GetSysColor(COLOR_HIGHLIGHT),
             GetSysColor(COLOR_HIGHLIGHTTEXT),
@@ -610,17 +610,21 @@ unsafe fn paint(d: &DRAWITEMSTRUCT) {
     // Fixed 68px rail buttons use device pixels, including at high DPI.
     let width = rect.right - rect.left;
     if SHADE.get()
+        && i == APP.get() // One persistent GPU target, native siblings.
         && width >= RAIL - 8
         && height >= 20
         && d.itemState & ODS_DISABLED == 0
         && crate::gpu_ui::render(d.hwndItem, dc, |canvas| {
             let focused = d.itemState & ODS_FOCUS != 0;
-            let mint = 0xc2d285;
-            canvas.fill([0, 0, width, height], 0x211b17);
+            let mint = 0xd9eb79;
+            canvas.fill([0, 0, width, height], 0x201812);
             if focused {
-                canvas.rounded([0, 0, width, height], 8, mint);
+                canvas.rounded([0, 0, width, height], 7, mint);
+            } else if active || hot {
+                let edge = if active { 0x74612c } else { 0x493a29 };
+                canvas.rounded([1, 1, width - 2, height - 2], 6, edge);
             }
-            canvas.rounded([2, 2, width - 4, height - 4], 6, bg);
+            canvas.rounded([2, 2, width - 4, height - 4], 5, bg);
             if active {
                 let inset = (height / 5).min(12);
                 canvas.rounded([3, inset, 3, height - 2 * inset], 1, fg);
@@ -632,7 +636,7 @@ unsafe fn paint(d: &DRAWITEMSTRUCT) {
             } else {
                 (height - 18) / 2
             };
-            canvas.text([4, label_y, width - 8, 18], NAMES[i], 13, active, fg, true);
+            canvas.text([4, label_y, width - 8, 18], NAMES[i], 13, true, fg, true);
         })
     {
         return;

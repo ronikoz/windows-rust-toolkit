@@ -246,7 +246,7 @@ pub unsafe fn colors(dc: HDC, control: HWND, msg: u32) -> isize {
             121 => match text(control).split_whitespace().next() {
                 Some("Critical" | "Error") => color(0xff9099),
                 Some("Warning") => color(0xffc575),
-                Some("Information") => color(0x99c5ff),
+                Some("Information") => color(0x77d9f5),
                 _ => INK,
             },
             120 | 130 | 133 | 135 | 139 | DETAIL => INK,
@@ -268,9 +268,9 @@ pub unsafe fn draw(h: HWND, l: isize) -> isize {
                 let row = l as *mut NMLVCUSTOMDRAW;
                 if draw.uItemState & CDIS_SELECTED == 0 {
                     (*row).clrTextBk = if draw.dwItemSpec.is_multiple_of(2) {
-                        PANEL
+                        color(0x131c26)
                     } else {
-                        RAIL
+                        color(0x101720)
                     };
                     (*row).clrText = INK;
                 }
@@ -287,7 +287,7 @@ pub unsafe fn draw(h: HWND, l: isize) -> isize {
                     (*row).clrText = match severity {
                         Some(1 | 2) => color(0xff9099),
                         Some(3) => color(0xffc575),
-                        Some(4) => color(0x99c5ff),
+                        Some(4) => color(0x77d9f5),
                         _ => INK,
                     }
                 } else {
@@ -385,9 +385,9 @@ unsafe fn button(draw: &NMCUSTOMDRAW, id: i32) {
             if primary {
                 primary_fill(CDIS_HOT)
             } else if active {
-                color(0x2b4949)
+                color(0x22505a)
             } else {
-                color(0x303944)
+                color(0x263a4b)
             },
         )
     };
@@ -461,8 +461,8 @@ unsafe fn button(draw: &NMCUSTOMDRAW, id: i32) {
                 "Warning events from the last 24 hours",
             ),
             _ => (
-                color(0x8abaff),
-                color(0x23344f),
+                color(0x77d9f5),
+                color(0x183744),
                 "All levels from the last 60 minutes",
             ),
         };
@@ -743,6 +743,8 @@ pub unsafe fn layout(h: HWND, cw: i32, ch: i32) {
     }
     InvalidateRect(h, null(), 1);
 }
+const TABLE_HEADER: u32 = color(0x1b2a37);
+
 // The native header retains sorting, resizing, and UI Automation. Only its paint changes.
 unsafe extern "system" fn list_proc(
     list: HWND,
@@ -787,7 +789,7 @@ unsafe extern "system" fn list_proc(
                     tail.left = tail.left.max(item.right);
                 }
                 if tail.left < tail.right {
-                    FillRect(draw.hdc, &tail, brush(draw.hdc, HEADER));
+                    FillRect(draw.hdc, &tail, brush(draw.hdc, TABLE_HEADER));
                 }
                 return CDRF_DODEFAULT as isize;
             }
@@ -795,7 +797,7 @@ unsafe extern "system" fn list_proc(
                 if let Some((title, fg)) = header_title(draw.dwItemSpec) {
                     let dc = draw.hdc;
                     let saved = SaveDC(dc);
-                    FillRect(dc, &draw.rc, brush(dc, HEADER));
+                    FillRect(dc, &draw.rc, brush(dc, TABLE_HEADER));
                     label(
                         dc,
                         RECT {
@@ -839,7 +841,7 @@ fn header_title(idx: usize) -> Option<(String, u32)> {
     }
 
     let sorted = order.is_some_and(|(col, _)| col == idx);
-    Some((title, if sorted { MINT } else { INK }))
+    Some((title, if sorted { MINT } else { color(0xc8deeb) }))
 }
 
 // Validate the entire layout before presenting. Header coordinates already
@@ -878,12 +880,16 @@ unsafe fn draw_gpu_header(header: HWND, dc: HDC) -> bool {
         items.push((r, title, fg));
     }
     crate::gpu_ui::render(header, dc, |canvas| {
-        canvas.fill([0, 0, client.right, client.bottom], HEADER);
+        canvas.fill([0, 0, client.right, client.bottom], TABLE_HEADER);
+        canvas.fill([0, client.bottom - 1, client.right, 1], color(0x344c5d));
         for (r, title, fg) in items {
             let w = r.right - r.left;
             let h = r.bottom - r.top;
             if w > 10 && h > 0 {
-                canvas.text([r.left + 6, r.top, w - 10, h], &title, 14, false, fg, false);
+                if fg == MINT && h >= 2 {
+                    canvas.fill([r.left + 1, r.bottom - 2, w - 2, 2], MINT);
+                }
+                canvas.text([r.left + 6, r.top, w - 10, h], &title, 14, true, fg, false);
             }
             if h > 10 {
                 canvas.fill([r.right - 1, r.top + 5, 1, h - 10], EDGE);

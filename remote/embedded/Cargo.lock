@@ -2158,6 +2158,7 @@ dependencies = [
  "serde",
  "serde_json",
  "windows 0.61.3",
+ "windows-numerics 0.2.0",
  "windows-sys 0.59.0",
 ]
 
@@ -2188,6 +2189,7 @@ dependencies = [
  "tokio",
  "vt100",
  "windows 0.61.3",
+ "windows-numerics 0.2.0",
  "windows-sys 0.59.0",
  "x509-parser",
  "yuv",

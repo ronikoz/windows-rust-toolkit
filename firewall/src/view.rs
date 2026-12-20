@@ -274,9 +274,9 @@ pub unsafe fn draw(h: HWND, l: isize) -> isize {
                 if d.uItemState & CDIS_SELECTED == 0 {
                     let row = l as *mut NMLVCUSTOMDRAW;
                     (*row).clrTextBk = if d.dwItemSpec.is_multiple_of(2) {
-                        PANEL
+                        color(0x131c26)
                     } else {
-                        RAIL
+                        color(0x101720)
                     };
                     (*row).clrText = STATE.with(|s| {
                         let s = s.borrow();
@@ -324,9 +324,9 @@ pub unsafe fn draw(h: HWND, l: isize) -> isize {
             if id == 10 {
                 primary_fill(CDIS_HOT)
             } else if active {
-                color(0x2b4949)
+                color(0x22505a)
             } else {
-                color(0x303944)
+                color(0x263a4b)
             },
         )
     };
@@ -384,6 +384,8 @@ pub unsafe fn draw(h: HWND, l: isize) -> isize {
     RestoreDC(dc, saved);
     CDRF_SKIPDEFAULT as isize
 }
+const TABLE_HEADER: u32 = color(0x1b2a37);
+
 unsafe extern "system" fn header(
     list: HWND,
     msg: u32,
@@ -426,14 +428,14 @@ unsafe extern "system" fn header(
                     tail.left = tail.left.max(item.right);
                 }
                 if tail.left < tail.right {
-                    FillRect(d.hdc, &tail, brush(d.hdc, HEADER));
+                    FillRect(d.hdc, &tail, brush(d.hdc, TABLE_HEADER));
                 }
                 return CDRF_DODEFAULT as isize;
             }
             if d.dwDrawStage == CDDS_ITEMPREPAINT {
                 if let Some((title, fg)) = header_title(d.dwItemSpec) {
                     let save = SaveDC(d.hdc);
-                    FillRect(d.hdc, &d.rc, brush(d.hdc, HEADER));
+                    FillRect(d.hdc, &d.rc, brush(d.hdc, TABLE_HEADER));
                     label(
                         d.hdc,
                         RECT {
@@ -465,7 +467,11 @@ fn header_title(idx: usize) -> Option<(String, u32)> {
 
     Some((
         format!("{name}{arrow}"),
-        if arrow.is_empty() { INK } else { MINT },
+        if arrow.is_empty() {
+            color(0xc8deeb)
+        } else {
+            MINT
+        },
     ))
 }
 
@@ -505,12 +511,16 @@ unsafe fn draw_gpu_header(header: HWND, dc: HDC) -> bool {
         items.push((r, title, fg));
     }
     crate::gpu_ui::render(header, dc, |canvas| {
-        canvas.fill([0, 0, client.right, client.bottom], HEADER);
+        canvas.fill([0, 0, client.right, client.bottom], TABLE_HEADER);
+        canvas.fill([0, client.bottom - 1, client.right, 1], color(0x344c5d));
         for (r, title, fg) in items {
             let w = r.right - r.left;
             let h = r.bottom - r.top;
             if w > 10 && h > 0 {
-                canvas.text([r.left + 6, r.top, w - 10, h], &title, 14, false, fg, false);
+                if fg == MINT && h >= 2 {
+                    canvas.fill([r.left + 1, r.bottom - 2, w - 2, 2], MINT);
+                }
+                canvas.text([r.left + 6, r.top, w - 10, h], &title, 14, true, fg, false);
             }
             if h > 10 {
                 canvas.fill([r.right - 1, r.top + 5, 1, h - 10], EDGE);

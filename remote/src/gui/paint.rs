@@ -3,6 +3,21 @@ use super::*;
 mod dashboard;
 use windows_sys::Win32::Graphics::GdiPlus as gp;
 
+// Win32 COLORREF values. Keep protocol cues consistent across all surfaces.
+const CYAN: u32 = 0xf2d26a;
+const SEAFOAM: u32 = 0xc9e47a;
+const GRAPHITE: u32 = 0x251e18;
+const SELECTED: u32 = 0x42392a;
+const HOVER: u32 = 0x463c30;
+
+fn protocol_color(ssh: bool) -> u32 {
+    if ssh {
+        SEAFOAM
+    } else {
+        CYAN
+    }
+}
+
 pub struct Graphics(usize);
 impl Graphics {
     pub unsafe fn start() -> Result<Self, &'static str> {
@@ -162,14 +177,14 @@ impl Painter {
         let depth = p[1].parse::<i32>().unwrap_or(0).clamp(0, 8);
         let x = 10 + depth * 12.min(((w - 162) / 8).max(4));
         if selected {
-            self.pill([1, 2, w - 2, 35], 5, ACTIVE);
-            self.pill([1, 8, 3, 23], 1, ACCENT);
+            self.pill([1, 2, w - 2, 35], 6, SELECTED);
+            self.pill([2, 10, 3, 19], 1, SEAFOAM);
         }
         if depth > 0 && !CONTRAST.get() {
             rect(
                 self.dc,
                 self.r(x - 9, 0, 1, 39),
-                if selected { MUTED } else { FIELD },
+                if selected { SEAFOAM } else { HOVER },
             );
         }
         if p.len() == 4 {
@@ -187,7 +202,7 @@ impl Painter {
                 [x + 12, 0, 24, 39],
                 "\u{e8b7}",
                 16,
-                if p[0] == "Expanded" { ACCENT } else { MUTED },
+                if p[0] == "Expanded" { SEAFOAM } else { MUTED },
             );
             self.write(
                 [x + 43, 0, w - x - 82, 39],
@@ -196,15 +211,18 @@ impl Painter {
                 WHITE,
                 0,
             );
+            if !CONTRAST.get() && p[3].len() <= 3 {
+                self.pill([w - 38, 10, 32, 19], 5, GRAPHITE);
+            }
             let count = Face::new(self.h, "Segoe UI", 12, 600);
-            self.write([w - 41, 0, 32, 39], p[3], count.0, MUTED, DT_RIGHT);
+            self.write([w - 40, 0, 36, 39], p[3], count.0, MUTED, DT_CENTER);
         } else if p.len() == 6 {
             let ssh = p[0] == "SSH";
             self.icon(
                 [x + 10, 0, 26, 39],
                 if ssh { "\u{e756}" } else { "\u{e7f8}" },
                 17,
-                if ssh { MINT } else { LILAC },
+                protocol_color(ssh),
             );
             self.write(
                 [
@@ -236,7 +254,7 @@ impl Painter {
         let w = self.w;
         let b = self.b;
         let hot = !disabled && super::hovered(self.h, id);
-        let hover_fill = 0x403a30;
+        let hover_fill = HOVER;
         let tint_fill = |base, highlight| {
             if disabled || down || CONTRAST.get() {
                 base
@@ -349,7 +367,7 @@ impl Painter {
                 if down {
                     ACTIVE
                 } else {
-                    let base = if active { ACTIVE } else { PANEL };
+                    let base = if active { SELECTED } else { GRAPHITE };
                     if is_tab {
                         tint_fill(base, hover_fill)
                     } else {
@@ -364,7 +382,7 @@ impl Painter {
                     if down {
                         BG
                     } else {
-                        tint_fill(if active { ACTIVE } else { PANEL }, hover_fill)
+                        tint_fill(if active { SELECTED } else { GRAPHITE }, hover_fill)
                     },
                 );
             }
@@ -375,7 +393,13 @@ impl Painter {
                 tint_fill(bg, if primary { 0xd1e29b } else { hover_fill }),
             );
         }
-        if active && (filter || is_tab) {
+        if active && is_tab {
+            self.pill(
+                [7, b - 4, w - 14, 2],
+                1,
+                protocol_color(s.starts_with("SSH ")),
+            );
+        } else if active && filter {
             self.pill([6, b - 3, w - 12, 3], 1, ACCENT);
         }
         if is_tab {
@@ -387,7 +411,7 @@ impl Painter {
                     [6, 0, 26, b],
                     if ssh { "\u{e756}" } else { "\u{e7f8}" },
                     15,
-                    if ssh { MINT } else { LILAC },
+                    protocol_color(ssh),
                 );
             }
             self.write(
@@ -583,7 +607,7 @@ impl Painter {
         let height = bottom - top;
         let width = (w - if w < 400 { 28 } else { 56 }).min(720);
         let left = (w - width) / 2;
-        let tint = if ssh { MINT } else { LILAC };
+        let tint = protocol_color(ssh);
         let outcome = p.get(6).copied();
         let heading = Face::new(self.h, "Segoe UI", if width < 320 { 18 } else { 22 }, 600);
         let label = Face::new(self.h, "Segoe UI", 12, 600);
@@ -784,17 +808,17 @@ unsafe fn gpu_tab(h: HWND, d: &DRAWITEMSTRUCT, w: i32, b: i32) -> bool {
     let active = !GetPropW(d.hwndItem, wide("Active").as_ptr()).is_null();
     let disabled = d.itemState & ODS_DISABLED != 0;
     let down = d.itemState & ODS_SELECTED != 0;
-    let base = if active { ACTIVE } else { PANEL };
+    let base = if active { SELECTED } else { GRAPHITE };
     let surface = if down {
         ACTIVE
     } else if disabled {
         base
     } else {
-        super::hover::tint(d.hwndItem, id, base, 0x403a30)
+        super::hover::tint(d.hwndItem, id, base, HOVER)
     };
     let px = |n| scale(h, n);
     let left = px(if w < px(80) { 6 } else { 32 });
-    if w <= left + px(2) {
+    if !active || w <= left + px(2) {
         return false;
     }
     crate::gpu_ui::render(d.hwndItem, d.hDC, |c| {
@@ -802,14 +826,18 @@ unsafe fn gpu_tab(h: HWND, d: &DRAWITEMSTRUCT, w: i32, b: i32) -> bool {
         // The separate close button completes the right corners.
         c.rounded([0, px(1), w + px(7), b - 2 * px(1)], px(7), surface);
         if active {
-            c.rounded([px(6), b - px(3), w - 2 * px(6), px(3)], px(1), ACCENT);
+            c.rounded(
+                [px(7), b - px(4), w - 2 * px(7), px(2)],
+                px(1),
+                protocol_color(ssh),
+            );
         }
         if w >= px(80) {
             c.icon(
                 [px(6), 0, px(26), b],
                 if ssh { "\u{e756}" } else { "\u{e7f8}" },
                 px(15),
-                if ssh { MINT } else { LILAC },
+                protocol_color(ssh),
             );
         }
         c.text(
@@ -912,7 +940,7 @@ pub unsafe fn item(h: HWND, d: &DRAWITEMSTRUCT) {
         }
     }
     if !CONTRAST.get() && GetObjectType(d.hDC) == OBJ_DC as u32 {
-        if matches!(id, CANVAS | SECOND) && dashboard::idle(h, d, w, b) {
+        if matches!(id, CANVAS | SECOND) && dashboard::idle(h, d, w, b, None) {
             return;
         }
         if (TAB..TAB + 3).contains(&id) && gpu_tab(h, d, w, b) {
@@ -956,6 +984,7 @@ pub unsafe fn item(h: HWND, d: &DRAWITEMSTRUCT) {
     let mut gdi_session = None;
     match id {
         1 => painter.brand(),
+        CANVAS | SECOND if !CONTRAST.get() && dashboard::idle(h, d, w, b, Some(&painter)) => {}
         CANVAS | SECOND => {
             let desc = text(d.hwndItem);
             #[cfg(feature = "embedded")]

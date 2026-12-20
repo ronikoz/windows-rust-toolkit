@@ -630,16 +630,16 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
             } else if d.uItemState & CDIS_SELECTED != 0 {
                 (theme::color(0x69b4a5), theme::MINT, theme::BASE)
             } else if checked {
-                let fill = theme::hover_fill(d, theme::MINT, theme::color(0x9cdece));
+                let fill = theme::hover_fill(d, theme::MINT, theme::color(0x9df1dc));
                 (fill, fill, theme::BASE)
             } else {
                 let primary = d.hdr.idFrom == 7;
                 let base = if primary {
-                    theme::color(0x223b36)
+                    theme::color(0x163b3a)
                 } else {
                     theme::PANEL
                 };
-                let fill = theme::hover_fill(d, base, theme::color(0x233b3d));
+                let fill = theme::hover_fill(d, base, theme::color(0x204453));
                 let edge = if d.uItemState & CDIS_HOT != 0 {
                     theme::MINT
                 } else {
@@ -673,9 +673,9 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
                             let row = l as *mut NMLVCUSTOMDRAW;
                             if VIEWER == desk::RESOURCE && d.uItemState & CDIS_SELECTED == 0 {
                                 (*row).clrTextBk = if d.dwItemSpec.is_multiple_of(2) {
-                                    theme::BASE
+                                    theme::color(0x131c26)
                                 } else {
-                                    theme::RAIL
+                                    theme::color(0x101720)
                                 };
                                 (*row).clrText = match (*row).iSubItem {
                                     2 => theme::MINT,
@@ -697,7 +697,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
                                         .and_then(|i| v.all[*i]["state"].as_str())
                                     {
                                         Some("Established" | "Running") => theme::MINT,
-                                        Some("Listen" | "Bound") => theme::color(0x99c5ff),
+                                        Some("Listen" | "Bound") => theme::color(0x77d9f5),
                                         Some(
                                             "Stopped" | "CloseWait" | "SynSent" | "Start Pending"
                                             | "Stop Pending",
@@ -757,7 +757,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
                     33 => VIEW.with_borrow(|v| {
                         let i = desk::selected(h);
                         match v.visible.get(i).and_then(|k| v.all[*k]["state"].as_str()) {
-                            Some("Listen" | "Bound") => theme::color(0x99c5ff),
+                            Some("Listen" | "Bound") => theme::color(0x77d9f5),
                             Some("Established" | "Running") => theme::MINT,
                             Some(
                                 "Stopped" | "CloseWait" | "SynSent" | "Start Pending"

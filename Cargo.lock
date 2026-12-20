@@ -16,6 +16,7 @@ dependencies = [
  "serde_json",
  "time",
  "windows",
+ "windows-numerics",
  "windows-sys",
 ]
 
