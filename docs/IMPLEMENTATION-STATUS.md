@@ -1,8 +1,8 @@
 # Implementation status
 
-[Windows Alpha 10 results and test guide](REMOTE-ALPHA10.md) · [Alpha 9 baseline](REMOTE-ALPHA9.md)
+[Windows Alpha 11 results and test guide](REMOTE-ALPHA11.md) · [Alpha 10 baseline](REMOTE-ALPHA10.md)
 
-**Start with Auto.** Normal launch uses classic bitmaps over TCP. In the optional 32-bit graphics mode, Remote Manager now negotiates reliable UDP automatically. You can also try GPU color conversion. Open **Advanced** and look for **GFX/UDP** to confirm graphics traffic. The physical MSTSC comparison and sustained live 60 FPS are pending.
+**Choose acceleration before connecting.** Open an RDP profile and click **Acceleration** to cycle from **Classic** to **Auto GPU**. Leave **Transport** on **Auto**. For an isolated full-frame AVC420 test, choose **Direct GPU** and a fixed resolution. Look for **Direct GPU** in Advanced view to confirm activation. If the session disconnects when the desktop changes, reconnect with Auto GPU. The 60 FPS cap and local hardware tests do not establish sustained live performance.
 
 ## Remote Manager for Apple Silicon · Alpha 5
 

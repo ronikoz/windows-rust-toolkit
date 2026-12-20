@@ -1,10 +1,10 @@
 # Remote Manager
 
-[Windows Alpha 10 results and test guide](../docs/REMOTE-ALPHA10.md) · [Alpha 9 baseline](../docs/REMOTE-ALPHA9.md)
+[Windows Alpha 11 results and test guide](../docs/REMOTE-ALPHA11.md) · [Alpha 10 baseline](../docs/REMOTE-ALPHA10.md)
 
-**Start with Auto.** Normal launch uses classic bitmaps over TCP. In the optional 32-bit graphics mode, Remote Manager now negotiates reliable UDP automatically. You can also try GPU color conversion. Open **Advanced** and look for **GFX/UDP** to confirm graphics traffic. The physical MSTSC comparison and sustained live 60 FPS are pending.
+**Choose acceleration before connecting.** Open an RDP profile and click **Acceleration** to cycle from **Classic** to **Auto GPU**. Leave **Transport** on **Auto**. For an isolated full-frame AVC420 test, choose **Direct GPU** and a fixed resolution. Look for **Direct GPU** in Advanced view to confirm activation. If the session disconnects when the desktop changes, reconnect with Auto GPU. The 60 FPS cap and local hardware tests do not establish sustained live performance.
 
-**Windows Alpha 10 · Mac Alpha 5 · Made by Ron Kozach** · [Windows x64](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-windows-v0.1.0-alpha.10/Remote-Manager-v0.1.0-alpha.10-windows-x64-unsigned.zip) · [Apple Silicon](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-mac-v0.1.0-alpha.5/Remote-Manager-v0.1.0-alpha.5-macos-arm64.zip) · [Mac SHA-256](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-mac-v0.1.0-alpha.5/SHA256SUMS.txt) · [Windows SHA-256](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-windows-v0.1.0-alpha.10/SHA256SUMS.txt)
+**Windows Alpha 11 · Mac Alpha 5 · Made by Ron Kozach** · [Windows x64](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-windows-v0.1.0-alpha.11/Remote-Manager-v0.1.0-alpha.11-windows-x64-unsigned.zip) · [Apple Silicon](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-mac-v0.1.0-alpha.5/Remote-Manager-v0.1.0-alpha.5-macos-arm64.zip) · [Mac SHA-256](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-mac-v0.1.0-alpha.5/SHA256SUMS.txt) · [Windows SHA-256](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-windows-v0.1.0-alpha.11/SHA256SUMS.txt)
 
 Use only in an authorized lab. Extract the unsigned Windows archive and run `remote-workspace.exe` as a standard user. On Mac follow the [AppKit guide](../docs/REMOTE-MANAGER-MACOS.md). Desktop login on a separate Windows Server and physical peripheral testing remain open.
 
@@ -90,19 +90,24 @@ Windows CI runs remote/lab/test-rdp-certificate.py with OpenSSL on PATH. The syn
 
 ## Try the Windows experiments
 
-Close Remote Manager. From the extracted folder in a new PowerShell window, run the following commands. The switches last for this shell and its children. Close the shell after the client exits.
+1. Open an RDP profile. In the sign-in dialog, click **Acceleration** or focus the button and press **Space**. Each press advances one setting.
+2. Choose **Auto GPU** for general graphics testing. Leave **Transport** on **Auto**. For motion testing choose **1080p**, **32 bit** and **60 FPS**.
+3. Connect only to an authorized server. Verify any certificate warning independently. Switch to **Advanced** to check the active renderer and transport.
+4. For a full-frame test choose **Direct GPU** before connecting. If the session ends after a partial update, change back to **Auto GPU**. For connection problems try **TCP**, then **Classic**.
 
-~~~powershell
-$env:WRT_RDP_GFX = '1'
-$env:WRT_RDP_UDP = 'auto'
-$env:WRT_RDP_GPU_COLOR = '1'  # optional D3D11 color conversion
-.\remote-workspace.exe
-~~~
+| Acceleration | Behavior |
+|---|---|
+| Classic | Default without environment overrides. Uses classic RDP bitmaps. |
+| Auto GPU | Requests 32-bit graphics. Uses hardware AVC420 and GPU color conversion when supported. Retains CPU composition for mixed updates. |
+| Direct GPU | Experimental. Uses the GPU texture directly for complete single-surface AVC420 desktops. Other sessions may stay on the compatibility path. After activation a partial update, desktop reset or device failure can end the session. Automatic desktop resizing is disabled in this mode. |
 
-Select **Auto size**, **32-bit color** and **60 FPS** for a motion test. If colors look wrong, set `WRT_RDP_GPU_COLOR` to `0` and restart. If negotiation stalls, set `WRT_RDP_UDP` to `0` and restart to keep graphics on TCP. Leaving UDP unset works like `auto`. Setting it to `1` allows negotiation even for a resize-only dynamic channel. The server decides which channels move. Close the app and relaunch normally to return to TCP and classic bitmaps. Never bypass certificate checks.
+Transport **Auto** offers reliable UDP with the graphics channel. **TCP** disables the offer. **UDP** also allows negotiation with a resize-only channel. Initial login still uses TCP. The server decides whether to move channels. Selecting 16-bit or 24-bit color returns acceleration to Classic.
+
+Existing PowerShell defaults still work. Set `WRT_RDP_GFX=1` and `WRT_RDP_GPU_COLOR=1` for Auto GPU with color conversion. `WRT_RDP_UDP` accepts `auto`, `0` for TCP or `1` to request UDP. Direct GPU requires an explicit selection in the dialog.
 
 | Advanced label | What it confirms |
 |---|---|
+| Direct GPU | The session provided a GPU texture to the pane. |
 | EGFX | The server reset the graphics pipeline. Software codecs remain available when the GPU decoder cannot start. |
 | + UDP | A dynamic channel uses UDP. This can be a control channel. |
 | GFX/UDP | The session processed graphics-channel payload bytes over reliable UDP. |
@@ -113,14 +118,15 @@ The labels summarize the session. Seeing both AVC and GFX/UDP does not prove tha
 For optional local diagnostics, set **WRT_RDP_METRICS** to **1** in the same PowerShell window before starting the app. Look in **%TEMP%** for **wrt-motion-PID-INDEX.csv**. [Column definitions and limitations](../docs/REMOTE-ALPHA9.md#local-motion-counters).
 
 
-## Adaptive display on Windows (Alpha 10)
+## Adaptive display on Windows (Alpha 11)
 
-Before connecting, click the three buttons under Password to cycle settings. Each login starts on Auto. These choices apply to this connection only.
+Display and transport settings apply to this connection only.
+
 
 | Control | Automatic | Manual |
 |---|---|---|
 | Desktop | Starts at 1080p. Requests 720p, 900p or 1080p as conditions change on servers supporting RDP Display Control. | 720p, 900p, 1080p, 1440p at 150%, 4K at 200% |
-| Color | Requests 32-bit, or 16-bit with manually selected 720p. | 16, 24 or 32 bits at connection time. The server negotiates the actual depth. |
+| Color | Requests 32-bit, or 16-bit with manually selected 720p in Classic. | 16, 24 or 32 bits at connection time. The server negotiates the actual depth. |
 | FPS | Starts at 30 and adapts between 15, 24, 30 and 60. | Choose a local presentation cap of 15, 24, 30 or 60. |
 
 For remote administration on a slow link try 720p, 16 bit and 15 FPS. For stable window placement choose a fixed resolution and leave FPS automatic. For a high-density monitor try 1440p first. The server may limit scaling. Higher resolutions increase local frame memory and copying.
