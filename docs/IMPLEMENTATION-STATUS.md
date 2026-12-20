@@ -1,8 +1,8 @@
 # Implementation status
 
-[Windows Alpha 8 guide and measurements](REMOTE-ALPHA8.md) · [Previous baseline](REMOTE-ALPHA7.md)
+[Windows Alpha 9 results and test guide](REMOTE-ALPHA9.md) · [Alpha 8 baseline](REMOTE-ALPHA8.md)
 
-Start with **Auto**. Open **Advanced** during an RDP session to compare queued updates with Direct2D draws. Network figures describe TCP only. Alpha 8 adds opt-in AVC420 hardware decoding and reliable UDP for compatible servers. Both are experimental. Normal launch keeps the established TCP and bitmap path.
+**Start with Auto.** The desktop now wakes the UI when an update is ready. Open **Advanced** to see the renderer and queued updates. Normal launch keeps TCP and bitmap rendering. Opt in to test the graphics pipeline and reliable UDP. The lab verified live graphics delivery over UDP. Sustained live 60 FPS remains unverified.
 
 ## Remote Manager for Apple Silicon · Alpha 5
 

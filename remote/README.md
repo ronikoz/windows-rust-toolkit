@@ -1,10 +1,10 @@
 # Remote Manager
 
-[Windows Alpha 8 guide and measurements](../docs/REMOTE-ALPHA8.md) · [Previous baseline](../docs/REMOTE-ALPHA7.md)
+[Windows Alpha 9 results and test guide](../docs/REMOTE-ALPHA9.md) · [Alpha 8 baseline](../docs/REMOTE-ALPHA8.md)
 
-Start with **Auto**. Open **Advanced** during an RDP session to compare queued updates with Direct2D draws. Network figures describe TCP only. Alpha 8 adds opt-in AVC420 hardware decoding and reliable UDP for compatible servers. Both are experimental. Normal launch keeps the established TCP and bitmap path.
+**Start with Auto.** The desktop now wakes the UI when an update is ready. Open **Advanced** to see the renderer and queued updates. Normal launch keeps TCP and bitmap rendering. Opt in to test the graphics pipeline and reliable UDP. The lab verified live graphics delivery over UDP. Sustained live 60 FPS remains unverified.
 
-**Windows Alpha 8 · Mac Alpha 5 · Made by Ron Kozach** · [Windows x64](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-windows-v0.1.0-alpha.8/Remote-Manager-v0.1.0-alpha.8-windows-x64-unsigned.zip) · [Apple Silicon](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-mac-v0.1.0-alpha.5/Remote-Manager-v0.1.0-alpha.5-macos-arm64.zip) · [Mac SHA-256](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-mac-v0.1.0-alpha.5/SHA256SUMS.txt) · [Windows SHA-256](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-windows-v0.1.0-alpha.8/SHA256SUMS.txt)
+**Windows Alpha 9 · Mac Alpha 5 · Made by Ron Kozach** · [Windows x64](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-windows-v0.1.0-alpha.9/Remote-Manager-v0.1.0-alpha.9-windows-x64-unsigned.zip) · [Apple Silicon](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-mac-v0.1.0-alpha.5/Remote-Manager-v0.1.0-alpha.5-macos-arm64.zip) · [Mac SHA-256](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-mac-v0.1.0-alpha.5/SHA256SUMS.txt) · [Windows SHA-256](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-windows-v0.1.0-alpha.9/SHA256SUMS.txt)
 
 Use only in an authorized lab. Extract the unsigned Windows archive and run `remote-workspace.exe` as a standard user. On Mac follow the [AppKit guide](../docs/REMOTE-MANAGER-MACOS.md). Desktop login on a separate Windows Server and physical peripheral testing remain open.
 
@@ -98,9 +98,21 @@ $env:WRT_RDP_UDP = '1'
 .\remote-workspace.exe
 ~~~
 
-Select **Auto size**, **32-bit color** and your preferred frame cap. Try one switch at a time to isolate problems. **EGFX** appears after a graphics reset and **+ UDP** indicates a routed dynamic channel. Neither label proves every frame used hardware decoding. If the connection stalls, close the app and relaunch normally. Never bypass certificate checks.
+Select **Auto size**, **32-bit color** and **60 FPS** for a motion test. Try one switch at a time if a connection stalls. Close the app and relaunch normally to return to TCP and classic bitmaps. Never bypass certificate checks.
 
-## Adaptive display on Windows (Alpha 8)
+| Advanced label | What it confirms |
+|---|---|
+| EGFX | The server reset the graphics pipeline. Software codecs remain available when the GPU decoder cannot start. |
+| + UDP | A dynamic channel uses UDP. This can be a control channel. |
+| GFX/UDP | The session processed graphics-channel payload bytes over reliable UDP. |
+| AVC | The native decoder returned at least one AVC picture. |
+
+The labels summarize the session. Seeing both AVC and GFX/UDP does not prove that a particular picture used both paths. Network rate and round-trip time still cover only TCP.
+
+For optional local diagnostics, set **WRT_RDP_METRICS** to **1** in the same PowerShell window before starting the app. Look in **%TEMP%** for **wrt-motion-PID-INDEX.csv**. [Column definitions and limitations](../docs/REMOTE-ALPHA9.md#local-motion-counters).
+
+
+## Adaptive display on Windows (Alpha 9)
 
 Before connecting, click the three buttons under Password to cycle settings. Each login starts on Auto. These choices apply to this connection only.
 
