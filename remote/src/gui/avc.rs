@@ -337,6 +337,7 @@ struct Engine {
     m: IMFTransform,
     _manager: IMFDXGIDeviceManager,
     time: i64,
+    gpu_color: bool,
 }
 impl Engine {
     unsafe fn new() -> Result<Self> {
@@ -379,6 +380,8 @@ impl Engine {
             m,
             _manager: manager,
             time: 0,
+            gpu_color: std::env::var_os("WRT_RDP_GPU_COLOR").as_deref()
+                == Some(std::ffi::OsStr::new("1")),
         };
         engine.negotiate()?;
         engine
@@ -401,7 +404,7 @@ impl Engine {
         }
         Err(E_FAIL.into())
     }
-    unsafe fn frame(&mut self, data: &[u8]) -> Result<DecodedFrame> {
+    unsafe fn picture(&mut self, data: &[u8]) -> Result<(IMFSample, IMFDXGIBuffer, usize, usize)> {
         let sample = MFCreateSample()?;
         let b = MFCreateMemoryBuffer(data.len() as u32)?;
         let mut p = std::ptr::null_mut();
@@ -429,23 +432,38 @@ impl Engine {
                 continue;
             }
             status?;
-            let buffer = s.ok_or(E_FAIL)?.GetBufferByIndex(0)?;
-            let _surface = buffer.cast::<IMFDXGIBuffer>()?;
-            let planar = buffer.cast::<IMF2DBuffer>()?;
+            let s = s.ok_or(E_FAIL)?;
+            let buffer = s.GetBufferByIndex(0)?;
             let (w, h) = dimensions(
                 self.m
                     .GetOutputCurrentType(0)?
                     .GetUINT64(&MF_MT_FRAME_SIZE)?,
             )?;
-            let len = w * h * 3 / 2;
-            if planar.GetContiguousLength()? as usize != len {
-                return Err(E_FAIL.into());
-            }
-            let mut nv = vec![0; len];
-            planar.ContiguousCopyTo(&mut nv)?;
-            return rgba(&nv, w, h);
+            return Ok((s, buffer.cast()?, w, h));
         }
         Err(E_FAIL.into())
+    }
+    unsafe fn frame(&mut self, data: &[u8]) -> Result<DecodedFrame> {
+        // Hold the MF sample until the device has consumed this array slice.
+        let (_sample, surface, w, h) = self.picture(data)?;
+        if self.gpu_color {
+            let (width, height) = (w as u32, h as u32);
+            let pixels = crate::resident::convert(&surface, width, height)
+                .and_then(|texture| crate::resident::readback(&texture, width, height));
+            if let Ok(pixels) = pixels {
+                return Ok(DecodedFrame::new(pixels, width, height));
+            }
+            // Fall back on the SAME picture. Never feed an inter-frame twice.
+            self.gpu_color = false;
+        }
+        let planar = surface.cast::<IMF2DBuffer>()?;
+        let len = w * h * 3 / 2;
+        if planar.GetContiguousLength()? as usize != len {
+            return Err(E_FAIL.into());
+        }
+        let mut nv = vec![0; len];
+        planar.ContiguousCopyTo(&mut nv)?;
+        rgba(&nv, w, h)
     }
 }
 fn dimensions(size: u64) -> Result<(usize, usize)> {
@@ -588,14 +606,7 @@ fn malformed_and_limits() {
 #[test]
 #[ignore = "requires WRT_TEST_AVC with 300 AUD-delimited pictures and D3D11 video"]
 fn clip_timing() {
-    let bytes = std::fs::read(std::env::var_os("WRT_TEST_AVC").expect("set WRT_TEST_AVC")).unwrap();
-    let mut starts: Vec<_> = bytes
-        .windows(5)
-        .enumerate()
-        .filter_map(|(i, w)| (w == [0, 0, 0, 1, 9]).then_some(i))
-        .collect();
-    assert_eq!(starts.len(), 300);
-    starts.push(bytes.len());
+    let (bytes, starts) = clip();
     let mut decoder = Decoder::create().unwrap();
     let before = decoded_frames();
     let mut times = Vec::with_capacity(300);
@@ -611,4 +622,142 @@ fn clip_timing() {
         "300 AVC pictures, p50 {:?}, p95 {:?}",
         times[149], times[284]
     );
+}
+
+#[cfg(test)]
+fn clip() -> (Vec<u8>, Vec<usize>) {
+    let bytes = std::fs::read(std::env::var_os("WRT_TEST_AVC").expect("set WRT_TEST_AVC")).unwrap();
+    let mut starts: Vec<_> = bytes
+        .windows(5)
+        .enumerate()
+        .filter_map(|(i, w)| (w == [0, 0, 0, 1, 9]).then_some(i))
+        .collect();
+    assert_eq!(starts.len(), 300);
+    starts.push(bytes.len());
+
+    (bytes, starts)
+}
+
+#[test]
+#[ignore = "requires WRT_TEST_AVC and D3D11 video processor"]
+fn resident_clip() {
+    use windows::Win32::{
+        Foundation::HWND,
+        Graphics::Dxgi::{Common::*, *},
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+    let (bytes, starts) = clip();
+    unsafe {
+        CoInitializeEx(None, COINIT_MULTITHREADED).ok().unwrap();
+        MFStartup(MF_VERSION, MFSTARTUP_FULL).unwrap();
+        {
+            let mut engine = Engine::new().unwrap();
+            let hwnd = CreateWindowExW(
+                0,
+                windows_sys::w!("STATIC"),
+                std::ptr::null(),
+                WS_POPUP,
+                0,
+                0,
+                1920,
+                1080,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null(),
+            );
+            assert!(!hwnd.is_null());
+            let mut chain: Option<IDXGISwapChain1> = None;
+            let mut times = Vec::new();
+            let begin = std::time::Instant::now();
+            for (i, pair) in starts.windows(2).enumerate() {
+                let now = std::time::Instant::now();
+                let data = annex(&bytes[pair[0]..pair[1]]).unwrap();
+                let (_sample, surface, w, h) = engine.picture(&data).unwrap();
+                let texture = crate::resident::convert(&surface, w as _, h as _).unwrap();
+                let device = texture.GetDevice().unwrap();
+                let swap = chain.get_or_insert_with(|| {
+                    let factory: IDXGIFactory2 = device
+                        .cast::<IDXGIDevice>()
+                        .unwrap()
+                        .GetAdapter()
+                        .unwrap()
+                        .GetParent()
+                        .unwrap();
+                    factory
+                        .CreateSwapChainForHwnd(
+                            &device,
+                            HWND(hwnd),
+                            &DXGI_SWAP_CHAIN_DESC1 {
+                                Width: 1920,
+                                Height: 1080,
+                                Format: DXGI_FORMAT_R8G8B8A8_UNORM,
+                                SampleDesc: DXGI_SAMPLE_DESC {
+                                    Count: 1,
+                                    Quality: 0,
+                                },
+                                BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
+                                BufferCount: 2,
+                                SwapEffect: DXGI_SWAP_EFFECT_FLIP_DISCARD,
+                                ..Default::default()
+                            },
+                            None,
+                            None,
+                        )
+                        .unwrap()
+                });
+                assert!(w >= 1920 && h >= 1080);
+                let back: ID3D11Texture2D = swap.GetBuffer(0).unwrap();
+                device.GetImmediateContext().unwrap().CopySubresourceRegion(
+                    &back,
+                    0,
+                    0,
+                    0,
+                    0,
+                    &texture,
+                    0,
+                    Some(&D3D11_BOX {
+                        right: 1920,
+                        bottom: 1080,
+                        back: 1,
+                        ..Default::default()
+                    }),
+                );
+                swap.Present(0, DXGI_PRESENT(0)).ok().unwrap();
+                times.push(now.elapsed());
+                if i == 0 || i == 299 {
+                    let pixels = crate::resident::readback(&texture, w as _, h as _).unwrap();
+                    let mut nv = vec![0; w * h * 3 / 2];
+                    surface
+                        .cast::<IMF2DBuffer>()
+                        .unwrap()
+                        .ContiguousCopyTo(&mut nv)
+                        .unwrap();
+                    let reference = rgba(&nv, w, h).unwrap();
+                    assert_eq!(pixels.len(), reference.data().len());
+                    let error = pixels
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .zip(reference.data().as_chunks::<4>().0.iter())
+                        .map(|(a, b)| (0..3).map(|k| a[k].abs_diff(b[k]) as u64).sum::<u64>())
+                        .sum::<u64>() as f64
+                        / (w * h * 3) as f64;
+                    eprintln!("frame {i} mean RGB error {error:.3}");
+                    assert!(error < 5.);
+                }
+            }
+            drop(chain);
+            DestroyWindow(hwnd);
+            times.sort_unstable();
+            eprintln!(
+                "300 GPU conversions + hidden DXGI presents incl two validation reads {:?}, submit p50 {:?} p95 {:?}",
+                begin.elapsed(),
+                times[149],
+                times[284]
+            );
+        }
+        MFShutdown().unwrap();
+        CoUninitialize();
+    }
 }

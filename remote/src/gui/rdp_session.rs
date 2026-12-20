@@ -417,10 +417,12 @@ pub fn run(req: Request, rx: Inbox, tx: SyncSender<Output>) -> Result<(), &'stat
     #[cfg(windows)]
     quality.attach(&mut connector);
     #[cfg(windows)]
-    let use_udp = std::env::var_os("WRT_RDP_UDP").as_deref() == Some(std::ffi::OsStr::new("1"))
-        && connector
+    let use_udp = crate::hybrid::select(
+        connector.config.support_dyn_vc_gfx_protocol,
+        connector
             .get_static_channel_processor::<ironrdp_dvc::DrdynvcClient>()
-            .is_some();
+            .is_some(),
+    );
     #[cfg(windows)]
     if use_udp {
         use gcc::MultiTransportFlags as Flags;

@@ -36,6 +36,9 @@ mod quality;
 #[path = "gui/rdp_session.rs"]
 mod rdp_session;
 #[cfg(feature = "embedded")]
+#[path = "gui/resident.rs"]
+mod resident;
+#[cfg(feature = "embedded")]
 #[path = "gui/sessions.rs"]
 mod sessions;
 #[cfg(feature = "embedded")]

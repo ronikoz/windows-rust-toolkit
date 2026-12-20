@@ -9,6 +9,30 @@ use tokio::runtime::Runtime;
 
 type Session<T> = Result<T, &'static str>;
 
+const OPEN_TIMEOUT: Duration = Duration::from_secs(4);
+
+/// Decide whether to advertise reliable UDP and Soft-Sync. A server request
+/// still needs negotiated Soft-Sync and an authenticated reliable tunnel.
+pub(crate) fn select(graphics: bool, has_dvc: bool) -> bool {
+    eligible(
+        std::env::var_os("WRT_RDP_UDP").as_deref(),
+        graphics,
+        has_dvc,
+    )
+}
+
+fn eligible(mode: Option<&std::ffi::OsStr>, graphics: bool, has_dvc: bool) -> bool {
+    has_dvc
+        && match mode {
+            None => graphics,
+            Some(value) => match value.to_str() {
+                Some("1") => true,
+                Some("auto") => graphics,
+                _ => false, // Forced TCP, malformed or unrecognized setting.
+            },
+        }
+}
+
 pub(crate) struct Hybrid {
     peer: SocketAddr,
     name: String,
@@ -77,6 +101,14 @@ impl Hybrid {
     }
 
     pub(crate) fn attach(&mut self, stage: &mut ActiveStage) -> Session<()> {
+        if self
+            .link
+            .as_ref()
+            .is_some_and(|link| !link.transport.is_alive())
+        {
+            // No channel has migrated yet. Keep the original authenticated TCP session.
+            self.link = None;
+        }
         if self.link.is_some() {
             stage
                 .enable_reliable_udp_dvc_tunnel()
@@ -141,7 +173,7 @@ impl Hybrid {
         };
         let connected = runtime.block_on(async {
             tokio::time::timeout(
-                Duration::from_secs(4),
+                OPEN_TIMEOUT,
                 bootstrap.connect(self.peer, self.name.clone(), Default::default(), tls),
             )
             .await
@@ -152,7 +184,7 @@ impl Hybrid {
             return None;
         }
         Some(Link {
-            transport: bootstrap.take_transport()?,
+            transport: bootstrap.take_transport().filter(UdpTransport::is_alive)?,
             runtime,
         })
     }
@@ -353,3 +385,61 @@ fn graphics_accounting_uses_live_processor_and_fragment_sizes() {
 #[cfg(test)]
 #[path = "udp_graphics_test.rs"]
 mod udp_graphics_test;
+
+#[test]
+fn selection_requires_managed_channels_and_defaults_to_graphics() {
+    use std::ffi::OsStr;
+    for (mode, without_graphics, with_graphics) in [
+        (None, false, true),
+        (Some("auto"), false, true),
+        (Some("1"), true, true),
+        (Some("0"), false, false),
+        (Some(""), false, false),
+        (Some("invalid"), false, false),
+    ] {
+        let mode = mode.map(OsStr::new);
+        for (graphics, expected) in [(false, without_graphics), (true, with_graphics)] {
+            assert!(!eligible(mode, graphics, false));
+            assert_eq!(
+                eligible(mode, graphics, true),
+                expected,
+                "{mode:?} graphics={graphics}"
+            );
+        }
+    }
+}
+
+#[test]
+fn silent_udp_peer_leaves_tcp_in_place_and_cannot_trigger_retries() {
+    use ironrdp_pdu::rdp::{
+        headers::{BasicSecurityHeader, BasicSecurityHeaderFlags},
+        multitransport::{MultitransportRequestPdu, RequestedProtocol},
+    };
+    let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let peer = socket.local_addr().unwrap();
+    let mut request = MultitransportRequestPdu {
+        security_header: BasicSecurityHeader {
+            flags: BasicSecurityHeaderFlags::TRANSPORT_REQ,
+        },
+        request_id: 1,
+        requested_protocol: RequestedProtocol::UdpFecL,
+        security_cookie: [0; 16],
+    };
+    let mut side = Hybrid::new(peer, "localhost".into(), vec![1]);
+    assert!(!side.try_open(&request));
+    assert!(!side.attempted);
+    request.requested_protocol = RequestedProtocol::UdpFecR;
+    let mut missing_identity = Hybrid::new(peer, "localhost".into(), Vec::new());
+    assert!(!missing_identity.try_open(&request));
+    socket.set_nonblocking(true).unwrap();
+    assert_eq!(
+        socket.peek_from(&mut [0; 2048]).unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
+    let start = std::time::Instant::now();
+    assert!(!side.try_open(&request));
+    assert!(socket.peek_from(&mut [0; 2048]).is_ok());
+    assert!(side.attempted && side.link.is_none());
+    assert!(!side.try_open(&request));
+    assert!(start.elapsed() < OPEN_TIMEOUT + Duration::from_secs(2));
+}
