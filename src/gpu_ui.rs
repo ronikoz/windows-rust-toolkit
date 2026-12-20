@@ -239,6 +239,15 @@ impl State {
     }
 }
 
+/// Release Direct2D while the UI thread and the graphics runtime are still active.
+pub fn shutdown() {
+    UI.with(|slot| {
+        if let Ok(mut state) = slot.try_borrow_mut() {
+            state.targets.clear();
+            state.factory = None;
+        }
+    });
+}
 pub unsafe fn render(h: HWND, dc: HDC, draw: impl FnOnce(&mut Canvas)) -> bool {
     if !enabled()
         || h.is_null()

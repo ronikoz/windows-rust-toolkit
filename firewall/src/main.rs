@@ -528,6 +528,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
         }
         WM_DESTROY => {
             view::cleanup();
+            crate::gpu_ui::shutdown();
             PostQuitMessage(0);
         }
         _ => return DefWindowProcW(h, m, w, l),

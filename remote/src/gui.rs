@@ -1910,6 +1910,7 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
             0
         }
         WM_DESTROY => {
+            crate::gpu_ui::shutdown();
             PostQuitMessage(0);
             0
         }

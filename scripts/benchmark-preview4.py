@@ -65,7 +65,7 @@ message = api(user, "SendMessageTimeoutW", c.c_ssize_t, H, D, w.WPARAM,
 APPS = {
     "resource": (15, b"AtlasSync.exe"),
     "network": (15, b"AtlasQueue.exe"),
-    "service": (15, b"AtlasQueue"),
+    "service": (15, b"Meridian Reports"),
     "firewall": (14, b"Legacy connector"),
     "event": (51, b"Atlas Sync"),
     "remote": (184, None),
@@ -178,6 +178,7 @@ def run(path, desktop, temp, args, record):
             send(child(h, 132), 0xF5)
         else:
             if app == "event":
+                until(proc, lambda: visible(child(h, 47)) and api(user, "IsWindowEnabled", w.BOOL, H)(child(h, 47)), "Quick Start ready")
                 send(child(h, 47), 0xF5)
             until(proc, lambda: send(child(h, 30), 4100), "fixture rows")
         time.sleep(.5)
@@ -190,6 +191,10 @@ def run(path, desktop, temp, args, record):
                 check(terminate(proc.process, 1))
                 wait(proc.process, 3000)
                 raise RuntimeError("app required forced shutdown")
+            code = D()
+            check(api(kernel, "GetExitCodeProcess", w.BOOL, H, c.POINTER(D))(proc.process, c.byref(code)))
+            if code.value:
+                raise RuntimeError(f"unexpected exit {code.value:#x}")
         finally:
             close(proc.process)
 

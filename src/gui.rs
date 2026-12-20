@@ -229,6 +229,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
             0
         }
         WM_DESTROY => {
+            crate::gpu_ui::shutdown();
             PostQuitMessage(0);
             0
         }
