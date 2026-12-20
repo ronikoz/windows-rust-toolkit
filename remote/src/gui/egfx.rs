@@ -8,6 +8,7 @@ impl GraphicsPipelineHandler for Desktop {}
 
 use crate::avc::{Decoder, Texture};
 use ironrdp_egfx::decode::{DecodedFrame, DecoderResult, H264Decoder};
+use ironrdp_pdu::geometry::ExclusiveRectangle;
 use std::sync::{Arc, Mutex};
 type Frame = (u16, u16, Texture);
 #[derive(Default)]
@@ -15,6 +16,7 @@ struct Output {
     active: bool,
     failed: bool,
     ready: Option<Frame>,
+    reset: bool,
 }
 // Each RDP worker processes both DVC routes synchronously on its own thread.
 // One latest completed frame, no stream of textures when the UI is busy.
@@ -23,6 +25,9 @@ thread_local! {
 }
 pub fn active() -> bool {
     OUTPUT.with_borrow(|o| o.active)
+}
+pub fn take_reset() -> bool {
+    OUTPUT.with_borrow_mut(|o| std::mem::take(&mut o.reset))
 }
 pub fn take_ready() -> Result<Option<Frame>, &'static str> {
     OUTPUT.with_borrow_mut(|o| {
@@ -50,24 +55,66 @@ impl H264Decoder for Shared {
 struct Direct {
     worker: Arc<Mutex<Decoder>>,
     pending: Option<Frame>,
+    previous: Option<Texture>,
     compatible: bool,
 }
 impl GraphicsPipelineHandler for Direct {
     fn direct_enabled(&self) -> bool {
         self.compatible
     }
-    fn on_direct_avc420(&mut self, _id: u16, data: &[u8], width: u32, height: u32) -> bool {
+    fn on_direct_reset(&mut self) {
+        self.previous = None;
+        self.pending = None;
+        // ResetGraphics changes the output, not the AVC reference stream.
+        // Shared::reset runs when IronRDP retires the encoded surface.
+        OUTPUT.with_borrow_mut(|o| {
+            o.ready = None;
+            o.reset = o.active;
+        });
+    }
+    fn on_direct_avc420(
+        &mut self,
+        _id: u16,
+        data: &[u8],
+        width: u32,
+        height: u32,
+        dest: &ExclusiveRectangle,
+        regions: &[ExclusiveRectangle],
+    ) -> bool {
         if !self.compatible {
             return false;
         }
+        // With no region list the AVC image starts at the destination origin.
+        // Explicit region coordinates are absolute in the decoded desktop.
+        let (dw, dh) = if regions.is_empty() {
+            (
+                u32::from(dest.right.saturating_sub(dest.left)),
+                u32::from(dest.bottom.saturating_sub(dest.top)),
+            )
+        } else {
+            (width, height)
+        };
         let texture = self
             .worker
             .lock()
             .ok()
-            .and_then(|mut d| d.texture(data, width, height).ok());
+            .and_then(|mut d| d.texture(data, dw, dh).ok())
+            .and_then(|decoded| {
+                crate::compose::compose(
+                    self.previous.as_ref(),
+                    &decoded,
+                    width,
+                    height,
+                    dest,
+                    regions,
+                )
+                .ok()
+            });
         OUTPUT.with_borrow_mut(|o| {
             o.active = true;
             if let Some(t) = texture {
+                // Keep the most recent composition even if the UI skips a frame.
+                self.previous = Some(t.clone());
                 self.pending = Some((width as u16, height as u16, t));
             } else {
                 o.failed = true;
@@ -99,6 +146,7 @@ pub(super) fn pipeline(direct: bool, gpu_color: bool) -> Option<GraphicsPipeline
         let handler = Direct {
             worker: worker.clone(),
             pending: None,
+            previous: None,
             compatible: true,
         };
         return Some(
@@ -406,7 +454,6 @@ pub(crate) fn idr(y: u8, cb: u8, cr: u8) -> Vec<u8> {
 #[test]
 #[ignore = "requires WRT_TEST_AVC and hardware D3D11"]
 fn direct_desktop() {
-    use ironrdp_dvc::DvcProcessor;
     use ironrdp_egfx::pdu::*;
     use ironrdp_pdu::{encode_vec, geometry::ExclusiveRectangle};
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
@@ -438,11 +485,127 @@ fn direct_desktop() {
         right: 1920,
         bottom: 1080,
     };
-    let mut times = Vec::new();
-    for (i, span) in starts.windows(2).enumerate() {
-        let now = std::time::Instant::now();
-        let frame_id = i as u32 + 1;
-        let data = &bytes[span[0]..span[1]];
+    for (offset, kind, update) in [
+        (0, "full", rect.clone()),
+        (
+            300,
+            "partial",
+            ExclusiveRectangle {
+                left: 320,
+                top: 180,
+                right: 1600,
+                bottom: 900,
+            },
+        ),
+    ] {
+        let mut times = Vec::new();
+        for (i, span) in starts.windows(2).enumerate() {
+            let now = std::time::Instant::now();
+            let frame_id = offset + i as u32 + 1;
+            let data = &bytes[span[0]..span[1]];
+            send(
+                &mut client,
+                GfxPdu::StartFrame(StartFramePdu {
+                    frame_id,
+                    timestamp: Timestamp {
+                        milliseconds: 0,
+                        seconds: 0,
+                        minutes: 0,
+                        hours: 0,
+                    },
+                }),
+            );
+            let bitmap_data = encode_vec(&Avc420BitmapStream {
+                rectangles: vec![update.clone()],
+                quant_qual_vals: vec![QuantQuality {
+                    quantization_parameter: 22,
+                    progressive: false,
+                    quality: 100,
+                }],
+                data,
+            })
+            .unwrap();
+            send(
+                &mut client,
+                GfxPdu::WireToSurface1(WireToSurface1Pdu {
+                    surface_id: 7,
+                    codec_id: Codec1Type::Avc420,
+                    pixel_format: PixelFormat::XRgb,
+                    destination_rectangle: rect.clone(),
+                    bitmap_data,
+                }),
+            );
+            send(&mut client, GfxPdu::EndFrame(EndFramePdu { frame_id }));
+            assert_eq!(client.dropped_updates(), 0);
+
+            assert!(client.drain_output().is_empty());
+            let (w, h, t) = take_ready().unwrap().expect("missing direct picture");
+            assert_eq!((w, h), (1920, 1080));
+            assert!(unsafe {
+                renderer.present_direct(hwnd, (1920, 1080), &t, "test".into(), |_| {
+                    windows_sys::Win32::Foundation::RECT {
+                        left: 0,
+                        top: 0,
+                        right: 1920,
+                        bottom: 1080,
+                    }
+                })
+            });
+            times.push(now.elapsed());
+        }
+        assert_eq!(cpu, crate::avc::CPU_FRAMES.get());
+        times.sort_unstable();
+        eprintln!(
+            "300 EGFX {kind} direct submissions p50 {:?}, p95 {:?}, over 16.67ms {}",
+            times[149],
+            times[284],
+            times.iter().filter(|t| t.as_micros() > 16667).count()
+        );
+    }
+    // Keep the same channel, hidden pane and presenter for both new desktops.
+    let small = idr(81, 90, 240);
+    for (frame_id, width, height, data) in [
+        (601, 128u16, 128u16, small.as_slice()),
+        (602, 1920, 1080, &bytes[starts[0]..starts[1]]),
+    ] {
+        send(
+            &mut client,
+            GfxPdu::DeleteSurface(DeleteSurfacePdu { surface_id: 7 }),
+        );
+        send(
+            &mut client,
+            GfxPdu::ResetGraphics(ResetGraphicsPdu {
+                width: width.into(),
+                height: height.into(),
+                monitors: vec![],
+            }),
+        );
+        assert_eq!(client.take_output_reset(), Some((width, height)));
+        send(
+            &mut client,
+            GfxPdu::CreateSurface(CreateSurfacePdu {
+                surface_id: 7,
+                width,
+                height,
+                pixel_format: PixelFormat::XRgb,
+            }),
+        );
+        send(
+            &mut client,
+            GfxPdu::MapSurfaceToOutput(MapSurfaceToOutputPdu {
+                surface_id: 7,
+                output_origin_x: 0,
+                output_origin_y: 0,
+            }),
+        );
+        assert!(take_reset());
+        assert!(take_ready().unwrap().is_none());
+        let rect = ExclusiveRectangle {
+            left: 0,
+            top: 0,
+            right: width,
+            bottom: height,
+        };
         send(
             &mut client,
             GfxPdu::StartFrame(StartFramePdu {
@@ -479,10 +642,11 @@ fn direct_desktop() {
         assert_eq!(client.dropped_updates(), 0);
 
         assert!(client.drain_output().is_empty());
-        let (w, h, t) = take_ready().unwrap().expect("missing direct picture");
-        assert_eq!((w, h), (1920, 1080));
+
+        let (w, h, t) = take_ready().unwrap().unwrap();
+        assert_eq!((w, h), (width, height));
         assert!(unsafe {
-            renderer.present_direct(hwnd, (1920, 1080), &t, "test".into(), |_| {
+            renderer.present_direct(hwnd, (1920, 1080), &t, format!("{width}x{height}"), |_| {
                 windows_sys::Win32::Foundation::RECT {
                     left: 0,
                     top: 0,
@@ -491,28 +655,12 @@ fn direct_desktop() {
                 }
             })
         });
-        times.push(now.elapsed());
     }
     assert_eq!(cpu, crate::avc::CPU_FRAMES.get());
-    times.sort_unstable();
-    eprintln!(
-        "300 EGFX direct submissions p50 {:?}, p95 {:?}, over 16.67ms {}",
-        times[149],
-        times[284],
-        times.iter().filter(|t| t.as_micros() > 16667).count()
-    );
     drop(renderer);
     unsafe {
         DestroyWindow(hwnd);
     }
-    let reset = GfxPdu::ResetGraphics(ResetGraphicsPdu {
-        width: 128,
-        height: 128,
-        monitors: vec![],
-    });
-    let wire = ironrdp_graphics::zgfx::wrap_uncompressed(&encode_vec(&reset).unwrap());
-    assert!(client.process(1, &wire).is_err());
-    assert!(!matches!(take_ready(), Ok(Some(_))));
 }
 
 #[cfg(test)]
@@ -568,7 +716,7 @@ fn setup_full(client: &mut GraphicsPipelineClient) {
 }
 
 #[test]
-fn full_coverage_required_after_direct_commit() {
+fn partial_regions_allowed_after_direct_commit() {
     use ironrdp_dvc::DvcProcessor;
     use ironrdp_egfx::pdu::*;
     use ironrdp_pdu::{encode_vec, geometry::ExclusiveRectangle};
@@ -577,7 +725,15 @@ fn full_coverage_required_after_direct_commit() {
         fn direct_enabled(&self) -> bool {
             true
         }
-        fn on_direct_avc420(&mut self, _id: u16, _data: &[u8], _w: u32, _h: u32) -> bool {
+        fn on_direct_avc420(
+            &mut self,
+            _id: u16,
+            _data: &[u8],
+            _w: u32,
+            _h: u32,
+            _dest: &ExclusiveRectangle,
+            _regions: &[ExclusiveRectangle],
+        ) -> bool {
             true
         }
     }
@@ -626,10 +782,6 @@ fn full_coverage_required_after_direct_commit() {
             bitmap_data: encode_vec(&stream).unwrap(),
         });
         let wire = ironrdp_graphics::zgfx::wrap_uncompressed(&encode_vec(&pdu).unwrap());
-        if frame_id == 2 {
-            assert!(client.process(1, &wire).is_err());
-            break;
-        }
         client.process(1, &wire).unwrap();
         send(&mut client, GfxPdu::EndFrame(EndFramePdu { frame_id }));
         assert!(client.drain_output().is_empty());

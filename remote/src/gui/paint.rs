@@ -571,7 +571,9 @@ pub unsafe fn item(h: HWND, d: &DRAWITEMSTRUCT) {
             let dpi = GetDpiForWindow(h).max(1) as i32;
             let advanced = desc.split(" | ").nth(5) == Some("Advanced");
             let key = format!(
-                "{dpi}/{focused}/{desc}/{:?}",
+                "{dpi}/{focused}/{desc}/{}x{}/{:?}",
+                frame.0,
+                frame.1,
                 advanced.then_some((
                     s.sample.udp_gfx_bytes > 0,
                     s.sample.avc_frames > 0,

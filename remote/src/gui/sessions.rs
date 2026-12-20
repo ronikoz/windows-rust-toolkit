@@ -118,6 +118,9 @@ impl Session {
         for scan in std::mem::take(&mut self.keys) {
             self.send(Input::Key { scan, down: false });
         }
+        self.release_mouse();
+    }
+    fn release_mouse(&mut self) {
         let (x, y, b) = self.mouse;
         if b != 0 {
             self.send(Input::Pointer { x, y, buttons: 0 });
@@ -139,6 +142,12 @@ impl Session {
                     break;
                 }
                 Ok(Output::Connected) => self.ready = true,
+                Ok(Output::Resizing) => {
+                    self.release_mouse();
+                    self.texture = None;
+                    self.frame = None;
+                    self.gpu.release();
+                }
                 Ok(Output::Terminal(bytes)) => {
                     if let Some(t) = &mut self.terminal {
                         t.process(&bytes)
@@ -157,9 +166,7 @@ impl Session {
                         self.frame = Some((width, height, Vec::new()));
                     } else {
                         if self.texture.is_some() {
-                            return Err(
-                                "Direct GPU requires full frames. Reconnect with Auto GPU.",
-                            );
+                            return Err("Incompatible bitmap update. Reconnect with Auto GPU.");
                         }
                         region.apply(&mut self.frame, width, height, bgra)?;
                     }
@@ -190,7 +197,14 @@ impl App {
                 session.gpu.release();
             }
             let ready = session.ready;
+            let dragging = session.mouse.2 != 0;
             let result = session.poll();
+            if dragging && session.mouse.2 == 0 && self.selected == Some(*i) {
+                let pane = GetDlgItem(h, CANVAS);
+                if !pane.is_null() && GetCapture() == pane {
+                    ReleaseCapture();
+                }
+            }
             if let Err(reason) = result {
                 ended.insert(*i, reason);
                 put(
@@ -600,11 +614,10 @@ mod tests {
         inbox.cancelled.store(true, Ordering::Release);
         assert!(matches!(inbox.try_recv(), Err(TryRecvError::Disconnected)));
     }
-    #[test]
-    fn malformed_frame_stops_before_paint() {
+    fn fixture() -> (Session, SyncSender<Output>) {
         let (tx, _) = mpsc::sync_channel(1);
         let (out, rx) = mpsc::sync_channel(1);
-        let mut s = Session {
+        let s = Session {
             cancelled: Arc::default(),
             tx,
             rx,
@@ -620,6 +633,43 @@ mod tests {
             broken: false,
             review: None,
         };
+        (s, out)
+    }
+    #[test]
+    fn resize_invalidates_pixels_without_ending_session() {
+        let (mut s, out) = fixture();
+        s.ready = true;
+        let (send, events) = mpsc::sync_channel(1);
+        s.tx = send;
+        s.mouse = (3, 2, 1);
+        s.frame = Some((4, 4, vec![255; 64]));
+        out.send(Output::Resizing).unwrap();
+        assert!(s.poll().unwrap());
+        assert!(s.ready && s.frame.is_none());
+        assert_eq!(s.mouse.2, 0);
+        assert!(matches!(
+            events.try_recv(),
+            Ok(Input::Pointer {
+                x: 3,
+                y: 2,
+                buttons: 0
+            })
+        ));
+        out.send(Output::Screen {
+            width: 6,
+            height: 4,
+            bgra: vec![18; 96],
+            texture: None,
+            region: frame::Region::full(6, 4),
+            sample: Default::default(),
+        })
+        .unwrap();
+        assert!(s.poll().unwrap());
+        assert_eq!(s.frame.as_ref().unwrap().0, 6);
+    }
+    #[test]
+    fn malformed_frame_stops_before_paint() {
+        let (mut s, out) = fixture();
         out.send(Output::Screen {
             width: 4,
             height: 4,

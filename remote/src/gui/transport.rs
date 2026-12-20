@@ -25,6 +25,8 @@ pub enum Output {
     #[cfg(windows)]
     Review(Review),
     Connected,
+    #[cfg(windows)]
+    Resizing,
     Screen {
         width: u16,
         height: u16,

@@ -121,7 +121,7 @@ impl Options {
 
     pub fn hint(self) -> &'static str {
         if self.direct() {
-            "Experimental Direct GPU · Full frames only · May disconnect"
+            "Experimental Direct GPU · Single desktop only · May disconnect"
         } else {
             "Display and transport   /   Click or press Space to cycle"
         }
@@ -531,6 +531,21 @@ mod tests {
         assert_eq!(a.tier, 1);
         a.observe(6000, 20000, false);
         assert_eq!(a.tier, 2);
+    }
+    #[test]
+    fn direct_resize_tracks_acknowledgement() {
+        let mut a = Adaptive::new(Options {
+            acceleration: Acceleration::Direct,
+            ..Options::default()
+        });
+        a.tier = 0;
+        a.last_resize -= Duration::from_secs(16);
+        assert_eq!(a.resize((1920, 1080), true), Some((1280, 720)));
+        assert_eq!(a.resize((1280, 720), true), None);
+        assert!(a.pending.is_none() && !a.disabled);
+        a.tier = 2;
+        a.last_resize -= Duration::from_secs(16);
+        assert_eq!(a.resize((1280, 720), true), Some((1920, 1080)));
     }
     #[test]
     fn resize_requires_support_and_acknowledgement() {

@@ -31,6 +31,19 @@ class Integrity(unittest.TestCase):
             self.generate()
         self.assertEqual(manifest.read_bytes(), b"local change")
 
+    def test_side_by_side_and_patch_integrity(self):
+        old = self.root / "ironrdp-egfx-0.6.0"
+        old.mkdir()
+        marker = old / "existing"
+        marker.write_bytes(b"prior version")
+        self.generate()
+        self.assertEqual(marker.read_bytes(), b"prior version")
+        direct = self.root / "ironrdp-egfx-0.6.0-a12/src/client/direct.rs"
+        direct.write_bytes(b"changed")
+        with self.assertRaises(ValueError):
+            self.generate()
+        self.assertEqual(direct.read_bytes(), b"changed")
+
     def test_corrupt_archive_does_not_publish_other_package(self):
         (self.root / "async-dnssd-0.5.1.crate").write_bytes(b"invalid")
         with self.assertRaises(ValueError):

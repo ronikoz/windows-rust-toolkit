@@ -803,6 +803,8 @@ fn render(
     #[cfg(windows)]
     let mut pending_texture = None;
     #[cfg(windows)]
+    let mut resizing = false;
+    #[cfg(windows)]
     let mut baseline = false;
     #[cfg(windows)]
     let mut gfx = false;
@@ -821,9 +823,7 @@ fn render(
         }
         #[cfg(windows)]
         if let Some((w, h)) = stage.take_graphics_output_reset() {
-            if pending_texture.is_some() {
-                return Err("Direct GPU reset. Reconnect with Auto GPU.");
-            }
+            pending_texture = None;
             // The compositor already replaced the image. Reallocating here would
             // erase pixels delivered together with ResetGraphics.
             if w == 0
@@ -845,10 +845,18 @@ fn render(
             });
         }
         #[cfg(windows)]
+        if crate::egfx::take_reset() {
+            // Never retry an old texture after reset, even on a full UI queue.
+            pending_texture = None;
+            dirty = None;
+            resizing = true;
+        }
+        #[cfg(windows)]
         if let Some((w, h, texture)) = crate::egfx::take_ready()? {
             if (width, height) != (w, h) {
                 return Err("Direct GPU size changed. Reconnect with Auto GPU.");
             }
+            resizing = false;
             pending_texture = Some(texture);
             dirty = Some(ironrdp_pdu::geometry::InclusiveRectangle {
                 left: 0,
@@ -856,6 +864,17 @@ fn render(
                 right: w - 1,
                 bottom: h - 1,
             });
+        }
+        #[cfg(windows)]
+        if resizing {
+            match tx.try_send(Output::Resizing) {
+                Ok(()) => {
+                    resizing = false;
+                    crate::motion::notify();
+                }
+                Err(TrySendError::Full(_)) => {}
+                Err(TrySendError::Disconnected(_)) => return Ok(()),
+            }
         }
         // Bound input work per PDU so continuous mouse motion cannot starve paint.
         let mut batch = Vec::new();
@@ -907,7 +926,7 @@ fn render(
         if let Some((w, h)) = adaptive.poll(
             &framed.get_inner_mut().0.sock.tcp,
             (width, height),
-            !quality.direct() && stage.display_control_capabilities().is_some(),
+            stage.display_control_capabilities().is_some(),
         ) {
             let packet = if let Some(side) = &mut hybrid {
                 match stage.prepare_resize(w.into(), h.into(), Some(100), None) {
@@ -1049,7 +1068,9 @@ fn render(
             framed.get_inner_mut().0.sock.deadline = None;
             #[cfg(windows)]
             if crate::egfx::active() {
-                return Err("Direct GPU reactivation. Reconnect with Auto GPU.");
+                pending_texture = None;
+                resizing = true;
+                let _ = crate::egfx::take_ready()?;
             }
             screen.resize(width, height)?;
             dirty = None;

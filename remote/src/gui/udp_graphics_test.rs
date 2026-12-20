@@ -148,65 +148,8 @@ fn encrypted(direct: bool) {
     );
     let before = crate::avc::decoded_frames();
     let mut sent = 0u64;
-    let rect = ExclusiveRectangle {
-        left: 0,
-        top: 0,
-        right: 128,
-        bottom: 128,
-    };
-    let mut pdus = vec![
-        GfxPdu::CapabilitiesConfirm(CapabilitiesConfirmPdu::from_typed(&selected)),
-        GfxPdu::ResetGraphics(ResetGraphicsPdu {
-            width: size.into(),
-            height: size.into(),
-            monitors: vec![],
-        }),
-        GfxPdu::CreateSurface(CreateSurfacePdu {
-            surface_id: 7,
-            width: 128,
-            height: 128,
-            pixel_format: PixelFormat::XRgb,
-        }),
-        GfxPdu::MapSurfaceToOutput(MapSurfaceToOutputPdu {
-            surface_id: 7,
-            output_origin_x: if direct { 0 } else { 16 },
-            output_origin_y: if direct { 0 } else { 8 },
-        }),
-    ];
-    for (frame_id, data, channel) in [
-        (1, crate::egfx::idr(81, 90, 240), 2),
-        (2, crate::egfx::idr(41, 240, 110), 0),
-    ] {
-        let bitmap_data = encode_vec(&Avc420BitmapStream {
-            rectangles: vec![rect.clone()],
-            quant_qual_vals: vec![QuantQuality {
-                quantization_parameter: 22,
-                progressive: false,
-                quality: 100,
-            }],
-            data: &data,
-        })
-        .unwrap();
-        pdus.extend([
-            GfxPdu::StartFrame(StartFramePdu {
-                frame_id,
-                timestamp: Timestamp {
-                    milliseconds: 0,
-                    seconds: 0,
-                    minutes: 0,
-                    hours: 0,
-                },
-            }),
-            GfxPdu::WireToSurface1(WireToSurface1Pdu {
-                surface_id: 7,
-                codec_id: Codec1Type::Avc420,
-                pixel_format: PixelFormat::XRgb,
-                destination_rectangle: rect.clone(),
-                bitmap_data,
-            }),
-            GfxPdu::EndFrame(EndFramePdu { frame_id }),
-        ]);
-        for pdu in pdus.drain(..) {
+    let mut deliver = |stage: &mut ActiveStage, image: &mut DecodedImage, pdus: Vec<GfxPdu>| {
+        for pdu in pdus {
             let packet = ironrdp_graphics::zgfx::wrap_uncompressed(&encode_vec(&pdu).unwrap());
             sent += packet.len() as u64;
             let wire = encode_vec(&DrdynvcServerPdu::Data(DrdynvcDataPdu::Data(DataPdu::new(
@@ -223,32 +166,161 @@ fn encrypted(direct: bool) {
         let deadline = std::time::Instant::now() + Duration::from_secs(5);
         while side.graphics_bytes() < sent {
             assert!(std::time::Instant::now() < deadline, "UDP graphics timeout");
-            side.poll(&mut stage, &mut image).unwrap();
+            let outputs = side.poll(stage, image).unwrap();
+            if direct && crate::egfx::active() {
+                assert!(
+                    !outputs
+                        .iter()
+                        .any(|out| matches!(out, ActiveStageOutput::GraphicsUpdate(_))),
+                    "mixed CPU graphics update during direct presentation at {} bytes",
+                    side.graphics_bytes()
+                );
+            }
             std::thread::sleep(Duration::from_millis(1));
         }
         assert_eq!(sent, side.graphics_bytes());
+        assert!(stage.reliable_udp_dvc_tunnel_in_use());
+    };
+    deliver(
+        &mut stage,
+        &mut image,
+        vec![
+            GfxPdu::CapabilitiesConfirm(CapabilitiesConfirmPdu::from_typed(&selected)),
+            reset(size, size),
+        ],
+    );
+    let frames: u32 = if direct { 6 } else { 2 };
+    let mut surface_id = 7;
+    let (mut width, mut height) = (128, 128);
+    let mut expected = vec![RED; 128 * 128];
+    for frame_id in 1..=frames {
+        if frame_id == 4 {
+            // Frame 3 was deliberately left unread. Reset must invalidate it
+            // before any new frame can overwrite the stale ready slot.
+            (width, height) = (160, 144);
+            deliver(&mut stage, &mut image, vec![reset(width, height)]);
+            assert!(
+                crate::egfx::take_ready().unwrap().is_none(),
+                "pre-reset texture survived reset"
+            );
+            deliver(
+                &mut stage,
+                &mut image,
+                vec![GfxPdu::DeleteSurface(DeleteSurfacePdu { surface_id })],
+            );
+            surface_id = 8;
+            expected = vec![RED; usize::from(width) * usize::from(height)];
+        }
+        if matches!(frame_id, 1 | 4) {
+            deliver(
+                &mut stage,
+                &mut image,
+                vec![
+                    GfxPdu::CreateSurface(CreateSurfacePdu {
+                        surface_id,
+                        width,
+                        height,
+                        pixel_format: PixelFormat::XRgb,
+                    }),
+                    GfxPdu::MapSurfaceToOutput(MapSurfaceToOutputPdu {
+                        surface_id,
+                        output_origin_x: if direct { 0 } else { 16 },
+                        output_origin_y: if direct { 0 } else { 8 },
+                    }),
+                ],
+            );
+        }
+        let full = rect(0, 0, width, height);
+        let dest = match frame_id {
+            2 if direct => rect(32, 16, 96, 80),
+            5 => rect(112, 96, 160, 144),
+            6 => rect(16, 8, 144, 136),
+            _ => full.clone(),
+        };
+        let color = if matches!(frame_id, 2 | 5) { BLUE } else { RED };
+        let (data, rectangles) = if frame_id == 6 {
+            // Empty region list copies from (0,0) of a destination-sized IDR.
+            (crate::egfx::idr(81, 90, 240), vec![])
+        } else if direct {
+            // Nonempty regions use absolute coordinates in BOTH textures.
+            // Uniform chroma avoids sampling a color boundary at the dirty edge.
+            (surface_idr(width, height, color), vec![dest.clone()])
+        } else {
+            let [y, cb, cr] = color;
+            (crate::egfx::idr(y, cb, cr), vec![full])
+        };
+        let bitmap_data = encode_vec(&Avc420BitmapStream {
+            quant_qual_vals: rectangles
+                .iter()
+                .map(|_| QuantQuality {
+                    quantization_parameter: 22,
+                    progressive: false,
+                    quality: 100,
+                })
+                .collect(),
+            rectangles,
+            data: &data,
+        })
+        .unwrap();
+        let wire = GfxPdu::WireToSurface1(WireToSurface1Pdu {
+            surface_id,
+            codec_id: Codec1Type::Avc420,
+            pixel_format: PixelFormat::XRgb,
+            destination_rectangle: dest.clone(),
+            bitmap_data,
+        });
+        deliver(
+            &mut stage,
+            &mut image,
+            vec![
+                GfxPdu::StartFrame(StartFramePdu {
+                    frame_id,
+                    timestamp: Timestamp {
+                        milliseconds: 0,
+                        seconds: 0,
+                        minutes: 0,
+                        hours: 0,
+                    },
+                }),
+                wire,
+                GfxPdu::EndFrame(EndFramePdu { frame_id }),
+            ],
+        );
         assert_eq!(crate::avc::decoded_frames() - before, u64::from(frame_id));
         if direct {
             assert_eq!(crate::avc::CPU_FRAMES.get(), cpu_before);
-            let (w, h, texture) = crate::egfx::take_ready()
-                .unwrap()
-                .expect("missing direct texture");
-            assert_eq!((w, h), (128, 128));
             assert!(image
                 .data()
                 .as_chunks::<4>()
                 .0
                 .iter()
                 .all(|p| p[..3] == [0; 3]));
-            // Only this test reads the resulting texture to verify RGB.
-            let rgba = crate::resident::readback(&texture, 128, 128).unwrap();
-            assert!(rgba
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .all(|p| p[2 - channel] > 245 && p[channel] < 10 && p[1] < 10));
+            if frame_id == 3 {
+                continue;
+            }
+            let (w, h, texture) = crate::egfx::take_ready()
+                .unwrap()
+                .expect("missing direct texture");
+            assert_eq!((w, h), (width, height));
+            for y in dest.top..dest.bottom {
+                for x in dest.left..dest.right {
+                    expected[usize::from(y * width + x)] = color;
+                }
+            }
+            let rgba = crate::resident::readback(&texture, w.into(), h.into()).unwrap();
+            assert_eq!(rgba.len(), expected.len() * 4);
+            for (i, (pixel, &target)) in rgba.as_chunks::<4>().0.iter().zip(&expected).enumerate() {
+                let channel = if target == RED { 0 } else { 2 };
+                assert!(
+                    pixel[channel] > 245 && pixel[2 - channel] < 10 && pixel[1] < 10,
+                    "frame {frame_id} at ({}, {}) expected YCbCr {target:?}, got RGBA {pixel:?}",
+                    i % usize::from(w),
+                    i / usize::from(w)
+                );
+            }
             continue;
         }
+        let channel = if color == RED { 2 } else { 0 };
         for y in 8..136 {
             for x in 16..144 {
                 let offset = (y * 160 + x) * 4;
@@ -260,8 +332,44 @@ fn encrypted(direct: bool) {
             }
         }
     }
-    assert_eq!(crate::avc::decoded_frames() - before, 2);
-    eprintln!(
-        "verified {sent} graphics payload bytes over encrypted UDP, two hardware decoded frames"
-    );
+    assert_eq!(crate::avc::decoded_frames() - before, u64::from(frames));
+    eprintln!("verified {sent} graphics payload bytes over encrypted UDP, {frames} hardware decoded frames");
+}
+
+const RED: [u8; 3] = [81, 90, 240];
+const BLUE: [u8; 3] = [41, 240, 110];
+
+fn rect(left: u16, top: u16, right: u16, bottom: u16) -> ExclusiveRectangle {
+    ExclusiveRectangle {
+        left,
+        top,
+        right,
+        bottom,
+    }
+}
+
+fn reset(width: u16, height: u16) -> GfxPdu {
+    GfxPdu::ResetGraphics(ResetGraphicsPdu {
+        width: width.into(),
+        height: height.into(),
+        monitors: vec![],
+    })
+}
+
+// Baseline Annex B I_PCM. The two SPS dimensions use equal-length Exp-Golomb
+// codes for 8x8 and 10x9 macroblock grids. Keep PPS and slice headers unchanged.
+fn surface_idr(width: u16, height: u16, [y, cb, cr]: [u8; 3]) -> Vec<u8> {
+    let mut bytes = crate::egfx::idr(y, cb, cr);
+    if (width, height) == (128, 128) {
+        return bytes;
+    }
+    assert_eq!((width, height), (160, 144));
+    assert_eq!(&bytes[9..11], &[0x10, 0x23]);
+    bytes[9..11].copy_from_slice(&[0x14, 0x27]);
+    assert_eq!(bytes.pop(), Some(128)); // rbsp_trailing_bits
+                                        // Repeat 26 complete I_PCM macroblocks, including each mb_type and padding.
+    let block_bytes = 2 + 256 + 64 + 64;
+    bytes.extend_from_within(bytes.len() - 26 * block_bytes..);
+    bytes.push(128);
+    bytes
 }

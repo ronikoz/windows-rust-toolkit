@@ -15,16 +15,39 @@ impl State {
     }
 }
 
-pub(super) fn supported(pdu: &GfxPdu, frame: Option<u32>) -> bool {
-    match pdu {
-        GfxPdu::StartFrame(_) => frame.is_none(),
-        GfxPdu::EndFrame(end) => frame == Some(end.frame_id),
-        GfxPdu::WireToSurface1(wire) => wire.codec_id == Codec1Type::Avc420,
-        _ => false,
-    }
-}
-
 impl GraphicsPipelineClient {
+    // State-changing PDUs may only cross a completed frame boundary.
+    pub(super) fn direct_supported(&self, pdu: &GfxPdu) -> bool {
+        let idle = self.current_frame_id.is_none();
+        match pdu {
+            GfxPdu::StartFrame(_) => idle,
+            GfxPdu::EndFrame(end) => self.current_frame_id == Some(end.frame_id),
+            GfxPdu::WireToSurface1(wire) => !idle && wire.codec_id == Codec1Type::Avc420,
+            GfxPdu::ResetGraphics(_) => idle, // handle_reset_graphics validates the new size
+            GfxPdu::DeleteSurface(delete) => idle && self.surfaces.contains_key(&delete.surface_id),
+            GfxPdu::CreateSurface(create) => {
+                idle && (self.surfaces.is_empty() || self.surfaces.contains_key(&create.surface_id))
+                    && self.direct.output == Some((create.width, create.height))
+            }
+            GfxPdu::MapSurfaceToOutput(map) => {
+                idle && map.output_origin_x == 0
+                    && map.output_origin_y == 0
+                    && self
+                        .surfaces
+                        .get(&map.surface_id)
+                        .is_some_and(|s| self.direct.output == Some((s.width, s.height)))
+            }
+            _ => false,
+        }
+    }
+
+    pub(super) fn reset_direct_output(&mut self) {
+        if self.direct.active {
+            self.compositor.discard_direct_frame();
+            self.handler.on_direct_reset();
+        }
+    }
+
     pub(super) fn try_direct_avc420(
         &mut self,
         id: u16,
@@ -45,14 +68,23 @@ impl GraphicsPipelineClient {
             || !self.compositor.has_surface(id)
             || self.direct.desktop != Some(id)
             || self.direct.output != Some((w, h))
-            || (dest.left, dest.top, dest.right, dest.bottom) != (0, 0, w, h)
+            || !valid_update(dest, &stream.rectangles, w, h, self.direct.active)
             || stream.data.is_empty()
-            || !covers_output(&stream.rectangles, w, h)
-            || !self
-                .handler
-                .on_direct_avc420(id, stream.data, u32::from(w), u32::from(h))
+            || !self.handler.on_direct_avc420(
+                id,
+                stream.data,
+                u32::from(w),
+                u32::from(h),
+                dest,
+                &stream.rectangles,
+            )
         {
             return false;
+        }
+        // A shared decoder still owns this surface's reference pictures. Let
+        // end_h264_stream reset it on deletion/recreation, never on ResetGraphics.
+        if self.h264_decoder_factory.is_some() && !self.surface_h264_decoders.contains_key(&id) {
+            self.h264_decoder_surface.get_or_insert(id);
         }
         self.direct.active = true;
         self.compositor.discard_direct_frame();
@@ -60,17 +92,44 @@ impl GraphicsPipelineClient {
     }
 }
 
-// A bounding box or summed area can conceal gaps. Sweep horizontal bands,
-// merging overlapping spans. Bound the quadratic work on untrusted metadata.
-fn covers_output(rects: &[ExclusiveRectangle], w: u16, h: u16) -> bool {
-    if rects.is_empty()
-        || rects.len() > 1024
-        || rects
-            .iter()
-            .any(|r| r.left >= r.right || r.top >= r.bottom || r.right > w || r.bottom > h)
+fn valid_update(
+    dest: &ExclusiveRectangle,
+    rects: &[ExclusiveRectangle],
+    w: u16,
+    h: u16,
+    active: bool,
+) -> bool {
+    if dest.left >= dest.right || dest.top >= dest.bottom || dest.right > w || dest.bottom > h {
+        return false;
+    }
+    let full = (dest.left, dest.top, dest.right, dest.bottom) == (0, 0, w, h);
+    if !active && !full {
+        return false;
+    }
+    // No region metadata means a single origin-to-destination copy.
+    if rects.is_empty() {
+        return true;
+    }
+    // Coordinates are absolute in the surface and source, even for a
+    // nonzero destination. Never translate or silently clip malformed spans.
+    if rects.len() > 1024
+        || rects.iter().any(|r| {
+            r.left >= r.right
+                || r.top >= r.bottom
+                || r.left < dest.left
+                || r.top < dest.top
+                || r.right > dest.right
+                || r.bottom > dest.bottom
+        })
     {
         return false;
     }
+    active || covers_output(rects, w, h)
+}
+
+// A bounding box or summed area can conceal gaps. Sweep horizontal bands,
+// merging overlapping spans. Bound the quadratic work on untrusted metadata.
+fn covers_output(rects: &[ExclusiveRectangle], w: u16, h: u16) -> bool {
     if rects.len() == 1 {
         let r = &rects[0];
         return (r.left, r.top, r.right, r.bottom) == (0, 0, w, h);

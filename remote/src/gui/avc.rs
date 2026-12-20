@@ -99,13 +99,10 @@ impl Decoder {
                                     None => engine.frame(&bytes).map(Picture::Cpu),
                                     Some((width, height)) => engine.picture(&bytes).and_then(
                                         |(_sample, surface, w, h)| {
-                                            // Decoder padding may extend right or bottom by one macroblock.
-                                            if !(width..width + 16).contains(&(w as u32))
-                                                || !(height..height + 16).contains(&(h as u32))
-                                            {
-                                                return Err(E_FAIL.into());
-                                            }
-                                            crate::resident::convert(&surface, width, height)
+                                            // NV12 uses even dimensions. A destination-only patch
+                                            // can be an odd crop of a larger encoded picture.
+                                            let (cw, ch) = conversion_size(width, height, w, h)?;
+                                            crate::resident::convert(&surface, cw, ch)
                                                 .map(Picture::Gpu)
                                         },
                                     ),
@@ -513,6 +510,28 @@ impl Engine {
         planar.ContiguousCopyTo(&mut nv)?;
         rgba(&nv, w, h)
     }
+}
+fn conversion_size(
+    width: u32,
+    height: u32,
+    decoded_w: usize,
+    decoded_h: usize,
+) -> Result<(u32, u32)> {
+    if width == 0 || height == 0 || width > 4096 || height > 4096 {
+        return Err(E_FAIL.into());
+    }
+    let w = width.next_multiple_of(2);
+    let h = height.next_multiple_of(2);
+    if w as usize > decoded_w || h as usize > decoded_h {
+        return Err(E_FAIL.into());
+    }
+    Ok((w, h))
+}
+#[test]
+fn odd_patch_uses_even_nv12_crop_and_rejects_short_source() {
+    assert_eq!(conversion_size(63, 55, 128, 128).unwrap(), (64, 56));
+    assert!(conversion_size(63, 55, 62, 56).is_err());
+    assert!(conversion_size(u32::MAX, 2, 32, 32).is_err());
 }
 fn dimensions(size: u64) -> Result<(usize, usize)> {
     let w = (size >> 32) as usize;

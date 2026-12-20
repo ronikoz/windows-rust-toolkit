@@ -12,6 +12,9 @@ const IMPORT: i32 = 136;
 #[path = "gui/avc.rs"]
 mod avc;
 #[cfg(feature = "embedded")]
+#[path = "gui/compose.rs"]
+mod compose;
+#[cfg(feature = "embedded")]
 #[path = "gui/egfx.rs"]
 mod egfx;
 #[cfg(feature = "embedded")]

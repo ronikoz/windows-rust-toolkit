@@ -222,6 +222,8 @@ def check_bounds(click, profile, login):
     assert ui.GetWindowRect(h, c.byref(window))
     assert window.bottom - window.top <= round(620 * dpi / 96) + 1
     if login:
+        assert bounds(163).bottom <= bounds(168).top
+        assert bounds(168).bottom <= min(bounds(i).top for i in (169, 170, 171))
         for left, right in ((169, 170), (170, 171), (177, 178)):
             assert bounds(left).right <= bounds(right).left, (left, right)
         assert max(bounds(i).bottom for i in (169, 170, 171)) <= min(
@@ -377,9 +379,11 @@ def rdp_login(click, field, tree, drag):
                 assert label.startswith(prefix) and label.endswith(" " + value), (i, label, value)
             else:
                 assert label == value, (i, label, value)
+        assert shown(click, 168), "Hidden display hint"
         hint = field(168)
         if expected[177] == "Direct GPU":
-            assert "Full frames only" in hint and "May disconnect" in hint, hint
+            assert "Experimental Direct GPU" in hint and "Single desktop only" in hint, hint
+            assert "May disconnect" in hint and "Full frames only" not in hint, hint
         else:
             assert "May disconnect" not in hint, hint
 
@@ -389,6 +393,15 @@ def rdp_login(click, field, tree, drag):
         for value in (*labels[1:], labels[0]):
             click(i)
             verify({**defaults, i: value})
+
+    # Auto size and fixed resolutions must retain Direct GPU and its warning.
+    click(177)
+    click(177)
+    for size in (*RDP_OPTIONS[169][1:], "Auto size"):
+        click(169)
+        verify({**defaults, 169: size, 177: "Direct GPU"})
+    click(177)
+    verify(defaults)
 
     # Lower color depth disables GPU. Enabling it again selects 32 bit.
     click(170)
@@ -410,7 +423,7 @@ def rdp_login(click, field, tree, drag):
     click(135)
     verify(defaults)
     click(106)
-    print("RDP display, acceleration, transport, color compatibility and cancel/reset passed")
+    print("RDP size cycling with Direct GPU, transport, color compatibility and cancel/reset passed")
 
 
 def check_login_accessibility(click):
