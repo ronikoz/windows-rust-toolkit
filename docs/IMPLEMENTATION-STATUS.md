@@ -1,8 +1,8 @@
 # Implementation status
 
-[Windows Alpha 14 results and test guide](REMOTE-ALPHA14.md) · [Alpha 13 baseline](REMOTE-ALPHA13.md)
+[Windows Alpha 15 results and test guide](REMOTE-ALPHA15.md) · [Alpha 14 baseline](REMOTE-ALPHA14.md)
 
-**Try Direct GPU with Auto size.** Open an RDP profile and click **Acceleration** until it says **Direct GPU**. Choose **Auto size**, **32 bit** and **Transport · Auto**. Check **Advanced** for the active renderer. Alpha 14 can rebuild the video decoder and GPU display after a temporary failure while keeping the RDP connection open. If the pane goes blank, pause typing until the desktop returns. If it stays blank, reconnect with **Classic**.
+**Try Direct GPU with Auto size.** Open an RDP profile and click **Acceleration** until it says **Direct GPU**. Choose **Auto size**, **32 bit** and **Transport · Auto**. Check **Advanced** for the active renderer. Alpha 15 can negotiate newer Windows graphics modes. The server chooses the codec. If the image freezes or goes blank, pause input and wait for a fresh desktop before continuing. If needed, reconnect with **Classic**.
 
 ## Remote Manager for Apple Silicon · Alpha 5
 

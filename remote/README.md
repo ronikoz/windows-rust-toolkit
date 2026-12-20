@@ -1,10 +1,10 @@
 # Remote Manager
 
-[Windows Alpha 14 results and test guide](../docs/REMOTE-ALPHA14.md) · [Alpha 13 baseline](../docs/REMOTE-ALPHA13.md)
+[Windows Alpha 15 results and test guide](../docs/REMOTE-ALPHA15.md) · [Alpha 14 baseline](../docs/REMOTE-ALPHA14.md)
 
-**Try Direct GPU with Auto size.** Open an RDP profile and click **Acceleration** until it says **Direct GPU**. Choose **Auto size**, **32 bit** and **Transport · Auto**. Check **Advanced** for the active renderer. Alpha 14 can rebuild the video decoder and GPU display after a temporary failure while keeping the RDP connection open. If the pane goes blank, pause typing until the desktop returns. If it stays blank, reconnect with **Classic**.
+**Try Direct GPU with Auto size.** Open an RDP profile and click **Acceleration** until it says **Direct GPU**. Choose **Auto size**, **32 bit** and **Transport · Auto**. Check **Advanced** for the active renderer. Alpha 15 can negotiate newer Windows graphics modes. The server chooses the codec. If the image freezes or goes blank, pause input and wait for a fresh desktop before continuing. If needed, reconnect with **Classic**.
 
-**Windows Alpha 14 · Mac Alpha 5 · Made by Ron Kozach** · [Windows x64](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-windows-v0.1.0-alpha.14/Remote-Manager-v0.1.0-alpha.14-windows-x64-unsigned.zip) · [Apple Silicon](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-mac-v0.1.0-alpha.5/Remote-Manager-v0.1.0-alpha.5-macos-arm64.zip) · [Mac SHA-256](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-mac-v0.1.0-alpha.5/SHA256SUMS.txt) · [Windows SHA-256](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-windows-v0.1.0-alpha.14/SHA256SUMS.txt)
+**Windows Alpha 15 · Mac Alpha 5 · Made by Ron Kozach** · [Windows x64](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-windows-v0.1.0-alpha.15/Remote-Manager-v0.1.0-alpha.15-windows-x64-unsigned.zip) · [Apple Silicon](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-mac-v0.1.0-alpha.5/Remote-Manager-v0.1.0-alpha.5-macos-arm64.zip) · [Mac SHA-256](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-mac-v0.1.0-alpha.5/SHA256SUMS.txt) · [Windows SHA-256](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-windows-v0.1.0-alpha.15/SHA256SUMS.txt)
 
 Use only in an authorized lab. Extract the unsigned Windows archive and run `remote-workspace.exe` as a standard user. On Mac follow the [AppKit guide](../docs/REMOTE-MANAGER-MACOS.md). Desktop login on a separate Windows Server and physical peripheral testing remain open.
 
@@ -99,7 +99,7 @@ Windows CI runs remote/lab/test-rdp-certificate.py with OpenSSL on PATH. The syn
 |---|---|
 | Classic | Default without environment overrides. Uses classic RDP bitmaps. |
 | Auto GPU | Requests 32-bit graphics. Uses hardware AVC420 and GPU color conversion when supported. Retains CPU composition for mixed updates. |
-| Direct GPU | Experimental single-desktop AVC420 mode. After the first full picture, partial updates preserve untouched pixels. Supported desktop resets and surface replacements keep the session open. Incompatible sessions can stay on the compatibility path. Supported drawing commands and recoverable color conversion failures switch to compatibility rendering. A complete eligible picture can restore Direct GPU. A temporary device or decoder failure can recover in place. Invalid data, persistent hardware failure or missing reference pictures can still interrupt display. |
+| Direct GPU | Experimental single-desktop mode. Supports planar YUV output for newer graphics negotiation. The direct texture path needs eligible AVC420 content. After the first full picture, partial updates preserve untouched pixels. Supported desktop resets and surface replacements keep the session open. Incompatible sessions can stay on the compatibility path. Supported drawing commands and recoverable color conversion failures switch to compatibility rendering. A complete eligible picture can restore Direct GPU. A temporary device or decoder failure can recover in place. Invalid data, persistent hardware failure or missing reference pictures can still interrupt display. |
 
 Transport **Auto** offers reliable UDP with the graphics channel. **TCP** disables the offer. **UDP** also allows negotiation with a resize-only channel. Initial login still uses TCP. The server decides whether to move channels. Selecting 16-bit or 24-bit color returns acceleration to Classic.
 
@@ -127,9 +127,9 @@ For optional local diagnostics, set **WRT_RDP_METRICS** to **1** in the same Pow
 2. Leave the tab open. The client tries to rebuild the video decoder and replace lost graphics resources. If the desktop was lost, it requests a redraw when the server supports it.
 3. Wait for a complete picture before resuming work. If the server never supplies one, check for unsaved remote work before reconnecting with **Classic**.
 
-Recovery is automatic. It uses a short in-memory history of compressed video, limited to 120 pictures or 8 MiB per decoder. No recording is written to disk. See the [hardware tests and limits](../docs/REMOTE-ALPHA14.md).
+Recovery is automatic. It uses a short in-memory history of compressed video, limited to 120 pictures or 8 MiB per decoder. No recording is written to disk. See the [hardware tests and limits](../docs/REMOTE-ALPHA15.md).
 
-## Adaptive display on Windows (Alpha 14)
+## Adaptive display on Windows (Alpha 15)
 
 Display and transport settings apply to this connection only.
 

@@ -1,35 +1,64 @@
 # Contributing to Windows Rust Toolkit
 
-## Help test the operator workspace
+Pick one problem you can reproduce. You can [test a release](#test-without-building), [report a bug](#report-a-bug-safely), [run a small Rust test](#run-your-first-rust-test) or [find the right app](#choose-the-right-project). For larger changes, [discuss the idea](https://github.com/ronikoz/windows-rust-toolkit/issues/new?template=idea.md) before investing in an implementation.
 
-Run `python scripts/test-workspace.py <extracted-folder> <new-log-path>` on Windows with assertions enabled. It uses a private desktop. Report the viewer, Windows build, display scale, keyboard sequence, expected result and actual result. Use synthetic examples. Keyboard, Narrator and high contrast reports are especially useful.
+## Test without building
 
-## Choose a contribution
+1. [Verify and extract the Windows viewer bundle](README.md#verify-and-open-a-download). Open Network Viewer as a standard user.
+2. Press **Ctrl+K**, type `unknown-command-xyz` and press **Enter**. No command should run. Press **Esc** to dismiss the palette.
+3. Reopen it, type `shortcuts` and press **Enter**. Check that you can read the keyboard guide. Try the same sequence with Narrator, high contrast or a narrow window.
 
-- **Test** one [illustrated walkthrough](docs/WALKTHROUGH.md) with keyboard navigation or high contrast. [Report a reproducible issue](https://github.com/ronikoz/windows-rust-toolkit/issues/new?template=bug.md) using fictional data.
-- **Improve a guide** by naming the exact button, the expected result and what to try if nothing appears. Use only synthetic screenshots.
-- **Propose a feature** by describing the operator’s question and a read-only Windows reference for the answer. [Discuss larger changes first](https://github.com/ronikoz/windows-rust-toolkit/issues/new?template=idea.md).
-- **Write code** in a fork on a short-lived branch. Keep the change focused on one workflow. Add a test that demonstrates the edge case and explain any new dependency. Open a pull request against main.
+If a [walkthrough](docs/WALKTHROUGH.md) is confusing, a small wording fix is welcome. Include the exact control name and what the reader should see next. Use synthetic screenshots only.
 
-## Find the relevant source
+**Optional automated check.** With the repository checked out and a 64-bit Python interpreter on Windows, run the following from the repository root. Select the extracted folder containing all five viewer executables. The [workspace test](scripts/test-workspace.py) opens a private desktop and needs Python assertions enabled. It reads local system data, so keep the report private.
 
-| App | Cargo manifest | Windows comparison |
+```powershell
+$bundle = Read-Host 'Extracted viewer folder'
+$report = Join-Path $env:TEMP "viewer-check-$(New-Guid).log"
+python .\scripts\test-workspace.py $bundle $report
+```
+
+Expect a pass line for each viewer. If a check stops, note the viewer and action. An empty results table can prevent the layout checks from starting.
+
+## Report a bug safely
+
+Search existing issues first. Use the [bug form](https://github.com/ronikoz/windows-rust-toolkit/issues/new?template=bug.md) for unexpected behavior. Give the app, release tag or commit, OS build, architecture, privilege level and exact steps. For display problems include scaling, input method and selected display settings.
+
+**Fictional example** — “Network Viewer, [tag], [Windows build], x64, standard user, 150% scaling. Press Ctrl+K, enter an unmatched command and press Esc. Expected the palette to close. It stayed open on both attempts.”
+
+- Recreate the problem with fictional data. Omit real hostnames, addresses, usernames, paths and customer identifiers. Never attach logs, EVTX files, exports, profiles, credentials, tokens or crash dumps to an issue or PR.
+- For a suspected vulnerability or data exposure, stop sharing the affected output. Follow the [security policy](SECURITY.md) and [report privately](https://github.com/ronikoz/windows-rust-toolkit/security/advisories/new). If private reporting is unavailable, ask for a private channel without disclosing details.
+
+## Run your first Rust test
+
+On Windows x64, install Git, Rust via rustup and the Visual Studio C++ build tools with the Windows SDK. Use PowerShell 7.5 or newer. Fork the repository, clone your fork and open PowerShell in the folder containing this file. The [toolchain file](rust-toolchain.toml) pins Rust, rustfmt, Clippy and the Windows MSVC target. The first run may download tools and dependencies.
+
+```powershell
+rustup show active-toolchain
+cargo test --locked --bin event-viewer-poc -- missing_and_zero --exact
+```
+
+Look for **one passed test**. Zero tests means the filter did not match. The [test in src/main.rs](src/main.rs) feeds synthetic XML to [the event parser](src/event.rs). It checks that a zero event level stays zero, a missing record ID stays absent and an escaped provider name decodes correctly. It needs no access to live logs.
+
+## Choose the right project
+
+Root Cargo commands cover Event Viewer. Each other app has its own manifest and lockfile. Run commands from the repository root.
+
+| Project | Manifest | Where to check behavior |
 |---|---|---|
-| Event Viewer | Cargo.toml | Get-WinEvent |
-| Firewall Viewer | firewall/Cargo.toml | Get-NetFirewallRule and associated filters |
-| Service Viewer | services/Cargo.toml | Win32_Service and Get-Service |
-| Network Viewer | network/Cargo.toml | Get-NetTCPConnection, Get-NetUDPEndpoint and numeric netstat |
-| Resource Viewer | resource/Cargo.toml | Compare PID and process start time over the same sampling interval |
-| Remote Manager on Windows | remote/embedded/Cargo.toml | [GUI and loopback tests](remote/README.md) |
-| Remote Manager on Mac | remote/macos/Cargo.toml | [AppKit and split SSH checks](docs/REMOTE-MANAGER-MACOS.md) |
+| Event Viewer | [Cargo.toml](Cargo.toml) | Compare stable record IDs and timestamps with `Get-WinEvent`. |
+| Network Viewer | [network/Cargo.toml](network/Cargo.toml) | Compare `Get-NetTCPConnection`, `Get-NetUDPEndpoint` and numeric `netstat` output. |
+| Service Viewer | [services/Cargo.toml](services/Cargo.toml) | Compare `Win32_Service` and `Get-Service`. |
+| Firewall Viewer | [firewall/Cargo.toml](firewall/Cargo.toml) | [Build and test](firewall/README.md#build-and-test) against local rules and associated filters. |
+| Resource Viewer | [resource/Cargo.toml](resource/Cargo.toml) | [Run the sampler](resource/README.md) and match PID, process start time and sampling interval. |
+| Windows Remote Manager | [remote/embedded/Cargo.toml](remote/embedded/Cargo.toml) | [Prepare dependencies before building](remote/README.md#build-and-test-the-embedded-client), then run isolated GUI and loopback tests. |
+| Mac Remote Manager | [remote/macos/Cargo.toml](remote/macos/Cargo.toml) | Follow the [native build and SSH checks](docs/REMOTE-MANAGER-MACOS.md#build-locally). Use your branch for changes under review. |
 
-Service and Network share src/snapshot_window.rs. Run both GUI suites after changing that file. Keep screenshots, traces and CLI output with real endpoints out of issues and commits.
+Keep viewer collection local, bounded and read-only. Preserve access denials and unavailable fields. Never request elevation automatically. Remote Manager accepts interactive input. Test with isolated fixtures and authorized lab systems, keeping certificate and SSH host-key checks enabled.
 
- See [the firewall build and test instructions](firewall/README.md) for its separate Cargo manifest. Keep collection local, bounded and read-only. Preserve Windows access denials and never request elevation automatically. Avoid new dependencies for work the current Windows bindings can perform.
+## Event Viewer checks
 
-## Reproduce your change
-
-For Event Viewer, use a Windows x64 development machine, stable Rust with the MSVC toolchain and PowerShell 7.5 or newer. Run from the repository root.
+Run the first four commands for a release build and its Rust checks. The remaining commands exercise the CLI and GUI against the local system. The example uses Cargo’s default target directory.
 
 ```powershell
 cargo fmt --all --check
@@ -48,7 +77,7 @@ Integration tests need the local Windows logs and an interactive desktop for GUI
 
 Run from the repository root on Windows x64. These tests use the default Cargo output folders. Pass -Exe if you use a custom target directory.
 
-~~~powershell
+```powershell
 foreach ($tool in 'network','services') {
     $manifest = "$tool/Cargo.toml"
     cargo fmt --manifest-path $manifest --check
@@ -60,12 +89,16 @@ foreach ($tool in 'network','services') {
 .\scripts\test-network-ui.ps1
 .\scripts\test-services.ps1
 .\scripts\test-service-ui.ps1
-~~~
+```
 
 For endpoint races, record aggregate differences across samples. Never hide a mismatch by deleting the failing assertion. See [Network Viewer validation](docs/NETWORK-VIEWER.md).
 
-## Submit a focused change
+## Open a pull request
 
-Include the problem, behavior before and after, test commands and limits. For Event Viewer collector changes, compare stable record IDs and timestamps with Get-WinEvent. For UI changes, check keyboard use, a narrow window, system colors and an empty query. Include synthetic test cases and sanitized images only.
+1. Create a short-lived branch in your fork from the latest `main`. Keep the change to one user-visible problem. Link the issue if there is one.
+2. Reproduce the problem before the fix. Add a regression test or explain why a manual check is more useful. For UI changes check keyboard navigation, a narrow window, system colors and an empty result.
+3. Run the relevant checks above. Changes to [src/snapshot_window.rs](src/snapshot_window.rs) affect both Network and Service Viewer, so run both GUI suites. For a documentation change, preview the Markdown and check links and commands.
+4. Review `git status --short`, `git diff` and `git diff --cached`. Exclude generated dependencies, unrelated formatting, local data and build artifacts. Commit the intended files and push the branch to your fork.
+5. Open a PR against upstream `main`. Fill in the [PR template](.github/pull_request_template.md) with before and after behavior, commands, results, OS and any skipped checks. Explain new permissions, dependencies and release risks. Update the relevant guide if behavior changed.
 
-Never attach real EVTX files, customer exports, tokens or host-specific logs. Use [the security policy](SECURITY.md) for confidential reports.
+Review the [Windows](.github/workflows/windows.yml) or [Mac](.github/workflows/mac.yml) checks for your change. If a test depends on hardware, privileges or data you lack, say what remains unverified.

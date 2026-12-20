@@ -1,16 +1,20 @@
 # Windows Rust Toolkit
 
-Five read-only Windows viewers and a separate interactive Remote Manager, built by [Ron Kozach](https://github.com/ronikoz) for IT teams.
+Investigate a Windows problem from a busy process to its network connections, services, firewall rules and events. The five native Rust viewers read local state and run as a standard user. Use them individually or together. [Ron Kozach](https://github.com/ronikoz) built the toolkit for IT teams.
+
+**Remote Manager is a separate interactive client.** It supports RDP and SSH on Windows and SSH on Apple Silicon. Keyboard and mouse input can change a remote system. Use an authorized test environment.
 
 [Downloads](#download-for-windows-x64) · [Viewer walkthrough](docs/WALKTHROUGH.md) · [Remote Manager](#remote-manager) · [Mac](#macos-and-vpn-plans) · **[Contribute](#contribute)** · [Security](SECURITY.md)
 
+**First visit?** [Follow a sample investigation](docs/WALKTHROUGH.md) with the viewer bundle, [try a keyboard check](CONTRIBUTING.md#test-without-building) or [run one Rust test](CONTRIBUTING.md#run-your-first-rust-test) with synthetic data.
+
 ## Download for Windows x64
 
-**[Download all five viewers · RC4](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-rc.4/Windows-Rust-Toolkit-v0.1.0-rc.4-windows-x64-unsigned.zip)** · **[Remote Manager · Alpha 14](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-windows-v0.1.0-alpha.14/Remote-Manager-v0.1.0-alpha.14-windows-x64-unsigned.zip)** · [Remote Manager checksums](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-windows-v0.1.0-alpha.14/SHA256SUMS.txt) · [Viewer checksums](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-rc.4/SHA256SUMS.txt) · [Viewer release notes](https://github.com/ronikoz/windows-rust-toolkit/releases/tag/toolkit-v0.1.0-rc.4)
+**[Download all five viewers · RC4](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-rc.4/Windows-Rust-Toolkit-v0.1.0-rc.4-windows-x64-unsigned.zip)** · **[Remote Manager · Alpha 15](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-windows-v0.1.0-alpha.15/Remote-Manager-v0.1.0-alpha.15-windows-x64-unsigned.zip)** · [Remote Manager checksums](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-windows-v0.1.0-alpha.15/SHA256SUMS.txt) · [Viewer checksums](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-rc.4/SHA256SUMS.txt) · [Viewer release notes](https://github.com/ronikoz/windows-rust-toolkit/releases/tag/toolkit-v0.1.0-rc.4)
 
 **Using a Mac?** [Download Remote Manager for Apple Silicon · Alpha 5](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-mac-v0.1.0-alpha.5/Remote-Manager-v0.1.0-alpha.5-macos-arm64.zip). SSH only, macOS 11+ target. **Unnotarized preview.** [First launch and Gatekeeper help](docs/REMOTE-MANAGER-MACOS.md).
 
-These are permanent GitHub Release downloads. The viewer bundle includes Resource Viewer Alpha 2. Remote Manager can change remote systems through keyboard and mouse input, so it ships separately. Use the alphas on authorized test machines.
+The viewer bundle includes Resource Viewer Alpha 2. Choose an individual ZIP below if you only need one tool.
 
 | What are you investigating? | Individual Windows ZIP | Run after extraction |
 |---|---|---|
@@ -19,13 +23,13 @@ These are permanent GitHub Release downloads. The viewer bundle includes Resourc
 | A stopped service | [Service Viewer RC5](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-rc.4/Service-Viewer-v0.1.0-rc.5-windows-x64-unsigned.zip) | `service-viewer.exe` |
 | A rule or blocked port | [Firewall Viewer RC6](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-rc.4/Firewall-Viewer-v0.1.0-rc.6-windows-x64-unsigned.zip) | `firewall-viewer.exe` |
 | An error or repeating failure | [Event Viewer RC9](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-rc.4/Event-Viewer-v0.1.0-rc.9-windows-x64-unsigned.zip) | `event-viewer.exe` |
-| A remote desktop or SSH session | [Remote Manager Alpha 14](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-windows-v0.1.0-alpha.14/Remote-Manager-v0.1.0-alpha.14-windows-x64-unsigned.zip) | `remote-workspace.exe` |
+| A remote desktop or SSH session | [Remote Manager Alpha 15](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-windows-v0.1.0-alpha.15/Remote-Manager-v0.1.0-alpha.15-windows-x64-unsigned.zip) | `remote-workspace.exe` |
 
 ### Verify and open a download
 
-1. Download your ZIP and [Remote Manager checksums](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-windows-v0.1.0-alpha.14/SHA256SUMS.txt) or [viewer checksums](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-rc.4/SHA256SUMS.txt). In PowerShell, run `Get-FileHash .\*.zip -Algorithm SHA256` in the download folder. Match the filename and full hash. Stop on a mismatch.
+1. Download your ZIP and [Remote Manager checksums](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-windows-v0.1.0-alpha.15/SHA256SUMS.txt) or [viewer checksums](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-rc.4/SHA256SUMS.txt). In PowerShell, run `Get-FileHash .\*.zip -Algorithm SHA256` in the download folder. Match the filename and full hash. Stop on a mismatch.
 2. Use **Extract All** into a new trusted folder. Keep the viewer bundle together. Start the executable above as a standard user. The Windows builds are unsigned. Keep Windows security protections enabled.
-3. When upgrading Remote Manager, close it and back up the existing profile folder first. Alpha 14 reads earlier catalogues. Older clients cannot read the new explicit folders field.
+3. When upgrading Remote Manager, close it and back up the existing profile folder first. Alpha 15 reads earlier catalogues. Older clients cannot read the new explicit folders field.
 
 ## Follow a finding across viewers
 
@@ -65,11 +69,11 @@ Filter a channel, find repeated errors and review event details before exporting
 
 ## Remote Manager
 
-[Windows Alpha 14 results and test guide](docs/REMOTE-ALPHA14.md) · [Alpha 13 baseline](docs/REMOTE-ALPHA13.md)
+[Windows Alpha 15 results and test guide](docs/REMOTE-ALPHA15.md) · [Alpha 14 baseline](docs/REMOTE-ALPHA14.md)
 
-**Try Direct GPU with Auto size.** Open an RDP profile and click **Acceleration** until it says **Direct GPU**. Choose **Auto size**, **32 bit** and **Transport · Auto**. Check **Advanced** for the active renderer. Alpha 14 can rebuild the video decoder and GPU display after a temporary failure while keeping the RDP connection open. If the pane goes blank, pause typing until the desktop returns. If it stays blank, reconnect with **Classic**.
+**Try Direct GPU with Auto size.** Open an RDP profile and click **Acceleration** until it says **Direct GPU**. Choose **Auto size**, **32 bit** and **Transport · Auto**. Check **Advanced** for the active renderer. Alpha 15 can negotiate newer Windows graphics modes. The server chooses the codec. If the image freezes or goes blank, pause input and wait for a fresh desktop before continuing. If needed, reconnect with **Classic**.
 
-**[Windows x64](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-windows-v0.1.0-alpha.14/Remote-Manager-v0.1.0-alpha.14-windows-x64-unsigned.zip)** · **[Apple Silicon](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-mac-v0.1.0-alpha.5/Remote-Manager-v0.1.0-alpha.5-macos-arm64.zip)** · [Build and test](remote/README.md) · [Third-party notices](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-windows-v0.1.0-alpha.14/Remote-Manager-Third-Party-Notices.zip)
+**[Windows x64](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-windows-v0.1.0-alpha.15/Remote-Manager-v0.1.0-alpha.15-windows-x64-unsigned.zip)** · **[Apple Silicon](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-mac-v0.1.0-alpha.5/Remote-Manager-v0.1.0-alpha.5-macos-arm64.zip)** · [Build and test](remote/README.md) · [Third-party notices](https://github.com/ronikoz/windows-rust-toolkit/releases/download/remote-windows-v0.1.0-alpha.15/Remote-Manager-Third-Party-Notices.zip)
 
 ### Group connections on Windows
 
@@ -103,15 +107,16 @@ On the sign-in screen, click the size, color and FPS buttons to cycle options. S
 - **Slow link** — try 720p, 16-bit color and 15 FPS. Color changes require reconnecting.
 - **High-DPI monitor** — try 1440p at 150% or 4K at 200%. The server decides what it accepts.
 
-The 60 FPS setting is a client cap. The actual frame rate depends on the server, workload and client. [Display settings](remote/README.md#adaptive-display-on-windows-alpha-14) · [Measurements and limitations](docs/REMOTE-ALPHA14.md) · [Try graphics over UDP](remote/README.md#try-the-windows-experiments)
+The 60 FPS setting is a client cap. The actual frame rate depends on the server, workload and client. [Display settings](remote/README.md#adaptive-display-on-windows-alpha-15) · [Measurements and limitations](docs/REMOTE-ALPHA15.md) · [Try graphics over UDP](remote/README.md#try-the-windows-experiments)
 
 ### What has been tested?
 
-| Check | Evidence for Windows Alpha 14 |
+| Check | Evidence for Windows Alpha 15 |
 |---|---|
 | SSH | Two authenticated loopback sessions with independent echo servers. Pane switching, input isolation, disconnect and wrong-key rejection passed. The servers did not run a shell. |
 | RDP | Loopback tests covered one-time approval through the first CredSSP request, refusal and wrong-host blocking. Negotiation, rejection of a downgrade and invalid TLS peer, input encoding, desktop size limits and pointer mapping passed automated checks. |
-| Live RDP | The Alpha 9 Windows Server lab carried graphics over encrypted UDP using software decoding. Alpha 14 kept one encrypted loopback channel open for 11 pictures through a resize, compatibility fallback, injected device loss and a partial update after recovery. The local presenter also resized in both directions. Neither establishes sustained 60 FPS on a live desktop. |
+| Live RDP | The Server 2022 lab recovered from an injected Direct2D target failure on the original connection. Windows negotiated graphics 10.6 but sent no AVC pictures. Direct GPU and decoder recovery passed local hardware tests only. |
+| Visible frame rate | At 720p, Alpha 15 averaged 26.18 and 23.52 visible changes/s. MSTSC averaged 22.79 and 7.07. Neither sustained 60 FPS. Trial variability prevents ranking the clients. [Method and results](docs/REMOTE-ALPHA15.md) |
 | Mixed sessions | Both SSH sessions survived a rejected RDP connection. Successful Windows desktop login alongside a live SSH shell still needs an independent PC. |
 | Remaining checks | Real shell applications, independent-PC sign-in and reconnects, keyboard layouts, peripherals, display scaling and accessibility. |
 
@@ -142,21 +147,20 @@ The Mac app currently supports flat SSH groups. RDP and automatic VPN configurat
 
 [Development builds](docs/PREVIEWS.md) are temporary artifacts for contributors. Use the releases above for normal evaluation.
 
-
 ## Contribute
 
-**You can help without writing Rust.** Try a walkthrough on a second Windows PC. If a step is confusing, tell us where you stopped and what you expected to see.
+**Help test Remote Manager on different hardware.** Can you reproduce [the 60 FPS benchmark](docs/REMOTE-ALPHA15.md) on an authorized Windows server delivering AVC? Share the GPU, OS build, selected renderer, source cadence and anonymized counts. A result below 60 FPS is just as useful. Keep credentials, machine names and real desktop captures private.
 
-| I want to… | Where to start | What helps most |
-|---|---|---|
-| Test a release | [Report a bug](https://github.com/ronikoz/windows-rust-toolkit/issues/new?template=bug.md) | Tool version, Windows build, display scale, exact steps and expected vs. observed behavior |
-| Improve a walkthrough | [Open a documentation or feature request](https://github.com/ronikoz/windows-rust-toolkit/issues/new?template=idea.md) | Identify the confusing sentence and suggest clearer wording |
-| Suggest an IT workflow | [Discuss an idea](https://github.com/ronikoz/windows-rust-toolkit/issues/new?template=idea.md) | Describe one troubleshooting question, the evidence needed and a safe way to verify it |
-| Contribute code | [Read the contributor guide](CONTRIBUTING.md) | Pick one tool, add a small regression test, then open a focused pull request |
+**No Rust experience required.** Pick one workflow and describe what you observed. The [contributor guide](CONTRIBUTING.md) includes setup, commands and expected results.
 
-**For a useful report**, include the exact release tag, the tool, your operating system version, the steps you tried and the smallest example that reproduces the problem. For preview ideas, label the request as a proposal so maintainers can separate it from release bugs.
+| Start here | A useful first contribution |
+|---|---|
+| [Test a release](CONTRIBUTING.md#test-without-building) | Try the command palette with keyboard only, Narrator or high contrast. [Report a bug](https://github.com/ronikoz/windows-rust-toolkit/issues/new?template=bug.md) with the exact keys and where focus landed. |
+| [Improve a guide](docs/WALKTHROUGH.md) | Find a step that assumes prior knowledge. Suggest the button label, expected result and what to check if the list is empty. |
+| [Propose a workflow](https://github.com/ronikoz/windows-rust-toolkit/issues/new?template=idea.md) | Describe one troubleshooting question and a safe way to check the answer with Windows tools. |
+| [Change code](CONTRIBUTING.md#choose-the-right-project) | Find the app’s manifest, add a regression test and [open a focused pull request](CONTRIBUTING.md#open-a-pull-request). |
 
-Good first tests include keyboard-only navigation, high contrast, 150% scaling and IPv6 filtering. Use fictional examples. **Never post a customer log, full endpoint list or unredacted screenshot.** [Report a vulnerability privately](https://github.com/ronikoz/windows-rust-toolkit/security/advisories/new).
+**Public reports need synthetic data.** See [a safe bug report example](CONTRIBUTING.md#report-a-bug-safely). For suspected vulnerabilities, [report privately](https://github.com/ronikoz/windows-rust-toolkit/security/advisories/new).
 
 ---
 
