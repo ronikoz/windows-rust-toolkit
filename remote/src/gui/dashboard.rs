@@ -1,4 +1,40 @@
 use super::*;
+use std::time::{Duration, Instant};
+
+// Avoid synchronous graphics buffer reallocations while the sidebar or splitter moves.
+// The native painter covers transient geometry. Re-enter D2D on a later stable paint.
+struct Geometry {
+    size: (i32, i32),
+    changed: Option<Instant>,
+}
+impl Geometry {
+    fn stable(&mut self, size: (i32, i32), now: Instant) -> bool {
+        if self.size != size {
+            self.size = size;
+            self.changed = Some(now);
+        }
+        self.changed
+            .is_none_or(|at| now.duration_since(at) >= Duration::from_millis(120))
+    }
+}
+thread_local! {
+    static PANES: std::cell::RefCell<[Option<Geometry>; 2]> = const { std::cell::RefCell::new([None, None]) };
+}
+
+#[cfg(test)]
+#[test]
+fn resizing_defers_gpu_until_geometry_settles() {
+    let start = Instant::now();
+    let mut pane = Geometry {
+        size: (800, 600),
+        changed: None,
+    };
+    assert!(pane.stable((800, 600), start));
+    assert!(!pane.stable((900, 600), start));
+    assert!(!pane.stable((900, 640), start + Duration::from_millis(100)));
+    assert!(!pane.stable((900, 640), start + Duration::from_millis(120)));
+    assert!(pane.stable((900, 640), start + Duration::from_millis(220)));
+}
 
 // Read the selected profile only when the app is available. A stale control
 // caption must never cover a login, a live terminal or a previous failure.
@@ -10,6 +46,19 @@ pub(super) unsafe fn idle(
     native: Option<&Painter>,
 ) -> bool {
     let secondary = d.CtlID as i32 == SECOND;
+    if native.is_none()
+        && !PANES.with(|panes| {
+            let size = (width, height);
+            panes.borrow_mut()[usize::from(secondary)]
+                .get_or_insert(Geometry {
+                    size,
+                    changed: None,
+                })
+                .stable(size, Instant::now())
+        })
+    {
+        return false;
+    }
     let desc = text(d.hwndItem);
     let mut demo = None;
     with_app(|app| {
