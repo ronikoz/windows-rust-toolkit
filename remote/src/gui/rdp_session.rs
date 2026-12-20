@@ -648,7 +648,7 @@ fn reactivate(
     framed: &mut driver::Framed<Stream>,
     factory: &ConnectionActivationFactory,
     stage: &mut ironrdp_session::ActiveStage,
-) -> Session<(u16, u16, u32, InputFlags)> {
+) -> Session<(u16, u16, u32, InputFlags, [bool; 2])> {
     let mut seq = factory.create();
     let deadline = Instant::now() + Duration::from_secs(30);
     for _ in 0..64 {
@@ -657,6 +657,8 @@ fn reactivate(
                 desktop_size,
                 share_id,
                 input_flags,
+                refresh_rect_support,
+                suppress_output_support,
                 static_channel_chunk_size,
                 enable_server_pointer,
                 pointer_software_rendering,
@@ -677,6 +679,7 @@ fn reactivate(
                     desktop_size.height,
                     share_id,
                     input_flags,
+                    [refresh_rect_support, suppress_output_support],
                 ));
             }
             Activation::Redirected { .. } => return Err("RDP redirection refused"),
@@ -764,6 +767,7 @@ fn render(
 ) -> Session<()> {
     let (mut width, mut height) = (r.desktop_size.width, r.desktop_size.height);
     let mut screen = Screen::new(width, height)?;
+    let mut _redraw = [r.refresh_rect_support, r.suppress_output_support];
     let mut flags = r.input_flags;
     let mut share = r.share_id;
     // NLA-only session. Avoid retaining
@@ -852,6 +856,22 @@ fn render(
             if crate::egfx::active() || !crate::egfx::fallback_damage() {
                 dirty = None;
             }
+        }
+        #[cfg(windows)]
+        if crate::egfx::refresh_due() {
+            let requests = stage
+                .request_full_redraw(width, height, _redraw[0], _redraw[1])
+                .map_err(|_| "Desktop refresh encoding")?;
+            for request in requests {
+                framed
+                    .write_all(&request)
+                    .map_err(|_| "Desktop refresh write")?;
+            }
+            framed
+                .get_inner_mut()
+                .0
+                .flush()
+                .map_err(|_| "Desktop refresh flush")?;
         }
         #[cfg(windows)]
         if crate::egfx::take_reset() {
@@ -1082,7 +1102,7 @@ fn render(
         if reset {
             // Reuse setup polling so Stop and disconnect interrupt reactivation.
             framed.get_inner_mut().0.sock.deadline = Some(Instant::now() + Duration::from_secs(30));
-            (width, height, share, flags) = reactivate(&mut framed, &factory, &mut stage)?;
+            (width, height, share, flags, _redraw) = reactivate(&mut framed, &factory, &mut stage)?;
             framed.get_inner_mut().0.sock.deadline = None;
             #[cfg(windows)]
             if crate::egfx::active() {

@@ -204,7 +204,7 @@ fn encrypted(direct: bool) {
             reset(size, size),
         ],
     );
-    let frames: u32 = if direct { 9 } else { 2 };
+    let frames: u32 = if direct { 11 } else { 2 };
     let mut surface_id = 7;
     let (mut width, mut height) = (128, 128);
     let mut expected = vec![RED; 128 * 128];
@@ -245,6 +245,13 @@ fn encrypted(direct: bool) {
                 ],
             );
         }
+        if frame_id == 10 {
+            // Frame 9 was verified blue after SolidFill fallback. Restart on a
+            // full red IDR without resetting the surface, DVC or UDP tunnel.
+            assert!(crate::egfx::active());
+            assert!(crate::egfx::take_ready().unwrap().is_none());
+            crate::egfx::lose_device_for_test();
+        }
         let full = rect(0, 0, width, height);
         let dest = match frame_id {
             2 if direct => rect(32, 16, 96, 80),
@@ -252,9 +259,11 @@ fn encrypted(direct: bool) {
             6 => rect(16, 8, 144, 136),
             7 => rect(8, 8, 40, 40),
             8 => rect(56, 48, 104, 96),
+            // Only this blue patch may change on the recovered red texture.
+            11 => rect(32, 32, 96, 80),
             _ => full.clone(),
         };
-        let color = if matches!(frame_id, 2 | 5 | 7..=9) {
+        let color = if matches!(frame_id, 2 | 5 | 7..=9 | 11) {
             BLUE
         } else {
             RED

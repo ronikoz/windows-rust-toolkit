@@ -3,7 +3,8 @@ use ironrdp_egfx::decode::{DecodedFrame, DecoderError, DecoderResult, H264Decode
 use std::{
     mem::ManuallyDrop,
     sync::mpsc::{sync_channel, Receiver, SyncSender},
-    time::Duration,
+    sync::Arc,
+    time::{Duration, Instant},
 };
 use windows::{
     core::{Interface, Result},
@@ -56,11 +57,47 @@ pub(crate) enum Picture {
     Cpu(DecodedFrame),
     Gpu(Texture),
 }
-type DecodeRequest = (bool, Vec<u8>, Option<(u32, u32)>);
+const MAX_HISTORY: usize = 120;
+const RESTART_DELAY: Duration = Duration::from_secs(1);
+
+#[derive(Default)]
+struct History {
+    units: Vec<Arc<[u8]>>,
+    bytes: usize,
+}
+impl History {
+    fn record(&mut self, unit: Arc<[u8]>, anchor: bool) {
+        if anchor {
+            *self = Self::default();
+        } else if self.units.is_empty() {
+            return;
+        }
+        // Evicting only the oldest picture would leave an unusable prediction chain.
+        if self.units.len() >= MAX_HISTORY || unit.len() > LIMIT - self.bytes {
+            *self = Self::default();
+            return;
+        }
+        self.bytes += unit.len();
+        self.units.push(unit);
+    }
+}
+struct DecodeRequest {
+    reset: bool,
+    bytes: Arc<[u8]>,
+    direct: Option<(u32, u32)>,
+    replay: Vec<Arc<[u8]>>,
+}
+
 pub struct Decoder {
     input: SyncSender<DecodeRequest>,
     output: Receiver<Result<Picture>>,
+    gpu_color: bool,
+    history: History,
+    restart_at: Option<Instant>,
     failed: bool,
+    awaiting_idr: bool,
+    #[cfg(test)]
+    lose_device: bool,
     reset_pending: bool,
 }
 impl Decoder {
@@ -68,6 +105,7 @@ impl Decoder {
     pub fn create() -> Option<Box<dyn H264Decoder>> {
         Self::start().map(|d| Box::new(d) as _)
     }
+    #[cfg(test)]
     fn start() -> Option<Self> {
         Self::configured(
             std::env::var_os("WRT_RDP_GPU_COLOR").as_deref() == Some(std::ffi::OsStr::new("1")),
@@ -102,12 +140,27 @@ impl Decoder {
                     if let Ok(mut engine) = Engine::new() {
                         engine.gpu_color = gpu_color;
                         if ready.send(()).is_ok() {
-                            while let Ok((reset, bytes, direct)) = rx.recv() {
+                            while let Ok(DecodeRequest {
+                                reset,
+                                bytes,
+                                direct,
+                                replay,
+                            }) = rx.recv()
+                            {
                                 if reset {
                                     drop(engine);
                                     let Ok(new) = Engine::new() else { break };
                                     engine = new;
                                     engine.gpu_color = gpu_color;
+                                }
+                                // Restore only decoder references. No presentation, conversion,
+                                // or caller-visible counters for these already validated samples.
+                                let started = Instant::now();
+                                if replay.iter().any(|unit| {
+                                    started.elapsed() >= WAIT || engine.picture(unit).is_err()
+                                }) {
+                                    let _ = tx.send(Err(E_FAIL.into()));
+                                    break;
                                 }
                                 #[cfg(test)]
                                 let input_time = engine.time;
@@ -152,7 +205,13 @@ impl Decoder {
         Some(Self {
             input,
             output,
+            gpu_color,
+            history: History::default(),
+            restart_at: None,
             failed: false,
+            awaiting_idr: false,
+            #[cfg(test)]
+            lose_device: false,
             reset_pending: false,
         })
     }
@@ -161,21 +220,91 @@ impl Decoder {
     pub(crate) fn texture(&mut self, data: &[u8], w: u32, h: u32) -> DecoderResult<Picture> {
         self.submit(data, Some((w, h)))
     }
-    fn submit(&mut self, data: &[u8], direct: Option<(u32, u32)>) -> DecoderResult<Picture> {
-        let bytes = annex(data)?;
-        if self.failed {
-            return Err(DecoderError::msg("AVC decoder requires reset"));
+    /// True only when the last valid submission needs a fresh SPS/PPS/IDR.
+    pub(crate) fn needs_keyframe(&self) -> bool {
+        self.awaiting_idr
+    }
+
+    #[cfg(test)]
+    pub(crate) fn lose_device_for_test(&mut self) {
+        self.lose_device = true;
+    }
+
+    fn exchange(
+        &mut self,
+        bytes: Arc<[u8]>,
+        direct: Option<(u32, u32)>,
+        replay: Vec<Arc<[u8]>>,
+    ) -> DecoderResult<Picture> {
+        #[cfg(test)]
+        if std::mem::take(&mut self.lose_device) {
+            return Err(DecoderError::msg("Injected AVC device loss"));
         }
-        self.failed = true;
         self.input
-            .try_send((std::mem::take(&mut self.reset_pending), bytes, direct))
+            .try_send(DecodeRequest {
+                reset: std::mem::take(&mut self.reset_pending),
+                bytes,
+                direct,
+                replay,
+            })
             .map_err(|_| DecoderError::msg("AVC worker unavailable"))?;
-        let frame = self
+        let picture = self
             .output
             .recv_timeout(WAIT)
             .map_err(|_| DecoderError::msg("AVC worker stalled"))?
             .map_err(|e| DecoderError::new("MF AVC420", e))?;
-        self.failed = false;
+        if let Picture::Gpu(texture) = &picture {
+            // D3D copy commands can return a texture after asynchronous device loss.
+            // SAFETY: the texture holds its device alive throughout the query.
+            unsafe { texture.GetDevice().and_then(|d| d.GetDeviceRemovedReason()) }
+                .map_err(|e| DecoderError::new("AVC device unavailable", e))?;
+        }
+        Ok(picture)
+    }
+
+    fn submit(&mut self, data: &[u8], direct: Option<(u32, u32)>) -> DecoderResult<Picture> {
+        self.awaiting_idr = false;
+        let (bytes, anchor) = validated(data)?;
+        if direct.is_some_and(|(w, h)| !(1..=4096).contains(&w) || !(1..=4096).contains(&h)) {
+            return Err(DecoderError::msg("Invalid AVC destination"));
+        }
+        let bytes: Arc<[u8]> = bytes.into();
+        let result = if self.failed {
+            Err(DecoderError::msg("AVC decoder awaiting IDR"))
+        } else {
+            self.exchange(bytes.clone(), direct, Vec::new())
+        };
+        let frame = match result {
+            Ok(frame) => frame,
+            Err(error) => {
+                self.failed = true;
+                self.awaiting_idr = true;
+                let history = std::mem::take(&mut self.history);
+                if (!anchor && history.units.is_empty())
+                    || self.restart_at.is_some_and(|at| Instant::now() < at)
+                {
+                    // No restart attempted. Accept the first independent picture
+                    // a server returns to our redraw request immediately.
+                    return Err(error);
+                }
+                // Never recurse through submit. Only the current picture is retried once.
+                self.restart_at = Some(Instant::now() + RESTART_DELAY);
+                let Some(mut fresh) = Self::configured(self.gpu_color) else {
+                    return Err(error);
+                };
+                if !anchor {
+                    fresh.history = history;
+                }
+                let recovered = fresh.exchange(bytes.clone(), direct, fresh.history.units.clone());
+                let cooldown = Some(Instant::now() + RESTART_DELAY);
+                self.restart_at = cooldown;
+                let frame = recovered?;
+                fresh.restart_at = cooldown;
+                *self = fresh;
+                frame
+            }
+        };
+        self.history.record(bytes, anchor);
         DECODED.set(decoded_frames().saturating_add(1));
         #[cfg(test)]
         if matches!(frame, Picture::Cpu(_)) {
@@ -192,18 +321,22 @@ impl H264Decoder for Decoder {
         }
     }
     fn reset(&mut self) {
+        self.history = History::default();
+        self.awaiting_idr = false;
         if !self.failed {
             self.reset_pending = true;
-            return;
-        }
-        self.failed = true;
-        if let Some(next) = Self::start() {
-            *self = next
+        } else if let Some(next) = Self::configured(self.gpu_color) {
+            *self = next;
         }
     }
 }
 
+#[cfg(test)]
 fn annex(data: &[u8]) -> DecoderResult<Vec<u8>> {
+    validated(data).map(|(bytes, _)| bytes)
+}
+
+fn validated(data: &[u8]) -> DecoderResult<(Vec<u8>, bool)> {
     let bad = || DecoderError::msg("Invalid AVC access unit");
     if !(4..=LIMIT).contains(&data.len()) {
         return Err(bad());
@@ -231,15 +364,17 @@ fn annex(data: &[u8]) -> DecoderResult<Vec<u8>> {
         .map(|(i, _)| i)
         .peekable();
     let mut count = 0;
+    let mut sets = ParameterSets::default();
     while let Some(start) = starts.next() {
         count += 1;
         let h = *out.get(start + 3).ok_or_else(bad)?;
         if count > 4096 || h & 128 != 0 || !matches!(h & 31, 1 | 5..=12) {
             return Err(bad());
         }
+        let end = starts.peek().copied().unwrap_or(out.len());
+        let nal = out.get(start + 4..end).ok_or_else(bad)?;
+        sets.observe(h & 31, nal);
         if h & 31 == 7 {
-            let end = starts.peek().copied().unwrap_or(out.len());
-            let nal = out.get(start + 4..end).ok_or_else(bad)?;
             if let Some(new) = sps(nal).ok_or_else(bad)? {
                 fixed.extend_from_slice(&out[from..start + 4]);
                 fixed.extend(new);
@@ -255,9 +390,78 @@ fn annex(data: &[u8]) -> DecoderResult<Vec<u8>> {
         if fixed.len() > LIMIT {
             return Err(bad());
         }
-        return Ok(fixed);
+        out = fixed;
     }
-    Ok(out)
+    Ok((out, sets.idr && !sets.dependent))
+}
+
+// Only an IDR whose slices reference parameter sets supplied earlier in this
+// very access unit can seed a new decoder. Unknown headers never seed replay.
+#[derive(Default)]
+struct ParameterSets {
+    sps: u32,
+    pps: [u64; 4],
+    idr: bool,
+    dependent: bool,
+}
+impl ParameterSets {
+    fn observe(&mut self, kind: u8, nal: &[u8]) {
+        if kind == 1 {
+            self.dependent = true;
+            return;
+        }
+        if !matches!(kind, 5 | 7 | 8) {
+            return;
+        }
+        // Only the leading Exp-Golomb identifiers are needed, even for large slices.
+        let mut prefix = [0u8; 128];
+        let mut n = 0;
+        let mut zeros = 0;
+        for &byte in nal {
+            if zeros == 2 && byte == 3 {
+                zeros = 0;
+                continue;
+            }
+            zeros = if byte == 0 { zeros + 1 } else { 0 };
+            for bit in (0..8).rev() {
+                prefix[n] = (byte >> bit) & 1;
+                n += 1;
+            }
+            if n == prefix.len() {
+                break;
+            }
+        }
+        let mut bits = Bits(&prefix[..n]);
+        let mut id = |limit| bits.ue().filter(|v| *v < limit).map(|v| v as usize);
+        match kind {
+            7 => {
+                if bits.read(24).is_some() {
+                    if let Some(s) = bits.ue().filter(|&s| s < 32) {
+                        self.sps |= 1 << s;
+                    }
+                }
+            }
+            8 => {
+                if let Some(p) = id(256) {
+                    let mask = 1u64 << (p % 64);
+                    self.pps[p / 64] &= !mask;
+                    if id(32).is_some_and(|s| self.sps & (1 << s) != 0) {
+                        self.pps[p / 64] |= mask;
+                    }
+                }
+            }
+            5 => {
+                self.idr = true;
+                if id(65536).is_none()
+                    || !matches!(id(10), Some(2 | 4 | 7 | 9))
+                    || !id(256).is_some_and(|p| self.pps[p / 64] & (1 << (p % 64)) != 0)
+                {
+                    self.dependent = true;
+                }
+            }
+            _ => unreachable!(),
+        }
+    }
 }
 
 struct Bits<'a>(&'a [u8]);
@@ -622,6 +826,70 @@ fn red_idr() -> Vec<u8> {
     }
     data.push(128);
     data
+}
+
+#[test]
+fn replay_requires_matching_local_parameter_sets_and_bounded_history() {
+    let data = red_idr();
+    assert!(validated(&data).unwrap().1);
+    assert!(!validated(&data[12..]).unwrap().1);
+    assert!(!validated(&data[20..]).unwrap().1);
+    let mut mismatch = data;
+    mismatch[17] = 0x50; // PPS 1 instead of the IDR's PPS 0.
+    assert!(!validated(&mismatch).unwrap().1);
+    let mut history = History::default();
+    let unit: Arc<[u8]> = Arc::from([1u8]);
+    for i in 0..=MAX_HISTORY {
+        history.record(unit.clone(), i == 0);
+    }
+    assert!(history.units.is_empty());
+    history.record(unit.clone(), false);
+    assert!(history.units.is_empty());
+    history.record(unit.clone(), true);
+    history.bytes = LIMIT;
+    history.record(unit, false);
+    assert!(history.units.is_empty());
+}
+
+#[test]
+#[ignore = "requires D3D11 AVC hardware"]
+fn predictive_device_loss_replays_without_duplicate_output() {
+    let idr = red_idr();
+    let p1 = [0, 0, 0, 1, 65, 226, 66, 128, 131];
+    let p2 = [0, 0, 0, 1, 65, 228, 130, 128, 131];
+    let mut d = Decoder::configured(false).unwrap();
+    for direct in [false, true] {
+        let before = decoded_frames();
+        let expected = d.decode(&idr).unwrap();
+        d.decode(&p1).unwrap();
+        d.lose_device_for_test();
+        if direct {
+            let Picture::Gpu(t) = d.texture(&p2, 128, 128).unwrap() else {
+                panic!("missing GPU frame")
+            };
+            let pixels = crate::resident::readback(&t, 128, 128).unwrap();
+            assert!(pixels
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|p| p[0] > 220 && p[1] < 35 && p[2] < 35));
+        } else {
+            assert_eq!(d.decode(&p2).unwrap().data(), expected.data());
+        }
+        assert!(!d.needs_keyframe());
+        assert_eq!(decoded_frames() - before, 3);
+        d.restart_at = None;
+    }
+    d.history = History::default();
+    d.lose_device_for_test();
+    assert!(d.decode(&p1).is_err() && d.needs_keyframe());
+    assert!(d.decode(&[]).is_err() && !d.needs_keyframe());
+    assert!(d.decode(&p2).is_err() && d.needs_keyframe());
+    assert!(d.decode(&idr).is_ok() && !d.needs_keyframe());
+    d.lose_device_for_test();
+    assert!(d.decode(&idr).is_err() && d.needs_keyframe());
+    d.restart_at = Some(Instant::now());
+    assert!(d.decode(&idr).is_ok() && !d.needs_keyframe());
 }
 
 #[test]

@@ -15,6 +15,9 @@ type Frame = (u16, u16, Texture);
 struct Output {
     active: bool,
     failed: bool,
+    recovery: Option<Refresh>,
+    #[cfg(test)]
+    inject_loss: bool,
     ready: Option<Frame>,
     reset: bool,
     fallback: bool,
@@ -25,6 +28,57 @@ struct Output {
 // One latest completed frame, no stream of textures when the UI is busy.
 thread_local! {
     static OUTPUT:std::cell::RefCell<Output>=Default::default();
+}
+// Bound redraw requests even if every subsequent update is unusable.
+struct Refresh {
+    next: std::time::Instant,
+    remaining: u8,
+}
+impl Refresh {
+    fn due(&mut self, now: std::time::Instant) -> bool {
+        if self.remaining == 0 || now < self.next {
+            return false;
+        }
+        self.remaining -= 1;
+        self.next = now + std::time::Duration::from_secs(2);
+        true
+    }
+}
+fn lost_baseline() {
+    OUTPUT.with_borrow_mut(|o| {
+        o.ready = None;
+        if o.recovery.is_none() {
+            o.reset = true;
+            o.recovery = Some(Refresh {
+                next: std::time::Instant::now(),
+                remaining: 3,
+            });
+        }
+    })
+}
+pub fn refresh_due() -> bool {
+    OUTPUT.with_borrow_mut(|o| {
+        o.recovery
+            .as_mut()
+            .is_some_and(|r| r.due(std::time::Instant::now()))
+    })
+}
+#[cfg(test)]
+pub(crate) fn lose_device_for_test() {
+    OUTPUT.with_borrow_mut(|o| o.inject_loss = true);
+}
+#[test]
+fn redraw_requests_are_bounded_and_spaced() {
+    let t = std::time::Instant::now();
+    let mut r = Refresh {
+        next: t,
+        remaining: 3,
+    };
+    for i in 0..4 {
+        let now = t + std::time::Duration::from_secs(i * 2);
+        assert_eq!(r.due(now), i < 3);
+        assert!(!r.due(now));
+    }
 }
 pub fn active() -> bool {
     OUTPUT.with_borrow(|o| o.active)
@@ -164,9 +218,16 @@ impl GraphicsPipelineHandler for Direct {
     }
     fn take_direct_snapshot(&mut self) -> Option<Vec<u8>> {
         let (width, height) = self.size?;
-        let mut pixels = if let Some((_, _, texture)) = &self.previous {
-            crate::resident::readback(texture, width.into(), height.into()).ok()?
+        let snapshot = self.previous.as_ref().and_then(|(_, _, texture)| {
+            crate::resident::readback(texture, width.into(), height.into()).ok()
+        });
+        let mut pixels = if let Some(pixels) = snapshot {
+            pixels
         } else {
+            // Never substitute stale pixels from the pre-direct CPU desktop.
+            if self.previous.is_some() {
+                lost_baseline();
+            }
             // Reset invalidates the old output before the next picture.
             if width > 3840 || height > 2160 {
                 return None;
@@ -183,7 +244,7 @@ impl GraphicsPipelineHandler for Direct {
             }
             o.ready = None;
             o.active = false;
-            o.reset = false;
+            o.reset = o.recovery.is_some();
             o.fallback = true;
             o.fallback_damage = false;
             Some(())
@@ -224,15 +285,55 @@ impl GraphicsPipelineHandler for Direct {
         } else {
             (width, height)
         };
+        #[cfg(test)]
+        if OUTPUT.with_borrow_mut(|o| std::mem::take(&mut o.inject_loss)) {
+            self.worker.lock().unwrap().decoder.lose_device_for_test();
+            self.previous = None;
+            self.pending = None;
+            lost_baseline();
+        }
+        let full = |r: &ExclusiveRectangle| {
+            r.left == 0
+                && r.top == 0
+                && u32::from(r.right) == width
+                && u32::from(r.bottom) == height
+        };
+        let complete = if regions.is_empty() {
+            full(dest)
+        } else {
+            regions.iter().any(full)
+        };
+        let mut waiting = false;
         let result = self.worker.lock().ok().and_then(|mut worker| {
-            let decoded = match worker.decoder.texture(data, dw, dh).ok()? {
+            let picture = worker.decoder.texture(data, dw, dh).ok();
+            if picture.is_none() {
+                waiting = worker.decoder.needs_keyframe();
+                return None;
+            }
+            // Keep decoding references but never publish a patch on a lost base.
+            if !complete && OUTPUT.with_borrow(|o| o.recovery.is_some()) {
+                waiting = true;
+                return None;
+            }
+            let decoded = match picture? {
                 Picture::Cpu(frame) => {
                     worker.replay = Some(frame);
                     return Some(None);
                 }
                 Picture::Gpu(t) => t,
             };
+            // A device may disappear after MF returned the sample.
+            // SAFETY: each texture retains its owning device for this query.
+            let removed = |t: &Texture| unsafe {
+                t.GetDevice()
+                    .and_then(|d| d.GetDeviceRemovedReason())
+                    .is_err()
+            };
             let prior = self.previous.as_ref().map(|(_, _, t)| t);
+            if !complete && prior.is_some_and(removed) {
+                waiting = true;
+                return None;
+            }
             match crate::compose::compose(prior, &decoded, width, height, dest, regions) {
                 Ok(output) => Some(Some(output)),
                 Err(_) => {
@@ -250,10 +351,25 @@ impl GraphicsPipelineHandler for Direct {
                 self.size = Some((frame.0, frame.1));
                 self.previous = Some(frame.clone());
                 self.pending = Some(frame);
+                OUTPUT.with_borrow_mut(|o| {
+                    o.active = true;
+                    o.recovery = None;
+                });
+                true
+            }
+            Some(None) => {
+                if complete {
+                    OUTPUT.with_borrow_mut(|o| o.recovery = None);
+                }
+                false
+            }
+            None if waiting => {
+                self.previous = None;
+                self.pending = None;
+                lost_baseline();
                 OUTPUT.with_borrow_mut(|o| o.active = true);
                 true
             }
-            Some(None) => false,
             None => {
                 // A failed decode cannot safely be resubmitted as an inter-frame.
                 OUTPUT.with_borrow_mut(|o| o.failed = true);
@@ -1033,4 +1149,48 @@ fn legacy_damage_preserves_gaps_and_swizzles_bgra() {
     update(2).merge(3, 1, &mut rgba).unwrap();
     assert_eq!(rgba, [3, 5, 9, 255, 7, 7, 7, 7, 3, 5, 9, 255]);
     assert!(update(3).merge(3, 1, &mut rgba).is_none());
+}
+
+#[test]
+#[ignore = "requires WRT_TEST_AVC and D3D11"]
+fn lost_desktop_waits_for_complete_picture() {
+    OUTPUT.with_borrow_mut(|o| *o = Output::default());
+    let mut client = direct_client(Decoder::configured(true).unwrap(), || None);
+    setup_full(&mut client);
+    let (bytes, starts) = crate::avc::clip();
+    let full = ExclusiveRectangle {
+        left: 0,
+        top: 0,
+        right: 1920,
+        bottom: 1080,
+    };
+    let patch = ExclusiveRectangle {
+        left: 40,
+        top: 40,
+        right: 160,
+        bottom: 144,
+    };
+    for (i, span) in starts.windows(2).take(4).enumerate() {
+        if i == 1 {
+            lose_device_for_test();
+        }
+        let partial = i == 1 || i == 2;
+        submit_picture(
+            &mut client,
+            i as u32 + 1,
+            &bytes[span[0]..span[1]],
+            &full,
+            if partial { &patch } else { &full },
+        );
+        assert_eq!(take_reset(), i == 1);
+        assert_eq!(refresh_due(), i == 1);
+        let frame = take_ready().unwrap();
+        assert_eq!(frame.is_some(), !partial);
+        if let Some((w, h, t)) = frame {
+            let pixels = crate::resident::readback(&t, w.into(), h.into()).unwrap();
+            assert!(pixels.as_chunks::<4>().0.iter().any(|p| p[0] > 100));
+        }
+        assert!(active());
+        assert_eq!(client.dropped_updates(), 0);
+    }
 }

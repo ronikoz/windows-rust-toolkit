@@ -28,7 +28,10 @@ pub struct Renderer {
     retry: std::cell::Cell<Option<std::time::Instant>>,
     unavailable: std::cell::Cell<bool>,
     damage: std::cell::Cell<Option<Region>>,
-    failed: std::cell::Cell<bool>,
+    d2d_retry: std::cell::Cell<Option<std::time::Instant>>,
+    device_lost: std::cell::Cell<bool>,
+    #[cfg(test)]
+    injected_removal: RefCell<Option<windows::Win32::Graphics::Direct3D11::ID3D11Device>>,
     draws: std::cell::Cell<DrawRate>,
 }
 struct Surface {
@@ -77,7 +80,8 @@ impl Renderer {
         *self.fallback.get_mut() = None;
         self.unavailable.set(false);
         self.retry.set(None);
-        self.failed.set(false);
+        self.d2d_retry.set(None);
+        self.device_lost.set(false);
         self.damage.set(None);
         self.draws.set(DrawRate::default());
     }
@@ -93,9 +97,16 @@ impl Renderer {
             return false;
         };
         *direct = None;
-        if self.failed.get() || viewport.0 <= 0 || viewport.1 <= 0 {
+        if self
+            .d2d_retry
+            .get()
+            .is_some_and(|until| std::time::Instant::now() < until)
+            || viewport.0 <= 0
+            || viewport.1 <= 0
+        {
             return false;
         }
+        self.d2d_retry.set(None);
         let Ok(mut slot) = self.surface.try_borrow_mut() else {
             return false;
         };
@@ -160,7 +171,10 @@ impl Renderer {
         })();
         if result.is_err() {
             *slot = None;
-            self.failed.set(true);
+            self.damage.set(Some(Region::full(frame.0, frame.1)));
+            self.d2d_retry.set(Some(
+                std::time::Instant::now() + std::time::Duration::from_secs(2),
+            ));
             return false;
         }
         if updated {
@@ -326,7 +340,9 @@ mod tests {
             }));
             assert_eq!(read(&renderer, 31, 31), 255);
             renderer.release();
-            renderer.failed.set(true);
+            renderer.d2d_retry.set(Some(
+                std::time::Instant::now() + std::time::Duration::from_secs(2),
+            ));
             assert!(!renderer.present(h, (64, 64), &frame, "a".into(), |_| bounds));
             DestroyWindow(h);
         }

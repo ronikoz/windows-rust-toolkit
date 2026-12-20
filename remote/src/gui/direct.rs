@@ -32,6 +32,31 @@ struct Scaler {
 }
 
 impl Renderer {
+    fn check_device(&self, device: &ID3D11Device) -> Result<()> {
+        #[cfg(test)]
+        if self.injected_removal.borrow().as_ref() == Some(device) {
+            return Err(DXGI_ERROR_DEVICE_REMOVED.into());
+        }
+        unsafe { device.GetDeviceRemovedReason() }
+    }
+
+    // Resources from a removed device cannot be migrated. Discard every
+    // presentation path and wait for a healthy decoder texture.
+    fn discard_removed(&self) {
+        self.device_lost.set(true);
+        self.unavailable.set(true);
+        self.d2d_retry.set(None);
+        if let Ok(mut slot) = self.direct.try_borrow_mut() {
+            *slot = None;
+        }
+        if let Ok(mut slot) = self.surface.try_borrow_mut() {
+            *slot = None;
+        }
+        if let Ok(mut cache) = self.fallback.try_borrow_mut() {
+            *cache = None;
+        }
+    }
+
     // The normal UI tick invalidates a static desktop once when retry is due.
     pub fn retry_due(&self) -> bool {
         if self
@@ -40,7 +65,7 @@ impl Renderer {
             .is_some_and(|at| std::time::Instant::now() >= at)
         {
             self.retry.set(None);
-            self.failed.set(false);
+            self.d2d_retry.set(None);
             self.unavailable.set(false);
             return true;
         }
@@ -68,12 +93,17 @@ impl Renderer {
         if self.unavailable.get() {
             return None;
         }
+        let Ok(device) = (unsafe { texture.GetDevice() }) else {
+            self.discard_removed();
+            return None;
+        };
+        if self.check_device(&device).is_err() {
+            self.discard_removed();
+            return None;
+        }
         let mut cache = self.fallback.try_borrow_mut().ok()?;
         let (w, h) = size;
-        let readable = unsafe { texture.GetDevice().and_then(|d| d.GetDeviceRemovedReason()) };
-        if readable.is_err() {
-            *cache = None;
-        } else if cache
+        if cache
             .as_ref()
             .is_none_or(|(old, frame)| old != texture || (frame.0, frame.1) != size)
         {
@@ -87,6 +117,10 @@ impl Renderer {
                 });
         }
         if cache.is_none() {
+            drop(cache);
+            if self.check_device(&device).is_err() {
+                self.discard_removed();
+            }
             self.unavailable.set(true);
             return None;
         }
@@ -106,7 +140,8 @@ impl Renderer {
         key: String,
         chrome: impl Fn(HDC) -> RECT,
     ) -> bool {
-        if self.retry.get().is_none() || self.retry_due() {
+        // A replacement device should bypass the old swap chain's cooldown.
+        if self.device_lost.get() || self.retry.get().is_none() || self.retry_due() {
             if self.present_direct(hwnd, viewport, texture, key.clone(), &chrome) {
                 if let Ok(mut cache) = self.fallback.try_borrow_mut() {
                     *cache = None;
@@ -153,7 +188,9 @@ impl Renderer {
         let hwnd = HWND(hwnd);
         let result = (|| -> Result<()> {
             let device = texture.GetDevice()?;
-            device.GetDeviceRemovedReason()?;
+            self.check_device(&device)?;
+            self.device_lost.set(false);
+            self.unavailable.set(false);
             let mut desc = D3D11_TEXTURE2D_DESC::default();
             texture.GetDesc(&mut desc);
             if desc.Format != DXGI_FORMAT_R8G8B8A8_UNORM
@@ -176,10 +213,26 @@ impl Renderer {
                 .ok_or(E_FAIL)?
                 .draw(texture, (desc.Width, desc.Height), key, chrome)
         })();
-        if result.is_err() {
+        if let Err(error) = result {
             *slot = None;
+            drop(slot);
+            drop(cpu);
+            if matches!(
+                error.code(),
+                DXGI_ERROR_DEVICE_REMOVED
+                    | DXGI_ERROR_DEVICE_RESET
+                    | DXGI_ERROR_DEVICE_HUNG
+                    | DXGI_ERROR_DRIVER_INTERNAL_ERROR
+            ) || texture
+                .GetDevice()
+                .and_then(|d| self.check_device(&d))
+                .is_err()
+            {
+                self.discard_removed();
+            }
             return false;
         }
+        self.retry.set(None);
         // Tab exposure and a chrome repaint can reuse the same texture.
         if self.damage.take().is_none() {
             return true;
@@ -406,6 +459,70 @@ pub(crate) mod tests {
     }
 
     #[test]
+    #[ignore = "requires D3D11 hardware and an interactive desktop"]
+    fn hardware_injected_device_loss_recovery() {
+        unsafe {
+            let hwnd = CreateWindowExW(
+                0,
+                windows_sys::w!("STATIC"),
+                std::ptr::null(),
+                WS_POPUP,
+                0,
+                0,
+                128,
+                128,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null(),
+            );
+            assert!(!hwnd.is_null());
+            let mut renderer = Renderer::default();
+            let original = device();
+            let red = texture(&original, [255, 0, 0, 255]);
+            let blue = texture(&device(), [0, 0, 255, 255]);
+            let full = crate::frame::Region::full(128, 128);
+            let draw = |r: &Renderer, tex: &ID3D11Texture2D| {
+                r.present_texture(hwnd, (128, 128), tex, (128, 128), "same".into(), |_| RECT {
+                    left: 0,
+                    top: 0,
+                    right: 128,
+                    bottom: 128,
+                })
+            };
+            renderer.changed(full);
+            assert!(draw(&renderer, &red));
+            assert!(renderer.snapshot(&red, (128, 128)).is_some());
+            *renderer.injected_removal.borrow_mut() = Some(original);
+            assert!(!draw(&renderer, &red));
+            assert!(renderer.direct.borrow().is_none());
+            assert!(renderer.surface.borrow().is_none());
+            assert!(renderer.fallback.borrow().is_none());
+            assert!(renderer.snapshot(&red, (128, 128)).is_none());
+            assert_eq!(renderer.label(true, false), "Display unavailable");
+            renderer.changed(full);
+            assert!(!draw(&renderer, &red));
+            assert!(renderer.retry.get().is_some());
+            renderer.changed(full);
+            assert!(draw(&renderer, &blue));
+            assert!(renderer.retry.get().is_none());
+            assert_eq!(renderer.label(true, true), "Direct GPU");
+            {
+                let slot = renderer.direct.borrow();
+                let presenter = slot.as_ref().unwrap();
+                assert_eq!(presenter.device, blue.GetDevice().unwrap());
+                let surface = presenter.buffer.cast::<IDXGISurface1>().unwrap();
+                let dc = surface.GetDC(false).unwrap();
+                let pixel = GetPixel(dc.0, 64, 64);
+                surface.ReleaseDC(None).unwrap();
+                assert_eq!(pixel, 0xff0000);
+            }
+            renderer.release();
+            DestroyWindow(hwnd);
+        }
+    }
+
+    #[test]
     #[ignore = "requires D3D11 and Direct2D hardware"]
     fn hardware_fallback_retry() {
         use windows::Win32::Graphics::Direct2D::{
@@ -493,7 +610,9 @@ pub(crate) mod tests {
             assert!(renderer.surface.borrow().is_none() && renderer.fallback.borrow().is_none());
             assert_eq!(renderer.label(true, false), "Display unavailable");
             renderer.changed(full);
-            renderer.failed.set(true);
+            renderer.d2d_retry.set(Some(
+                std::time::Instant::now() + std::time::Duration::from_secs(2),
+            ));
             assert!(!renderer.present_texture(
                 hwnd,
                 (128, 128),
