@@ -1248,7 +1248,14 @@ fn nla_upgrade_starts_tls_and_rejects_invalid_peer() {
         let mut record = [0u8; 5];
         socket.read_exact(&mut record).unwrap();
         assert_eq!(record[0], 22);
+        // Consume the ClientHello before closing. Unread data can make
+        // Winsock reset the connection and discard the fatal alert.
+        let mut body = vec![0; usize::from(u16::from_be_bytes([record[3], record[4]]))];
+        socket.read_exact(&mut body).unwrap();
+        assert_eq!(body.first(), Some(&1));
         socket.write_all(&[21, 3, 3, 0, 2, 2, 40]).unwrap();
+        socket.shutdown(std::net::Shutdown::Write).unwrap();
+        let _ = std::io::copy(&mut socket, &mut std::io::sink());
     });
     let (_input, rx) = std::sync::mpsc::channel();
     let (tx, out) = std::sync::mpsc::sync_channel(1);
