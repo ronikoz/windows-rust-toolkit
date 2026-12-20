@@ -1,0 +1,179 @@
+--- a/src/gui/worker.rs
++++ b/src/gui/worker.rs
+@@ -30,6 +30,19 @@
+         Ok(())
+     }
+     pub fn run(&self, q: Query) -> Result<String> {
++        if !q.live {
++        for (i,(provider,id,level,message)) in [
++            ("Atlas Sync",4201,2,"The scheduled sync could not reach the reporting service."),
++            ("Atlas Sync",4201,2,"The sync retry timed out after 30 seconds."),
++            ("Cedar Print",1102,2,"The print queue is unavailable."),
++            ("Atlas Sync",4201,2,"The initial sync timed out after 30 seconds.")
++        ].into_iter().enumerate(){
++            let r=serde_json::json!({"utc":format!("2026-12-15T09:{:02}:00Z",42-i),"level":level,"event_id":id,"provider":provider,"record_id":8042-i,"channel":"Application","message":message,"xml":format!("<Event><System><EventID>{id}</EventID></System></Event>")});
++            self.tx.send(Update::Row(r,1024))?;
++        }
++        return Ok("Search complete • 4 results • Example data".into());
++        }
++
+         let file = q.source.to_ascii_lowercase().ends_with(".evtx");
+         let kind = if file {
+             "evtx"
+--- a/network/src/gui.rs
++++ b/network/src/gui.rs
+@@ -8,7 +8,59 @@
+ fn main() -> std::io::Result<()> {
+     window::run()
+ }
+-use network_viewer::snapshot;
++fn snapshot()->std::io::Result<Vec<Value>>{
++ let mut out=vec![];
++ for (pid,name,p,s,a,l,b,r) in [
++ (4132,"AtlasSync.exe","TCP","Listen","0.0.0.0",8443,None,None),
++ (4132,"AtlasSync.exe","TCP","Established","192.0.2.10",8443,Some("198.51.100.5"),Some(50120)),
++ (5624,"AtlasQueue.exe","TCP","Listen","::1",7350,None,None),
++ (5624,"AtlasQueue.exe","UDP","Bound","127.0.0.1",7351,None,None)]{
++ out.push(serde_json::json!({"pid":pid,"process":name,"protocol":p,"family":if a.contains(':'){"IPv6"}else{"IPv4"},"state":s,"local_address":a,"local_port":l,"remote_address":b,"remote_port":r,"captured_unix_ms":1797491523000u64}));
++ }
++ group_owners(&mut out);Ok(out)
++}
++
++// The worker prepares both modes. Keep every endpoint, including duplicate bindings.
++fn group_owners(rows: &mut [Value]) {
++    let mut counts = std::collections::HashMap::new();
++    for row in rows.iter_mut() {
++        let Some(pid) = row["pid"].as_u64().filter(|p| *p != 0) else {
++            continue;
++        };
++        let Some(name) = row["process"].as_str().filter(|s| !s.trim().is_empty()) else {
++            continue;
++        };
++        let key = name.to_lowercase();
++        let owners = counts
++            .entry(key.clone())
++            .or_insert_with(std::collections::HashMap::new);
++        *owners.entry(pid).or_insert(0usize) += 1;
++        row["app_key"] = Value::String(key);
++    }
++    rows.sort_by(
++        |a, b| match (a["app_key"].as_str(), b["app_key"].as_str()) {
++            (Some(x), Some(y)) => x
++                .cmp(y)
++                .then_with(|| a["pid"].as_u64().cmp(&b["pid"].as_u64())),
++            (None, None) => std::cmp::Ordering::Equal,
++            (x, y) => y.is_some().cmp(&x.is_some()),
++        },
++    );
++    for group in rows.chunk_by_mut(|a, b| a["app_key"] == b["app_key"]) {
++        let Some(key) = group[0]["app_key"].as_str() else {
++            continue;
++        };
++        let owners = &counts[key];
++        let total = group.len();
++        for row in group {
++            let pid = row["pid"].as_u64().unwrap();
++            row["app_total"] = total.into();
++            row["owner_total"] = owners[&pid].into();
++            row["owner_count"] = owners.len().into();
++        }
++    }
++}
++
+ const TITLE: &str = "Network Viewer    /    Windows Rust Toolkit";
+ const HEADING: &str = "Network Viewer";
+ const SEARCH: &str = "Search endpoints    ·    L:443   R:443   PID:1234";
+--- a/services/src/gui.rs
++++ b/services/src/gui.rs
+@@ -8,7 +8,12 @@
+ fn main() -> std::io::Result<()> {
+     window::run()
+ }
+-use service_viewer::snapshot;
++fn snapshot()->std::io::Result<Vec<Value>>{
++Ok(vec![serde_json::json!({"display":"Atlas Sync","name":"AtlasSync","state":"Stopped","startup":"Auto","dependencies":["AtlasQueue"]}),
++serde_json::json!({"display":"Atlas Queue","name":"AtlasQueue","state":"Running","startup":"Auto","pid":5624,"dependencies":[]}),
++serde_json::json!({"display":"Cedar Print","name":"CedarPrint","state":"Stopped","startup":"Manual","dependencies":[]}),
++serde_json::json!({"display":"Meridian Reports","name":"Meridian","state":"Running","startup":"Auto","pid":7284,"dependencies":[]})])
++}
+ const TITLE: &str = "Service Viewer    /    Windows Rust Toolkit";
+ const HEADING: &str = "Service Viewer";
+ const SEARCH: &str = "Search services    ·    Name, state or PID:1234";
+--- a/resource/src/gui.rs
++++ b/resource/src/gui.rs
+@@ -33,33 +33,11 @@
+     ("Sample", 128),
+ ];
+
+-fn snapshot() -> io::Result<Vec<Value>> {
+-    let mut sampler = resource_snapshot::Sampler::default();
+-    sampler.snapshot()?;
+-    std::thread::sleep(Duration::from_secs(1));
+-    let mut batch = sampler.snapshot()?;
+-    let mut rows = match batch["processes"].take() {
+-        Value::Array(rows) => rows,
+-        _ => return Err(io::Error::other("Missing process inventory")),
+-    };
+-    let when = sample_time(&batch["started_filetime"]);
+-    for row in &mut rows {
+-        row["when"] = json!(when);
+-        for k in ["disk_read_bytes_per_sec", "disk_write_bytes_per_sec"] {
+-            row[k] = batch[k].clone();
+-        }
+-        row["state"] = json!(match row["status"].as_str() {
+-            Some("sampled") => "Measured",
+-            Some("no_delta") => "No baseline",
+-            _ => "Unavailable",
+-        });
+-    }
+-    order(&mut rows);
+-    HISTORY
+-        .lock()
+-        .unwrap_or_else(|e| e.into_inner())
+-        .record(&rows);
+-    Ok(rows)
++fn snapshot()->io::Result<Vec<Value>>{
++let mut rows=Vec::new();
++for (i,name) in ["AtlasSync.exe","AtlasQueue.exe","CedarPrint.exe"].iter().enumerate(){
++rows.push(json!({"pid":4132+i,"name":name,"parent_pid":402,"when":"09:42:00 UTC","state":"Sampled","created_filetime":"134001000000000000","working_set_bytes":(310-i*84)*1048576,"cpu_percent":15.3/(1+i) as f64,"read_bytes_per_sec":65536,"write_bytes_per_sec":32768,"disk_read_bytes_per_sec":4200000,"disk_write_bytes_per_sec":900000,"io_interval_seconds":1.0}));}
++HISTORY.lock().unwrap().record(&rows); Ok(rows)
+ }
+
+ // F5 starts a fresh worker. Keep only consecutive observations, never full inventories.
+--- a/firewall/src/main.rs
++++ b/firewall/src/main.rs
+@@ -136,7 +136,7 @@
+     if std::thread::Builder::new()
+         .name("policy".into())
+         .spawn(move || {
+-            let _ = tx.send(collect());
++            let _ = tx.send(Ok(demo()));
+         })
+         .is_err()
+     {
+@@ -535,3 +535,25 @@
+     }
+     0
+ }
++
++fn demo()->Snapshot{
++ use firewall_viewer::{Rule,Profile};
++ let profiles=["Domain","Private","Public"].into_iter().map(|name|Profile{name,enabled:Some(true),active:name=="Private",inbound:"Block",outbound:"Allow",block_all:Some(false)}).collect();
++ let mut rules=Vec::new();
++ for (name,direction,protocol,port,action,enabled,scope) in [
++ ("Atlas • Sync service","Inbound","TCP","8443","Allow",true,"Private"),
++ ("Atlas • Legacy connector","Inbound","TCP","8443","Block",false,"Public"),
++ ("Atlas • Updates","Outbound","TCP","443","Allow",true,"All"),
++ ("Beacon • Discovery","Inbound","UDP","5353","Allow",true,"Private"),
++ ("Cedar • Printer","Inbound","TCP","9100","Allow",false,"Domain"),
++ ("Delta • Remote support","Inbound","TCP","8443","Block",true,"Public"),
++ ("Maple • Reports","Outbound","TCP","443","Allow",true,"Domain"),
++ ("North • Time sync","Outbound","UDP","123","Allow",true,"All")
++ ]{
++ let mut r=Rule{name:name.into(),direction,protocol:protocol.into(),local_ports:if direction=="Inbound"{port}else{"*"}.into(),remote_ports:if direction=="Outbound"{port}else{"*"}.into(),enabled:Some(enabled),action,profiles:scope.into(),program:"Example program".into(),service:"Example".into(),local_addresses:"*".into(),remote_addresses:"LocalSubnet".into(),interfaces:"All".into(),icmp:"—".into(),search:String::new()};
++ r.search=r.fields().join("\n").to_lowercase();
++ rules.push(r);
++ }
++ Snapshot{profiles,rules,partial:false,reported:8}
++}
++

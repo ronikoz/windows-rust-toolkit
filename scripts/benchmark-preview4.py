@@ -178,8 +178,18 @@ def run(path, desktop, temp, args, record):
             send(child(h, 132), 0xF5)
         else:
             if app == "event":
-                until(proc, lambda: visible(child(h, 47)) and api(user, "IsWindowEnabled", w.BOOL, H)(child(h, 47)), "Quick Start ready")
-                send(child(h, 47), 0xF5)
+                # The initial channel-list worker occupies the query slot even
+                # when Quick Start is already visible and enabled.
+                def channels_ready():
+                    text = c.create_unicode_buffer(512)
+                    result = c.c_size_t()
+                    if not message(child(h, 32), 13, len(text), c.addressof(text),
+                                   2, 3000, c.byref(result)):
+                        return False
+                    return visible(child(h, 47)) and "channels available" in text.value
+                until(proc, channels_ready, "channel enumeration")
+                # BM_CLICK depends on activation, which a private desktop lacks.
+                send(h, 0x111, 47)  # WM_COMMAND, Application errors
             until(proc, lambda: send(child(h, 30), 4100), "fixture rows")
         time.sleep(.5)
         measure(h, app, args, record)
@@ -203,6 +213,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--synthetic-dir", type=Path, required=True)
     parser.add_argument("--remote", type=Path, help="remote-workspace.exe override")
+    parser.add_argument("--app", choices=APPS, help="Run just one application")
     parser.add_argument("--samples", type=int, default=60)
     parser.add_argument("--warmup", type=int, default=6)
     args = parser.parse_args()
@@ -218,6 +229,8 @@ def main():
         check(switch_thread(desktop))  # Never switch the visible desktop.
         user.SetProcessDPIAware()
         for index, (app, (_, marker)) in enumerate(APPS.items()):
+            if args.app and args.app != app:
+                continue
             path = args.synthetic_dir / (app + "-viewer.exe")
             if app == "remote":
                 path = args.remote or args.synthetic_dir / "remote-workspace.exe"

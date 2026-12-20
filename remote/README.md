@@ -10,6 +10,18 @@ Use only in an authorized lab. Extract the unsigned Windows archive and run `rem
 
 Back up your Windows catalogue before saving folders. Older clients may reject the additional folders field.
 
+### Windows Preview 4
+
+[Five viewers](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-preview.4/Windows-Viewers-Preview-4-x64-unsigned.zip) · [Remote Manager](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-preview.4/Remote-Manager-Preview-4-Windows-x64-unsigned.zip) · [SHA-256](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-preview.4/SHA256SUMS.txt)
+
+[Performance and GPU settings](../docs/PREVIEW-4.md) · [Roadmap](../docs/ROADMAP.md)
+
+- Choose **+ Folder** to create a group. Select a folder or a connection and choose **+ Subfolder** to start with its parent path. Add the final name and press **Ctrl+S**. **Esc** cancels.
+- Choose **Connect** and enter the username. For SSH, verify and enter the host fingerprint first. Type a password for one connection, or choose **Save password** and confirm to store or replace it immediately, even before authentication succeeds.
+- Next time, enter the same username and SSH fingerprint if applicable, leave the password blank and press **Enter**. Check the account, credential source and destination before confirming. A typed password overrides the saved one for this connection.
+- **Forget** removes the matching Windows Credential Manager entry. Profiles with the same protocol, host, port, username, production setting and SSH fingerprint share it. Forget before changing these fields or deleting the last matching profile. Entries persist independently of profiles and backups.
+- Use this option only on a Windows account you control. Other software running as you may access generic Windows credentials. macOS still prompts for a password.
+
 ### Group connections on Windows
 
 1. Choose **New folder** or press **Ctrl+Shift+N**. Enter `Sites/London` to create a nested group. Press **Create folder**. Empty folders persist after restart.

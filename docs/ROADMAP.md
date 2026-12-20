@@ -1,14 +1,30 @@
-# Windows Rust Toolkit roadmap
+# Windows Rust Toolkit development roadmap
 
-## Current status
+[Preview 4](PREVIEW-4.md) is the current Windows UI experiment. [Regular downloads](../README.md#download-for-windows-x64) remain available. Mac Remote Manager follows its own SSH release track.
 
-[RC4](../README.md#download-for-windows-x64) packages all five redesigned viewers. [Remote Manager](../README.md#remote-manager) (Windows Alpha 4, Mac Alpha 5) ships separately with nested Windows folders and a shared Apple Silicon SSH library with flat groups. Independent desktop sign-in, real shells, accessibility and keyboard layouts remain open.
+## Preview 5 — reduce redraw work
 
-## Next validation work
+1. Profile Remote Manager split view and Event Viewer sidebar toggles. Measure invalidation, text layout, target reuse and presentation separately. Compare one composited surface with current per-control targets.
+2. Repeat the [benchmark](PREVIEW-4.md) on integrated and discrete GPUs. Measure input-to-present latency, idle CPU, memory and device recovery. Keep acceleration optional until repeated median and p95 timings match or improve on native drawing without visual regressions.
+3. Check keyboard focus, high contrast, Narrator and mixed monitor scaling at 100–200%. Require readable rows and controls with either renderer.
 
-1. Run Remote Manager against a disposable Windows desktop and a real SSH shell. Verify keyboard ownership, reconnect and independent disconnect.
-2. Test the redesigned interfaces at 125%, 150% and 200% scaling. Include high contrast, keyboard-only navigation, Narrator and VoiceOver.
-3. Review dependency warnings, refresh release evidence and package each approved build with a distinct tag. Keep interactive clients separate from the read-only viewer bundle.
+## Remote Manager beta
+
+- Verify reconnect, input ownership, certificate review, keyboard layouts and peripherals in a disposable lab. Compare sustained frame delivery with MSTSC against the same physical target. Publish resolution, transport, workload and frame drops.
+- Test credential replacement, deletion and recovery with disposable accounts. Make saved entries discoverable before deleting the last matching profile.
+- On Mac, validate packaged SSH split view, VoiceOver and key handling across supported versions. Track Developer ID signing and notarization separately.
+
+## Viewer release candidates
+
+Repeat Event Viewer parity against Get-WinEvent including interruptions and exports. Compare network endpoints, services, process sampling and firewall filters with Windows snapshots. Test cross-tool navigation under PID reuse and access denial. Retain read-only operation and bounded history.
+
+## Release and contribution gates
+
+Require locked builds, tests, accessibility evidence, dependency review, notices, verified ZIP hashes and rollback instructions. [Contribute](../CONTRIBUTING.md) by reproducing a benchmark, reporting a keyboard failure or adding a synthetic regression test. Include OS, adapter, scale and steps. Remove hostnames, credentials and real event data. Use [private disclosure](../SECURITY.md) for security issues.
+
+## Later exploration
+
+Evaluate Proximity Lock separately. Start with Bluetooth monitoring and simulated walk-away events. Require calibration, smoothing, delayed locking, suspension and local history before opt-in locking. No passwords, automatic unlocking or telemetry.
 
 ## Earlier milestones
 

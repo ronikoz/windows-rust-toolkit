@@ -1,5 +1,11 @@
 # Windows Rust Toolkit
 
+**[Development roadmap](docs/ROADMAP.md)** · [Test Preview 4 and see screenshots](docs/PREVIEW-4.md)
+
+**Windows x64 Preview 4** · [Five viewers](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-preview.4/Windows-Viewers-Preview-4-x64-unsigned.zip) · [Remote Manager](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-preview.4/Remote-Manager-Preview-4-Windows-x64-unsigned.zip) · [SHA-256](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-preview.4/SHA256SUMS.txt)
+
+These unsigned builds add collapsible navigation and an experimental GPU renderer. Standard drawing stays on by default. Extract the ZIP and try `remote-workspace.exe --demo` to explore sample profiles without signing in.
+
 Investigate a Windows problem from a busy process to its network connections, services, firewall rules and events. The five native Rust viewers read local state and run as a standard user. Use them individually or together. [Ron Kozach](https://github.com/ronikoz) built the toolkit for IT teams.
 
 **Remote Manager is a separate interactive client.** It supports RDP and SSH on Windows and SSH on Apple Silicon. Keyboard and mouse input can change a remote system. Use an authorized test environment.
@@ -83,6 +89,18 @@ Filter a channel, find repeated errors and review event details before exporting
 The colored bars are a synthetic test desktop. The counters above and below it belong to Remote Manager. This snapshot shows AVC decoding with Direct2D presentation. The FPS number is a momentary draw rate.
 
 </details>
+
+### Windows Preview 4
+
+![Remote Manager split demo](docs/guide/preview4/split.png)
+
+[Preview 4 guide and measured results](docs/PREVIEW-4.md) · Press **Ctrl+B** to reclaim space in any of the six Windows tools. In Remote Manager, **Ctrl+K** brings the library back and focuses search. The public Alpha 16 download predates these changes.
+
+- Choose **+ Folder** to create a group. Select a folder or a connection and choose **+ Subfolder** to start with its parent path. Add the final name and press **Ctrl+S**. **Esc** cancels.
+- Choose **Connect** and enter the username. For SSH, verify and enter the host fingerprint first. Type a password for one connection, or choose **Save password** and confirm to store or replace it immediately, even before authentication succeeds.
+- Next time, enter the same username and SSH fingerprint if applicable, leave the password blank and press **Enter**. Check the account, credential source and destination before confirming. A typed password overrides the saved one for this connection.
+- **Forget** removes the matching Windows Credential Manager entry. Profiles with the same protocol, host, port, username, production setting and SSH fingerprint share it. Forget before changing these fields or deleting the last matching profile. Entries persist independently of profiles and backups.
+- Use this option only on a Windows account you control. Other software running as you may access generic Windows credentials. macOS still prompts for a password.
 
 ### Group connections on Windows
 

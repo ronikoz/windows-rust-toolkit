@@ -1,5 +1,7 @@
 # Implementation status
 
+[Windows Preview 4 validation](PREVIEW-4.md) · [Development roadmap](ROADMAP.md)
+
 [Windows Alpha 16 results and test guide](REMOTE-ALPHA16.md) · [Alpha 15 baseline](REMOTE-ALPHA15.md)
 
 **Check a slow RDP session.** Open **Advanced** while connected. Compare **FPS drawn** with the cap and watch the queue delay. If **AVC** rises while **Direct** stays at zero, video is decoding through the compatibility renderer. That is expected with AVC444. If the picture freezes, pause input until a fresh desktop appears. [Read the diagnostics](../remote/README.md#reading-performance-diagnostics).
