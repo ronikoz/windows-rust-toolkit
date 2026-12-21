@@ -10,13 +10,13 @@ Use only in an authorized lab. Extract the unsigned Windows archive and run `rem
 
 Back up your Windows catalogue before saving folders. Older clients may reject the additional folders field.
 
-### Windows Preview 5
+### Windows Preview 6
 
-[Five viewers](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-preview.5/Windows-Viewers-Preview-5-x64-unsigned.zip) · [Remote Manager](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-preview.5/Remote-Manager-Preview-5-Windows-x64-unsigned.zip) · [SHA-256](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-preview.5/SHA256SUMS.txt)
+[Five viewers](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-preview.6/Windows-Viewers-Preview-6-x64-unsigned.zip) · [Remote Manager](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-preview.6/Remote-Manager-Preview-6-Windows-x64-unsigned.zip) · [SHA-256](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-preview.6/SHA256SUMS.txt)
 
-[Performance and GPU settings](../docs/PREVIEW-5.md) · [Roadmap](../docs/ROADMAP.md)
+[Preview guide and GPU settings](../docs/PREVIEW-6.md) · [Roadmap](../docs/ROADMAP.md)
 
-- Choose **+ Folder** to create a group. Select a folder or a connection and choose **+ Subfolder** to start with its parent path. Add the final name and press **Ctrl+S**. **Esc** cancels.
+- Choose **Folder** to create a group. Select a folder or a connection and choose **Subfolder** to start with its parent path. Add the final name and press **Ctrl+S**. **Esc** cancels.
 - Choose **Connect** and enter the username. For SSH, verify and enter the host fingerprint first. Type a password for one connection, or choose **Save password** and confirm to store or replace it immediately, even before authentication succeeds.
 - Next time, enter the same username and SSH fingerprint if applicable, leave the password blank and press **Enter**. Check the account, credential source and destination before confirming. A typed password overrides the saved one for this connection.
 - **Forget** removes the matching Windows Credential Manager entry. Profiles with the same protocol, host, port, username, production setting and SSH fingerprint share it. Forget before changing these fields or deleting the last matching profile. Entries persist independently of profiles and backups.
@@ -28,9 +28,9 @@ Back up your Windows catalogue before saving folders. Older clients may reject t
 2. Select the folder and choose **New profile**. Enter a name, protocol and destination, then save with **Ctrl+S**. Press **F4** in the editor to pick a folder. A check mark identifies the current folder. **Esc** closes the picker without moving the connection.
 3. Drag a disconnected profile onto another folder and review the move, or change **Folder** in **Edit profile**. Only the local catalogue changes. No session starts automatically.
 
-![Creating the Sites/London folder](../docs/guide/remote-folder.png)
+![Creating the Sites/London folder](../docs/guide/preview6/folder.png)
 
-![RDP and SSH connections grouped under London before sign-in](../docs/guide/remote-overview.png)
+![RDP and SSH connections grouped under London before sign-in](../docs/guide/preview6/overview.png)
 
 ## Find a connection
 

@@ -1,5 +1,7 @@
 # Implementation status
 
+[Windows Preview 6 tests and release scope](PREVIEW-6.md)
+
 [Preview 5 performance, accessibility checks and limitations](PREVIEW-5.md)
 
 [Windows Preview 4 validation](PREVIEW-4.md) · [Development roadmap](ROADMAP.md)

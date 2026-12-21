@@ -1,12 +1,12 @@
 # Windows Rust Toolkit development roadmap
 
-[Preview 5](PREVIEW-5.md) is the current Windows UI experiment. [Regular downloads](../README.md#download-for-windows-x64) remain available. Mac Remote Manager follows its own SSH release track.
+[Preview 6](PREVIEW-6.md) ships revised buttons and keyboard focus indicators across all six Windows tools. [Regular downloads](../README.md#download-for-windows-x64) remain available. Mac Remote Manager follows its own SSH release track.
 
 ## Preview 5 — shipped changes
 
 Reduced per-control GPU submissions and added bounded text layout caching. Remote Manager uses native painting during changes to pane geometry. The [results](PREVIEW-5.md) show why GPU rendering remains optional.
 
-## Preview 6 — reduce redraw work
+## Next — reduce redraw work
 
 1. Profile Remote Manager split view and Event Viewer sidebar toggles. Measure invalidation, text layout, target reuse and presentation separately. Compare one composited surface with current per-control targets.
 2. Repeat the [benchmark](PREVIEW-5.md) on integrated and discrete GPUs. Measure input-to-present latency, idle CPU, memory and device recovery. Keep acceleration optional until repeated median and p95 timings match or improve on native drawing without visual regressions.

@@ -1,10 +1,10 @@
 # Windows Rust Toolkit
 
-**[Development roadmap](docs/ROADMAP.md)** · [Test Preview 5 and see screenshots](docs/PREVIEW-5.md)
+**[Development roadmap](docs/ROADMAP.md)** · [Test Preview 6 and see screenshots](docs/PREVIEW-6.md)
 
-**Windows x64 Preview 5** · [Five viewers](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-preview.5/Windows-Viewers-Preview-5-x64-unsigned.zip) · [Remote Manager](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-preview.5/Remote-Manager-Preview-5-Windows-x64-unsigned.zip) · [SHA-256](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-preview.5/SHA256SUMS.txt)
+**Windows x64 Preview 6** · [Five viewers](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-preview.6/Windows-Viewers-Preview-6-x64-unsigned.zip) · [Remote Manager](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-preview.6/Remote-Manager-Preview-6-Windows-x64-unsigned.zip) · [SHA-256](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-preview.6/SHA256SUMS.txt)
 
-These unsigned builds use cyan for RDP and mint for SSH, add clearer folder guides and refine table headers across the viewers. GPU mode remains experimental. Standard drawing stays on by default. Extract the ZIP and try `remote-workspace.exe --demo` to explore sample profiles without signing in.
+The updated buttons use mint for primary actions, icons for common tasks and rounded keyboard focus indicators. These Windows x64 builds are unsigned. Extract each ZIP into its own folder and keep the viewer executables together. Run `remote-workspace.exe --demo` for disconnected examples.
 
 Investigate a Windows problem from a busy process to its network connections, services, firewall rules and events. The five native Rust viewers read local state and run as a standard user. Use them individually or together. [Ron Kozach](https://github.com/ronikoz) built the toolkit for IT teams.
 
@@ -41,7 +41,19 @@ The viewer bundle includes Resource Viewer Alpha 2. Choose an individual ZIP bel
 
 Start with a busy process, note its PID, then check its network endpoints, service, firewall rules and events. Verify process identity and time because Windows can reuse PIDs. [Follow a worked example](docs/WALKTHROUGH.md).
 
-![Event, Network, Service and Firewall viewers with synthetic data](docs/guide/viewers-rc3.png)
+### Preview 6 walkthrough
+
+These captures use sample data. Click a screenshot to inspect the controls at full size.
+
+| Network Viewer | Service Viewer |
+|---|---|
+| Search for the PID and check the local port. | Filter by PID to identify the service. |
+| ![Network endpoints](docs/guide/preview6/network.png) | ![Service details](docs/guide/preview6/service.png) |
+
+| Firewall Viewer | Event Viewer |
+|---|---|
+| Inspect the matching rules and their direction. | Choose a log and select **Run query** to inspect matching events. |
+| ![Firewall rules](docs/guide/preview6/firewall.png) | ![Application log](docs/guide/preview6/event.png) |
 
 ### Navigate without a mouse
 
@@ -55,7 +67,7 @@ Windows uses GDI scaling for the five viewers. Remote Manager adapts its editor 
 
 Press **F5** for a fresh sample. Compare the CPU, RAM and I/O leaders or search by PID. A dash means a measurement was unavailable. Process I/O includes more than disk access. [How sampling works](resource/README.md).
 
-![Resource Viewer with process leaders, sample table and inspector](docs/guide/resource-viewer.png)
+![Resource Viewer with process leaders, sample table and inspector](docs/guide/preview6/resource.png)
 
 ### Network Viewer
 
@@ -90,13 +102,13 @@ The colored bars are a synthetic test desktop. The counters above and below it b
 
 </details>
 
-### Windows Preview 5
+### Windows Preview 6
 
-![Remote Manager split demo](docs/guide/preview5/split.png)
+![Remote Manager split demo](docs/guide/preview6/split.png)
 
-[Preview 5 guide and measured results](docs/PREVIEW-5.md) · Press **Ctrl+B** to reclaim space in any of the six Windows tools. In Remote Manager, **Ctrl+K** brings the library back and focuses search. The public Alpha 16 download predates these changes.
+[Preview 6 guide and measured results](docs/PREVIEW-6.md) · Press **Ctrl+B** to reclaim space in any of the six Windows tools. In Remote Manager, **Ctrl+K** brings the library back and focuses search. The public Alpha 16 download predates these changes.
 
-- Choose **+ Folder** to create a group. Select a folder or a connection and choose **+ Subfolder** to start with its parent path. Add the final name and press **Ctrl+S**. **Esc** cancels.
+- Choose **Folder** to create a group. Select a folder or a connection and choose **Subfolder** to start with its parent path. Add the final name and press **Ctrl+S**. **Esc** cancels.
 - Choose **Connect** and enter the username. For SSH, verify and enter the host fingerprint first. Type a password for one connection, or choose **Save password** and confirm to store or replace it immediately, even before authentication succeeds.
 - Next time, enter the same username and SSH fingerprint if applicable, leave the password blank and press **Enter**. Check the account, credential source and destination before confirming. A typed password overrides the saved one for this connection.
 - **Forget** removes the matching Windows Credential Manager entry. Profiles with the same protocol, host, port, username, production setting and SSH fingerprint share it. Forget before changing these fields or deleting the last matching profile. Entries persist independently of profiles and backups.
@@ -108,9 +120,9 @@ The colored bars are a synthetic test desktop. The counters above and below it b
 2. Select the folder and choose **New profile**. Enter a name, protocol and destination, then save with **Ctrl+S**. Press **F4** in the editor to pick a folder. A check mark identifies the current folder. **Esc** closes the picker without moving the connection.
 3. Drag a disconnected profile onto another folder and review the move, or change **Folder** in **Edit profile**. Only the local catalogue changes. No session starts automatically.
 
-![Creating the Sites/London folder](docs/guide/remote-folder.png)
+![Creating the Sites/London folder](docs/guide/preview6/folder.png)
 
-![RDP and SSH connections grouped under London before sign-in](docs/guide/remote-overview.png)
+![RDP and SSH connections grouped under London before sign-in](docs/guide/preview6/overview.png)
 
 ### Find the right connection
 
