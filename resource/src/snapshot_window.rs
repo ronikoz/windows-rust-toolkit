@@ -635,31 +635,44 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: usize, l: isize) -> isize {
             } else {
                 let primary = d.hdr.idFrom == 7;
                 let base = if primary {
-                    theme::color(0x163b3a)
+                    theme::color(0x7ae4c9)
                 } else {
                     theme::PANEL
                 };
-                let fill = theme::hover_fill(d, base, theme::color(0x204453));
+                let fill = theme::hover_fill(
+                    d,
+                    base,
+                    if primary {
+                        theme::color(0xa2f6e3)
+                    } else {
+                        theme::color(0x28394a)
+                    },
+                );
                 let edge = if d.uItemState & CDIS_HOT != 0 {
                     theme::MINT
                 } else {
                     theme::EDGE
                 };
-                (fill, edge, if primary { theme::MINT } else { theme::INK })
+                (
+                    fill,
+                    if primary { fill } else { edge },
+                    if primary { theme::BASE } else { theme::INK },
+                )
             };
             FillRect(d.hdc, &d.rc, theme::brush(d.hdc, theme::BASE));
-            theme::rounded(d.hdc, d.rc, bg, if focus { theme::INK } else { edge }, 12);
+            let mut face = d.rc;
+            InflateRect(&mut face, -1, -1);
+            if focus {
+                theme::rounded(d.hdc, d.rc, theme::INK, theme::INK, 18);
+                InflateRect(&mut face, -1, -1);
+            }
+            theme::rounded(d.hdc, face, bg, edge, 16);
             let font = if matches!(d.hdr.idFrom, 206 | 207) {
                 5
             } else {
                 2
             };
             theme::label(d.hdc, d.rc, &text(button), font, fg, DT_CENTER);
-            if focus {
-                let mut r = d.rc;
-                InflateRect(&mut r, -3, -3);
-                DrawFocusRect(d.hdc, &r);
-            }
             CDRF_SKIPDEFAULT as isize
         }
         WM_NOTIFY if l != 0 && (*(l as *const NMHDR)).idFrom == 30 => {

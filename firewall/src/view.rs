@@ -340,9 +340,11 @@ pub unsafe fn draw(h: HWND, l: isize) -> isize {
         INK
     };
     FillRect(dc, &d.rc, brush(dc, bg));
+    let mut face = d.rc;
+    InflateRect(&mut face, -1, -1);
     rounded(
         dc,
-        d.rc,
+        face,
         fill,
         if d.uItemState & CDIS_FOCUS != 0 {
             INK
@@ -353,7 +355,7 @@ pub unsafe fn draw(h: HWND, l: isize) -> isize {
                 EDGE
             }
         },
-        7,
+        if rail { 12 } else { 16 },
     );
     if active {
         indicator(dc, d.rc);

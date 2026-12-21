@@ -333,7 +333,7 @@ impl Painter {
         let is_tab = (TAB..TAB + 3).contains(&id);
         let is_close = (CLOSE..CLOSE + 3).contains(&id);
         let disconnect = id == CONNECT && matches!(s, "Disconnect" | "Cancel login");
-        let primary = matches!(id, SAVE | CONNECT | 165) && !disabled && !disconnect;
+        let primary = matches!(id, ADD | SAVE | CONNECT | 165) && !disabled && !disconnect;
         let filter = (FILTER..FILTER + 4).contains(&id);
         let bg = if down {
             ACTIVE
@@ -341,12 +341,12 @@ impl Painter {
             ACCENT
         } else if active {
             ACTIVE
-        } else if filter || disabled || matches!(id, NEW_FOLDER | CHILD_FOLDER | 181 | 182) {
+        } else if filter || matches!(id, IMPORT | SIDEBAR | ONLY | 181 | 182) {
             PANEL
-        } else if is_tab || is_close || id == NEXT {
+        } else if disabled || is_tab || is_close || id == NEXT {
             BG
         } else {
-            FIELD
+            0x342b23
         };
         let fg = if disabled {
             MUTED
@@ -387,11 +387,22 @@ impl Painter {
                 );
             }
         } else {
-            self.pill(
-                [0, 1, w, b - 2],
-                6,
-                tint_fill(bg, if primary { 0xd1e29b } else { hover_fill }),
+            let fill = tint_fill(
+                if primary && !down { SEAFOAM } else { bg },
+                if primary { 0xe3f6a2 } else { hover_fill },
             );
+            let edge =
+                if primary || filter || disabled || matches!(id, SIDEBAR | IMPORT | ONLY | NEXT) {
+                    fill
+                } else if hot || active {
+                    0x817351
+                } else {
+                    0x483b30
+                };
+            self.pill([0, 1, w, b - 2], 9, edge);
+            if edge != fill {
+                self.pill([1, 2, w - 2, b - 4], 8, fill);
+            }
         }
         if active && is_tab {
             self.pill(
@@ -401,6 +412,44 @@ impl Painter {
             );
         } else if active && filter {
             self.pill([6, b - 3, w - 12, 3], 1, ACCENT);
+        }
+        // Center the icon and caption as a single unit, falling back to text at narrow widths.
+        let glyph = match id {
+            ADD => "\u{e710}",
+            NEW_FOLDER => "\u{e8f4}",
+            CHILD_FOLDER => "\u{e8b7}",
+            IMPORT => "\u{e8e5}",
+            EDIT => "\u{e70f}",
+            SPLIT => "\u{e89f}",
+            SWAP => "\u{e8ab}",
+            STAR | ONLY if s.starts_with('★') => "\u{e735}",
+            STAR | ONLY => "\u{e734}",
+            CONNECT | 165 if s == "Connect" => "\u{e768}",
+            _ => "",
+        };
+        if !glyph.is_empty() && !CONTRAST.get() {
+            let label = s.trim_start_matches(['+', '☆', '★']).trim_start();
+            let face = Face::new(self.h, "Segoe UI", 14, if primary { 600 } else { 500 });
+            let old = SelectObject(self.dc, face.0);
+            let mut size = std::mem::zeroed();
+            let t = wide(label);
+            let ok = GetTextExtentPoint32W(self.dc, t.as_ptr(), t.len() as i32 - 1, &mut size);
+            SelectObject(self.dc, old);
+            let dpi = GetDpiForWindow(self.h).max(1) as i32;
+            let width = (size.cx * 96 + dpi - 1) / dpi;
+            let left = (w - width - 23) / 2;
+            if ok != 0 && left >= 4 {
+                let ink = if primary || disabled {
+                    fg
+                } else if s.starts_with('★') {
+                    GOLD
+                } else {
+                    CYAN
+                };
+                self.icon([left, 0, 16, b], glyph, 14, ink);
+                self.write([left + 23, 0, w - left - 23, b], label, face.0, fg, 0);
+                return;
+            }
         }
         if is_tab {
             let ssh = s.starts_with("SSH ");
@@ -972,8 +1021,10 @@ pub unsafe fn item(h: HWND, d: &DRAWITEMSTRUCT) {
     rect(
         dc,
         bounds,
-        if matches!(id, LIST | ADD | RELOAD | 120..=123)
-            || (matches!(id, 1 | SIDEBAR) && sidebar_width(h) > 0)
+        if matches!(
+            id,
+            LIST | ADD | NEW_FOLDER | CHILD_FOLDER | ONLY | IMPORT | RELOAD | 120..=123
+        ) || (matches!(id, 1 | SIDEBAR) && sidebar_width(h) > 0)
         {
             PANEL
         } else {
@@ -1031,18 +1082,33 @@ pub unsafe fn item(h: HWND, d: &DRAWITEMSTRUCT) {
         if !CONTRAST.get() && !matches!(id, CANVAS | SECOND) {
             let mut ring = bounds;
             InflateRect(&mut ring, -2, -2);
-            FrameRect(
-                dc,
-                &ring,
-                brush(
+            let old = SaveDC(dc);
+            if old != 0 {
+                SelectObject(dc, GetStockObject(NULL_BRUSH));
+                SelectObject(dc, GetStockObject(DC_PEN));
+                SetDCPenColor(
                     dc,
-                    if matches!(id, SAVE | CONNECT | 165) && !down {
-                        WHITE
+                    if matches!(id, ADD | SAVE | CONNECT | 165)
+                        && !down
+                        && d.itemState & ODS_DISABLED == 0
+                    {
+                        BG
                     } else {
-                        ACCENT
+                        CYAN
                     },
-                ),
-            );
+                );
+                let diameter = scale(h, 14);
+                RoundRect(
+                    dc,
+                    ring.left,
+                    ring.top,
+                    ring.right,
+                    ring.bottom,
+                    diameter,
+                    diameter,
+                );
+                RestoreDC(dc, old);
+            }
         } else {
             let mut focus = bounds;
             InflateRect(&mut focus, -3, -3);

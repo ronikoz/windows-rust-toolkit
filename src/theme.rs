@@ -185,9 +185,9 @@ pub fn primary_fill(state: u32) -> u32 {
     } else if state & CDIS_SELECTED != 0 {
         color(0x69b4a5)
     } else if state & CDIS_HOT != 0 {
-        color(0x9cdece)
+        color(0xa2f6e3)
     } else {
-        MINT
+        color(0x7ae4c9)
     }
 }
 

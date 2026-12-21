@@ -398,12 +398,16 @@ unsafe fn button(draw: &NMCUSTOMDRAW, id: i32) {
         } else {
             MINT
         }
-    } else if nav || primary || !hot {
+    } else if nav || primary || matches!(id, 26..=28) {
         bg
+    } else if hot {
+        color(0x527381)
     } else {
         EDGE
     };
-    rounded(dc, r, bg, edge, 8);
+    let mut face = r;
+    InflateRect(&mut face, -1, -1);
+    rounded(dc, face, bg, edge, if nav { 12 } else { 16 });
     if nav && active {
         indicator(dc, r);
     }
