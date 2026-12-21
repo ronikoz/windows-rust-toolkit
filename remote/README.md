@@ -10,11 +10,11 @@ Use only in an authorized lab. Extract the unsigned Windows archive and run `rem
 
 Back up your Windows catalogue before saving folders. Older clients may reject the additional folders field.
 
-### Windows Preview 4
+### Windows Preview 5
 
-[Five viewers](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-preview.4/Windows-Viewers-Preview-4-x64-unsigned.zip) · [Remote Manager](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-preview.4/Remote-Manager-Preview-4-Windows-x64-unsigned.zip) · [SHA-256](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-preview.4/SHA256SUMS.txt)
+[Five viewers](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-preview.5/Windows-Viewers-Preview-5-x64-unsigned.zip) · [Remote Manager](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-preview.5/Remote-Manager-Preview-5-Windows-x64-unsigned.zip) · [SHA-256](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-preview.5/SHA256SUMS.txt)
 
-[Performance and GPU settings](../docs/PREVIEW-4.md) · [Roadmap](../docs/ROADMAP.md)
+[Performance and GPU settings](../docs/PREVIEW-5.md) · [Roadmap](../docs/ROADMAP.md)
 
 - Choose **+ Folder** to create a group. Select a folder or a connection and choose **+ Subfolder** to start with its parent path. Add the final name and press **Ctrl+S**. **Esc** cancels.
 - Choose **Connect** and enter the username. For SSH, verify and enter the host fingerprint first. Type a password for one connection, or choose **Save password** and confirm to store or replace it immediately, even before authentication succeeds.

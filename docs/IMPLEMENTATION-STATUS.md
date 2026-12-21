@@ -1,5 +1,7 @@
 # Implementation status
 
+[Preview 5 performance, accessibility checks and limitations](PREVIEW-5.md)
+
 [Windows Preview 4 validation](PREVIEW-4.md) · [Development roadmap](ROADMAP.md)
 
 [Windows Alpha 16 results and test guide](REMOTE-ALPHA16.md) · [Alpha 15 baseline](REMOTE-ALPHA15.md)

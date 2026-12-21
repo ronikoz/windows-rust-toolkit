@@ -1,10 +1,10 @@
 # Windows Rust Toolkit
 
-**[Development roadmap](docs/ROADMAP.md)** · [Test Preview 4 and see screenshots](docs/PREVIEW-4.md)
+**[Development roadmap](docs/ROADMAP.md)** · [Test Preview 5 and see screenshots](docs/PREVIEW-5.md)
 
-**Windows x64 Preview 4** · [Five viewers](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-preview.4/Windows-Viewers-Preview-4-x64-unsigned.zip) · [Remote Manager](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-preview.4/Remote-Manager-Preview-4-Windows-x64-unsigned.zip) · [SHA-256](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-preview.4/SHA256SUMS.txt)
+**Windows x64 Preview 5** · [Five viewers](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-preview.5/Windows-Viewers-Preview-5-x64-unsigned.zip) · [Remote Manager](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-preview.5/Remote-Manager-Preview-5-Windows-x64-unsigned.zip) · [SHA-256](https://github.com/ronikoz/windows-rust-toolkit/releases/download/toolkit-v0.1.0-preview.5/SHA256SUMS.txt)
 
-These unsigned builds add collapsible navigation and an experimental GPU renderer. Standard drawing stays on by default. Extract the ZIP and try `remote-workspace.exe --demo` to explore sample profiles without signing in.
+These unsigned builds use cyan for RDP and mint for SSH, add clearer folder guides and refine table headers across the viewers. GPU mode remains experimental. Standard drawing stays on by default. Extract the ZIP and try `remote-workspace.exe --demo` to explore sample profiles without signing in.
 
 Investigate a Windows problem from a busy process to its network connections, services, firewall rules and events. The five native Rust viewers read local state and run as a standard user. Use them individually or together. [Ron Kozach](https://github.com/ronikoz) built the toolkit for IT teams.
 
@@ -90,11 +90,11 @@ The colored bars are a synthetic test desktop. The counters above and below it b
 
 </details>
 
-### Windows Preview 4
+### Windows Preview 5
 
-![Remote Manager split demo](docs/guide/preview4/split.png)
+![Remote Manager split demo](docs/guide/preview5/split.png)
 
-[Preview 4 guide and measured results](docs/PREVIEW-4.md) · Press **Ctrl+B** to reclaim space in any of the six Windows tools. In Remote Manager, **Ctrl+K** brings the library back and focuses search. The public Alpha 16 download predates these changes.
+[Preview 5 guide and measured results](docs/PREVIEW-5.md) · Press **Ctrl+B** to reclaim space in any of the six Windows tools. In Remote Manager, **Ctrl+K** brings the library back and focuses search. The public Alpha 16 download predates these changes.
 
 - Choose **+ Folder** to create a group. Select a folder or a connection and choose **+ Subfolder** to start with its parent path. Add the final name and press **Ctrl+S**. **Esc** cancels.
 - Choose **Connect** and enter the username. For SSH, verify and enter the host fingerprint first. Type a password for one connection, or choose **Save password** and confirm to store or replace it immediately, even before authentication succeeds.
